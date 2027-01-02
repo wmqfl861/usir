@@ -99,7 +99,7 @@ class _ChangeRecoveryPageState extends State<ChangeRecoveryPage> {
 
   Future<void> _replace(_Secret secret, String label) async {
     if (!await confirmOwner(context, reason: label) || !mounted) return;
-    if (await _open(context, secret) && mounted) closePage(context);
+    if (await _open(context, secret) && mounted) closePageOf(context);
   }
 
   Future<void> _onLater() async {
@@ -107,7 +107,7 @@ class _ChangeRecoveryPageState extends State<ChangeRecoveryPage> {
     final isGone = await _later.run(
       () => security.dismissAlert(alert: SecurityAlert.recoveryMissing),
     );
-    if (isGone && mounted) closePage(context);
+    if (isGone && mounted) closePageOf(context);
   }
 
   @override

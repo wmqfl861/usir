@@ -66,7 +66,7 @@ class _KeyQuizPageState extends State<KeyQuizPage> {
     if (right) {
       widget.setup.onBackedUp(context);
     } else {
-      closePage(context, false);
+      closePageOf(context, false);
     }
   }
 

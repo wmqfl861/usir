@@ -157,7 +157,7 @@ class _SquarePicturePageState extends State<SquarePicturePage> {
     final used = await _use.run(
       () async => widget.onUse(await _cut(widget.picture, part)),
     );
-    if (used && mounted) closePage(context);
+    if (used && mounted) closePageOf(context);
   }
 
   @override

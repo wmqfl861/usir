@@ -227,6 +227,7 @@ class FakeLoopingCall:
 class FakeUser:
     admin: bool = False
     displayname: str | None = None
+    avatar_url: str | None = None
     devices: set[str] = field(default_factory=set)
     deactivated: bool = False
     #: Deactivated with ``erase`` (the admin API's GDPR erasure).
@@ -249,6 +250,14 @@ class FakeUserInfo:
     suspended: bool = False
     #: Seconds, as in Synapse.
     creation_ts: int = 0
+
+
+@dataclass(frozen=True)
+class FakeProfile:
+    """Synapse's ``ProfileInfo``: what everybody can read of an account."""
+
+    avatar_url: str | None = None
+    display_name: str | None = None
 
 
 class FakePolicy:
@@ -397,6 +406,10 @@ class FakeModuleApi:
             suspended=user.suspended,
             creation_ts=user.creation_ts,
         )
+
+    async def get_profile_for_user(self, localpart: str) -> FakeProfile:
+        user = self.users.get(self.get_qualified_user_id(localpart))
+        return FakeProfile() if user is None else FakeProfile(user.avatar_url, user.displayname)
 
     async def is_user_admin(self, user_id: str) -> bool:
         user = self.users.get(user_id)

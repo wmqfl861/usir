@@ -8,7 +8,7 @@
 
 use std::future::pending;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::future::{Abortable, Either, OptionFuture, select};
@@ -315,6 +315,10 @@ impl Media {
         })
     }
 
+    fn spare(&self) -> MutexGuard<'_, Vec<MediaUri>> {
+        self.spare.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     async fn outgoing(&self, conversation: &ConversationId, message: &MessageId) -> Result<Outgoing> {
         let content = self.content(conversation, message).await?;
         let messages = std::slice::from_ref(message);
@@ -342,7 +346,11 @@ impl Media {
         loop {
             match self.bring_there(&trip, &mut address, old.take()).await {
                 Ok(there) => return Ok(there),
-                Err(Trouble::Address(_)) if !is_second => (is_second, old) = (true, address.take()),
+                Err(Trouble::Address(_)) if !is_second => {
+                    // Those from before may be of no use either.
+                    self.spare().clear();
+                    (is_second, old) = (true, address.take());
+                }
                 Err(Trouble::Address(error) | Trouble::Other(error)) => return Err(error),
             }
         }
@@ -362,7 +370,11 @@ impl Media {
         let at = match noted {
             Some(at) => at,
             None => {
-                let uri = parts.matrix.reserve_media().await?;
+                let spare = self.spare().pop();
+                let uri = match spare {
+                    Some(uri) => uri,
+                    None => parts.matrix.reserve_media().await?,
+                };
                 let at = noted.insert(Address {
                     uri,
                     key: load.is_encrypted.then(|| Key::generate(&*parts.rng)),
@@ -375,7 +387,10 @@ impl Media {
                 if let Some(claim) = unseen.and_then(|old| old.claim).filter(|claim| claim.until > now) {
                     mutations.push(release(&claim)?);
                 }
-                parts.archive.commit(mutations).await?;
+                if let Err(error) = parts.archive.commit(mutations).await {
+                    self.spare().push(at.uri.clone());
+                    return Err(error.into());
+                }
                 at
             }
         };

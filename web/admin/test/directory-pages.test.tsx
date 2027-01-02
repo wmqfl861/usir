@@ -500,6 +500,30 @@ describe("the communities the directory knows", () => {
     expect(root.querySelector("article .meta")?.textContent).toContain(" · [U+202E]游桌、周末 · ");
     expect(root.querySelector("article .description")?.textContent).toBe("快[U+3164]来");
   });
+
+  it("have a picture to look at, which comes from this server and is left to theirs", async () => {
+    const server = new FakeServer();
+    const base = entry({ status: "review", review_reason: "博彩" });
+    const card = { ...base.card, avatar: "mxc://hs1.usir.test/Dice" };
+    server.answer("GET", `${A}/review_queue`, 200, { v: 1, items: [{ ...base, card }] });
+    const view = "/_usir/admin/v1/media/hs1.usir.test/Dice/view";
+    server.answer("POST", view, 404, { errcode: "USIR_GOVERNANCE_MEDIA_NOT_HELD" });
+    show("directory/review", server);
+    await shows(F.showPicture);
+    expect(server.callsTo("POST", view)).toEqual([]);
+
+    const before = buttons();
+    click(button(F.showPicture));
+    await shows(F.notHeld("hs1.usir.test"));
+    expect(server.callsTo("POST", view)).toHaveLength(1);
+    // Nothing else to do with the file here: the page decides about the community.
+    expect(buttons()).toEqual([
+      ...before.slice(0, 1),
+      F.fetch("hs1.usir.test"),
+      COMMON_TEXT.cancel,
+      ...before.slice(2),
+    ]);
+  });
 });
 
 function report(overrides: Partial<DirectoryReport> = {}): DirectoryReport {

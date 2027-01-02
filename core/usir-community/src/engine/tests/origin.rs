@@ -828,7 +828,9 @@ async fn a_creation_that_cannot_be_read_is_not_taken_as_no_space() {
 }
 
 /// The approver's device does not know what the channels are, as before the
-/// sync after it joined them. It hands over nothing yet and goes on later.
+/// sync after it joined them. It hands over nothing yet and looks again as a
+/// sync may bring the rooms, within a sync rather than after the minute a
+/// stop of the member's own would wait.
 #[tokio::test]
 async fn an_approval_stops_at_a_channel_of_unknown_origin() {
     let c = Community::new("approval").await;
@@ -842,13 +844,16 @@ async fn an_approval_stops_at_a_channel_of_unknown_origin() {
     assert!(sent.invited.is_empty());
     let (at, error) = sent.stopped.unwrap();
     assert_eq!((at.as_str(), error.kind), ("announcements", ErrorKind::NotFound));
+    assert_eq!(error.code, CHANNEL_NOT_HERE);
     assert_eq!(knobs.history_tries(), 0);
 
     knobs.creator_unknown.store(false, Ordering::SeqCst);
     let all = ["announcements", "files", "general", "talk"];
     c.write_status(&[(&carol.id, c.clock.now(), &all)]).await;
     owner.settle().await;
-    c.clock.advance(RETRY_AFTER);
+    // A sync's worth of time later, not the minute a person-related stop
+    // waits, the invitations go out.
+    c.clock.advance(LOOK_AGAIN);
     owner.engine.tick().await.unwrap();
     assert_eq!(knobs.history_invites(), 4);
 }

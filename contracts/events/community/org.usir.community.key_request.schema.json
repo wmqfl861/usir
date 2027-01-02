@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.community.key_request",
+  "description": "A phone cannot read some messages in an encrypted channel of a community: it came in the place of another phone of the account, and the room keys of what was written in between went to that one, or to none. It asks the account that wrote them for the keys. Sent as an Olm-encrypted to-device message to every device that the writer's account has cross-signed, at the earliest two minutes after the phone got such a message, and once more after a day and after five more. A device answers only for room keys that it made itself in the last 30 days, and only when the key was for the account that asks while it was in use (in the channel and in the community, whether it had a device then or not), its encryption identity is still the one from then and has cross-signed the device that asks, and the account is still in the channel and in the community. The answer is an ordinary m.room_key, from the first message on that was for that account; the device writes nothing new with that key, unless it gave it to the one that asks before. In every other case there is no answer.",
+  "x-usir": {
+    "owner": "wp3",
+    "kind": "to-device",
+    "encrypted": true,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "room_id",
+    "session_ids"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "room_id": {
+      "$ref": "../defs.schema.json#/$defs/room_id",
+      "description": "The channel."
+    },
+    "session_ids": {
+      "description": "The session_id of each m.room.encrypted event that the phone cannot read, once. A receiver looks at the first 50.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+        "description": "Megolm session ID: an Ed25519 public key, base64 without padding.",
+        "type": "string",
+        "pattern": "^[A-Za-z0-9+/]{43}$"
+      }
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "room_id": "!AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE",
+      "session_ids": [
+        "Wm9vbSBpbiBvbiB0aGUga2V5IG9mIGEgc2Vzc2lvbiE"
+      ]
+    }
+  ]
+}

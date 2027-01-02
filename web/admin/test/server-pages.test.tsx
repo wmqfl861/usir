@@ -50,6 +50,7 @@ function form(): HTMLFormElement {
 function block(entry: string) {
   page.submit(form());
   expect(root.querySelector("section .confirm")?.textContent).toBe(S.confirmBlock(entry));
+  expect(root.querySelector("[role=alert]")).toBeNull();
   page.click(page.button(S.confirm));
 }
 
@@ -78,6 +79,10 @@ describe("the blocked servers", () => {
       v: 1,
       server: { entry: "*.bad.example", blocked_ts: NOW + 1 },
     });
+    server.answer("PUT", `${LIST}/zzzz.example`, 200, {
+      v: 1,
+      server: { entry: "zzzz.example", blocked_ts: NOW + 2 },
+    });
     show(server, [{ entry: "zzz.example", blocked_ts: NOW - 1 }]);
     await vi.waitFor(() => expect(names()).toEqual(["zzz.example"]));
 
@@ -98,6 +103,12 @@ describe("the blocked servers", () => {
     expect(await called(server, "PUT", `${LIST}/*.bad.example`)).toEqual({ v: 1 });
     await vi.waitFor(() =>
       expect(names()).toEqual(["*.bad.example", "spam.example", "zzz.example"]),
+    );
+
+    page.type(form().querySelector("input"), "zzzz.example");
+    block("zzzz.example");
+    await vi.waitFor(() =>
+      expect(names()).toEqual(["*.bad.example", "spam.example", "zzz.example", "zzzz.example"]),
     );
   });
 

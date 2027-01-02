@@ -14,12 +14,12 @@ Not part of the module API: pinned together with Synapse (requirements-dev.txt).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from synapse.types.state import StateFilter
 
-from usir_synapse.governance.guard import CREATE
+from usir_synapse.governance.guard import CREATE, MEMBER
 
 if TYPE_CHECKING:
     from synapse.events import EventBase
@@ -27,6 +27,9 @@ if TYPE_CHECKING:
     from synapse.storage.databases.main import DataStore
 
 State = Mapping[tuple[str, str], Any]
+
+#: In the event by which somebody leaves or is put out, Synapse writes no name.
+PRESENT = frozenset({"invite", "join", "knock"})
 
 
 class SeenRooms:
@@ -76,6 +79,35 @@ class SeenRooms:
         """Whether this server knows the user as somebody who is or was in the room, or
         was invited to it."""
         return bool(await self._store.get_membership_event_ids_for_user(user_id, room_id))
+
+    async def last_presence(self, user_id: str, room_id: str) -> EventBase | None:
+        """The last membership event by which an account, of any server, was in the room or
+        wanted there, whatever became of it since."""
+        for event in await self._memberships(user_id, room_id):
+            if event.membership in PRESENT:
+                return event
+        return None
+
+    async def senders(self, event_ids: Collection[str]) -> dict[str, EventBase]:
+        """Who sent each of these events, as the others in the room had them then: the
+        sender's membership event at that time. Without the events that are not here."""
+        events = await self._store.get_events(event_ids)
+        sender_of = {
+            event.event_id: event.sender
+            for event in events.values()
+            if not event.internal_metadata.is_outlier()
+        }
+        if not sender_of:
+            return {}
+        states = await self._api._hs.get_storage_controllers().state.get_state_for_events(
+            sender_of,
+            StateFilter.from_types([(MEMBER, sender) for sender in set(sender_of.values())]),
+        )
+        members = {
+            event_id: states[event_id].get((MEMBER, sender))
+            for event_id, sender in sender_of.items()
+        }
+        return {event_id: member for event_id, member in members.items() if member is not None}
 
     async def _memberships(self, user_id: str, room_id: str) -> list[EventBase]:
         """The user's membership events in the room, the newest first."""

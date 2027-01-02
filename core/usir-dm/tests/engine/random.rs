@@ -2438,6 +2438,7 @@ impl Run {
         self.check();
         self.rest();
         self.check_blocks();
+        self.check_past();
         // A phone finds nothing out about an account that is blocked.
         for i in 0..PEOPLE.len() {
             for chat in self.phones[i].chats() {
@@ -2525,8 +2526,7 @@ impl Run {
         }
     }
 
-    /// Every phone gets all keys that there are. It shows what the server has
-    /// from before the user came to it, as far as these open it.
+    /// Every phone gets all keys that there are.
     fn look_back(&mut self) {
         self.sync_all();
         (0..PEOPLE.len()).for_each(|i| self.restore_keys(i));
@@ -2534,6 +2534,13 @@ impl Run {
         self.world.pass(Duration::from_secs(11 * 60));
         self.sync_all();
         self.check();
+        self.check_past();
+    }
+
+    /// Every phone shows what the server has from before the user came to it,
+    /// as far as its keys open it. What was in a chat whose peer the user
+    /// blocks, it gets once they do not any more.
+    fn check_past(&mut self) {
         for i in 0..PEOPLE.len() {
             let now = self.world.clock.now();
             let has_expired = |at: Timestamp| at.saturating_add(DeliveryConfig::default().server_retention) < now;
@@ -2547,7 +2554,7 @@ impl Run {
                 let peer = self.place(peer_of(&chat));
                 let has_begun = matches!(chat.state, ChatState::Active | ChatState::PeerLeft);
                 let is_known = self.world.registered(&self.phones[i], &chat.id).is_some();
-                if !has_begun || !is_known {
+                if !has_begun || !is_known || chat.blocked {
                     continue;
                 }
                 let shown = self.kept_messages(i, std::slice::from_ref(&chat.id));

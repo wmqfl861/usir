@@ -258,7 +258,7 @@ async fn how_the_account_came_back_does_not_matter_behind_older_messages() {
 
 impl Community {
     /// The membership of alice was `was` and is `is` from now on.
-    fn alice_moves(&self, id: &str, was: &str, is: &str) -> RoomEvent {
+    pub(super) fn alice_moves(&self, id: &str, was: &str, is: &str) -> RoomEvent {
         let event = self.event(id, "alice", "m.room.member", json!({ "membership": is }));
         RoomEvent {
             state_key: Some(event.sender.to_string()),

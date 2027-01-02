@@ -305,8 +305,7 @@ impl SecurityKeeper {
         Ok(Security {
             is_key_identity: self.is_key_identity,
             encryption: match is_held {
-                _ if is_under_way => Encryption::SettingUp,
-                true if self.identity.is_half_reset().await? => Encryption::SettingUp,
+                _ if is_under_way || self.identity.is_half_reset().await? => Encryption::SettingUp,
                 true => Encryption::Ready,
                 false => self.missing(before.map(|before| before.encryption), set_up, is_elsewhere),
             },

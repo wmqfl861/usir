@@ -776,7 +776,7 @@ impl Server {
             .ok_or_else(unknown_token)
     }
 
-    fn own_device_mut(&mut self, user: &UserId, device: &DeviceId) -> Result<&mut Device> {
+    pub(super) fn own_device_mut(&mut self, user: &UserId, device: &DeviceId) -> Result<&mut Device> {
         self.accounts
             .get_mut(user)
             .and_then(|account| account.devices.get_mut(device))

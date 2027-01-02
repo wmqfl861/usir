@@ -10,6 +10,13 @@ pub const ALREADY_MEMBER: &str = "USIR_COMMUNITY_ALREADY_MEMBER";
 /// is lifted (`Conflict`).
 pub const BANNED: &str = "USIR_COMMUNITY_BANNED";
 
+/// A channel's room has not reached this device yet (`NotFound`), so it
+/// cannot send channel invitations there. The owner may plan invitations
+/// right after creating the community, before a sync brings the channel
+/// rooms. The batch looks again as a sync may land, rather than wait out the
+/// backoff a stop of the member's own would earn.
+pub const CHANNEL_NOT_HERE: &str = "USIR_COMMUNITY_CHANNEL_NOT_HERE";
+
 /// The account has no encryption identity yet, so nothing can be handed to
 /// it (`Conflict`). Its app sets one up when the user logs in.
 pub const IDENTITY_NOT_SET_UP: &str = "USIR_COMMUNITY_IDENTITY_NOT_SET_UP";

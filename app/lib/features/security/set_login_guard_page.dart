@@ -93,7 +93,7 @@ class _SetLoginGuardPageState extends State<SetLoginGuardPage> {
       );
       if (!isSet || !mounted) return;
     }
-    closePage(context, true);
+    closePageOf(context, true);
   }
 
   @override

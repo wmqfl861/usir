@@ -49,7 +49,7 @@ class _NamePageState extends State<NamePage> {
               .settings()
               .setName(name: name.isEmpty ? null : name),
     );
-    if (saved && mounted) closePage(context);
+    if (saved && mounted) closePageOf(context);
   }
 
   @override

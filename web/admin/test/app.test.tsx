@@ -210,6 +210,15 @@ describe("logging in with a link", () => {
 
     await shows(NOTICES.network);
   });
+
+  it("blames the link for nothing else that goes wrong", async () => {
+    const server = new FakeServer();
+    server.answer("POST", SESSION, 500, { errcode: "M_UNKNOWN" });
+    open("/admin/#link=abc", server);
+
+    await shows(NOTICES.unknown);
+    expect(root.textContent).not.toContain(NOTICES.linkInvalid);
+  });
 });
 
 describe("without a link", () => {
@@ -221,6 +230,15 @@ describe("without a link", () => {
     await shows(TEXT.signedOutTitle);
     expect(root.querySelector("[role=alert]")).toBeNull();
     expect(server.calls.map((c) => c.method)).toEqual(["GET"]);
+  });
+
+  it("does not take a server that fails for one that has no session", async () => {
+    const server = new FakeServer();
+    server.answer("GET", SESSION, 500, { errcode: "M_UNKNOWN" });
+    open("/admin/", server);
+
+    await shows(NOTICES.unknown);
+    expect(root.textContent).not.toContain(NOTICES.sessionEnded);
   });
 
   it("keeps a session the browser already has", async () => {

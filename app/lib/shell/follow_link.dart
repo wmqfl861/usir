@@ -79,7 +79,7 @@ Future<void> followLink(
   if (!context.mounted) return;
   if (pageOfLink(link, target) case final page?) {
     await (replace
-        ? replacePage<void>(context, page)
+        ? replacePageOf<void>(context, page)
         : openPage<void>(context, page));
     return;
   }

@@ -11,6 +11,7 @@
 
 #![cfg(feature = "devserver")]
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::iter;
@@ -942,6 +943,63 @@ fn nothing_is_left_out_that_the_server_fetched_from_another_one() {
     });
 }
 
+/// Somebody joins while the members are writing, and nobody else of their
+/// server is in the room. What was changed there before, that server may hear
+/// of only after the join, one change after the other. The device keeps to what
+/// is in effect.
+#[test]
+fn a_join_among_messages_brings_no_outdated_state() {
+    usir_testkit::block_on(async {
+        let there = SynapseHarness::new();
+        let here = SynapseHarness::on(DevServer::second_from_env());
+        let (alice, bob) = (there.new_account().await, here.new_account().await);
+        let request = CreateRoom {
+            encrypted: false,
+            initial_state: vec![StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }))],
+            ..Default::default()
+        };
+        let room = alice.matrix.create_room(request).await.expect("create room");
+        let rule = alice.matrix.set_key_rule(&room, KeyRule::Unencrypted).await;
+        rule.expect("set the rule");
+        let setting = "org.usir.test.setting";
+        for n in 1..=3 {
+            let change = StateEvent::new(setting, json!({ "v": 1, "n": n }));
+            alice.matrix.send_state(&room, change).await.expect("change it");
+        }
+
+        // Until he is there, and one more.
+        let is_there = Cell::new(false);
+        let writes = async {
+            let mut is_last = false;
+            while !is_last {
+                is_last = is_there.get();
+                let content = json!({ "msgtype": "m.text", "body": "message", "is_last": is_last });
+                let message = alice.matrix.send_message(&room, "m.room.message", content);
+                message.await.expect("send a message");
+            }
+        };
+        let reads = async {
+            let via = [there.server.server_name().await.expect("its name")];
+            bob.matrix.join_via(&room, &via).await.expect("join");
+            is_there.set(true);
+            let mut setting_now = None;
+            sync_until(&here, &bob, "the last message", |item| {
+                let (SyncItem::State(event) | SyncItem::Timeline(event)) = item else {
+                    return None;
+                };
+                if event.event_type == setting {
+                    setting_now = Some(event.content["n"].clone());
+                }
+                (event.content["is_last"] == true).then_some(())
+            })
+            .await;
+            setting_now
+        };
+        let ((), setting_now) = futures::join!(writes, reads);
+        assert_eq!(setting_now, Some(json!(3)));
+    });
+}
+
 /// `account` with cross-signing and secret storage under a new recovery key.
 async fn enable_recovery(account: &TestAccount) -> RecoverySecret {
     let crypto = &account.crypto;
@@ -999,6 +1057,63 @@ fn a_set_up_that_stopped_halfway_goes_on() {
             harness.tell(&alice, Uploads::PassOn);
             alice.crypto.bootstrap_cross_signing().await.expect(&what);
             assert!(is_set_up(&alice, &bob).await, "{what}");
+        }
+    });
+}
+
+/// The server has taken a new identity, and the app is closed before this
+/// device hears of it. It goes on with the same one, without another
+/// verification. When the server has not heard of it, nothing has changed.
+#[test]
+fn a_reset_whose_answer_got_lost_goes_on() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let bob = harness.new_account().await;
+        for (uploads, is_taken) in [(Uploads::Refuse, false), (Uploads::LoseAnswer, true)] {
+            let what = format!("{uploads:?}");
+            let upload = "/keys/device_signing/upload";
+            let alice = harness.new_account_behind(upload, Uploads::PassOn).await;
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            alice.crypto.bootstrap_cross_signing().await.expect("an identity");
+            let before = alice.crypto.own_cross_signing().await.expect("the identity").master_key;
+            let made = alice.crypto.start_cross_signing_reset().await.expect("make the keys");
+            let submitted = alice.crypto.submit_cross_signing_reset().await;
+            let CrossSigningReset::NeedsReauth { uia_session } = submitted.expect("submit them") else {
+                panic!("the account has an identity");
+            };
+            // The keys are kept for as long as there is no answer.
+            let keeps_them = async |alice: &TestAccount| {
+                let (store, _) = harness.crypto_store(alice).await;
+                let kept = store.get_custom_value("org.usir.cross_signing_reset").await;
+                kept.expect("read the store").is_some()
+            };
+            assert!(!keeps_them(&alice).await, "{what}: asked for a verification");
+            let nobody = ReauthCredential::new("not a credential".to_owned());
+            let refused = alice.crypto.finish_cross_signing_reset(&nobody).await;
+            assert_eq!(refused.expect_err(&what).code, codes::REAUTH_REFUSED, "{what}");
+            assert!(!keeps_them(&alice).await, "{what}: refused");
+            let credential = harness.reauth_credential(&alice, &uia_session).await;
+            harness.tell(&alice, uploads);
+            let lost = alice.crypto.finish_cross_signing_reset(&credential).await;
+            assert!(lost.expect_err(&what).is_retryable(), "{what}");
+            assert!(keeps_them(&alice).await, "{what}: no answer");
+            harness.tell(&alice, Uploads::PassOn);
+
+            let alice = harness.restart(alice).await;
+            let own = alice.crypto.own_cross_signing().await.expect("the identity");
+            assert_eq!(own.has_private_keys, !is_taken, "{what}");
+            let again = alice.crypto.submit_cross_signing_reset().await;
+            let now = if is_taken {
+                assert_eq!(again, Ok(CrossSigningReset::Done));
+                Some(made)
+            } else {
+                let refused = again.expect_err(&what).code;
+                assert_eq!(refused, codes::CROSS_SIGNING_RESET_NOT_STARTED);
+                before
+            };
+            assert!(is_set_up(&alice, &bob).await, "{what}");
+            assert_eq!(alice.crypto.held_master_key().await, Ok(now), "{what}");
+            assert_eq!(keeps_them(&alice).await, !is_taken, "{what}: in the end");
         }
     });
 }

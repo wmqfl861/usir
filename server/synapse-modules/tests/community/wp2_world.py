@@ -49,6 +49,8 @@ class Server:
         self._config.write_text(json.dumps(config))
         self.api = Synapse(f"http://127.0.0.1:{port}", directory / "homeserver.log")
         self._process: subprocess.Popen[bytes] | None = None
+        #: How often the reconciler had looked at every community before the last start.
+        self._looks = 0
         self.start()
 
     def start(self) -> None:
@@ -60,6 +62,7 @@ class Server:
         if self._process is not None:
             self._process.send_signal(how)
             self._process.wait(timeout=60)
+            self._looks = self._full_passes()
 
     @contextmanager
     def without_room(self) -> Iterator[None]:
@@ -73,9 +76,12 @@ class Server:
         finally:
             resource.prlimit(pid, limit, before)
 
-    def full_passes(self) -> int:
-        """How often the reconciler has looked at every community, as it does after a start."""
+    def _full_passes(self) -> int:
         return self.api.log.read_text(encoding="utf-8").count(" full reconciler pass of ")
+
+    def has_looked(self) -> bool:
+        """Whether the reconciler has looked at every community since the last start."""
+        return self._full_passes() > self._looks
 
     def rows(self, sql: str, *params: Any) -> list[tuple[Any, ...]]:
         db = sqlite3.connect(f"file:{self.api.database}?mode=ro", uri=True, timeout=30)
@@ -389,7 +395,8 @@ def _state_of(server: Server, c: Community) -> str | None:
 def settled(server: Server, c: Community, since: float = 0) -> bool:
     """Whether the reconciler has nothing left to do, nor Synapse with new names and with those
     who deleted their accounts. Both may have been unable to note that something was done that
-    they began before ``since``."""
+    they began before ``since``. A server that was killed may not have noted yet that there is
+    something to do: it finds out as it looks at every community after the start."""
     names = "SELECT 1 FROM scheduled_tasks WHERE action = 'update_join_states'"
     names += " AND status IN ('scheduled', 'active') AND timestamp > ?"
     left = "SELECT 1 FROM usir_community_spaces WHERE space_id = ? AND pending_since > ?"
@@ -397,7 +404,7 @@ def settled(server: Server, c: Community, since: float = 0) -> bool:
     since_ms = since * 1000
     busy = server.rows(names, since_ms) or server.rows(left, c.space_id, since_ms)
     busy = busy or server.rows("SELECT 1 FROM users_pending_deactivation")
-    return not busy and _state_of(server, c) != "creating"
+    return not busy and _state_of(server, c) != "creating" and server.has_looked()
 
 
 def differences(server: Server, c: Community) -> list[str]:

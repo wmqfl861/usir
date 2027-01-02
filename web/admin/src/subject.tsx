@@ -7,14 +7,16 @@
 import { type AdminApi, segment } from "./api.ts";
 import { Foreign } from "./foreign.tsx";
 import type { Action, KnownCommunity, Listed } from "./governance.ts";
+import { Nickname, Picture } from "./people.tsx";
 import type { Go } from "./places.ts";
-import type { ReportPage } from "./reports.ts";
+import type { Report, ReportPage } from "./reports.ts";
 import {
   COMMON_TEXT as C,
   CLOSING_TEXT,
   COMMUNITY_TEXT,
   formatTime,
   JOIN_MODES,
+  REPORT_TEXT as R,
   SUBJECT_TEXT as S,
 } from "./strings.ts";
 import { type Read, useRead } from "./ui.tsx";
@@ -59,8 +61,12 @@ export function CommunityName({ community }: { community: KnownCommunity }) {
 }
 
 /** What else there is to know of a community, in a few lines. */
-export function CommunityFacts({ community }: { community: KnownCommunity }) {
-  const { description, owner, join_mode, created_ts, listed } = community;
+export function CommunityFacts({
+  community,
+  api,
+  onSessionEnded,
+}: Omit<SubjectProps, "onNavigate"> & { community: KnownCommunity }) {
+  const { description, avatar, owner, join_mode, created_ts, listed } = community;
   const facts = [
     S.members(community.member_count, community.local_member_count),
     join_mode !== undefined && JOIN_MODES[join_mode],
@@ -76,7 +82,36 @@ export function CommunityFacts({ community }: { community: KnownCommunity }) {
           <Foreign text={description} most={MAX_DESCRIPTION} />
         </blockquote>
       )}
+      {avatar !== undefined && (
+        <Picture key={avatar} uri={avatar} api={api} onSessionEnded={onSessionEnded} />
+      )}
     </>
+  );
+}
+
+/** What the community of a report was called and looked like when the report came in. */
+export function CommunityThen({
+  before,
+  reportId,
+  ...props
+}: Omit<SubjectProps, "onNavigate"> & {
+  before: NonNullable<Report["community_before"]>;
+  reportId: string;
+}) {
+  const { name, description, avatar } = before;
+  return (
+    <div class="then">
+      <p>
+        {R.communityThen}
+        {name !== undefined && <Nickname name={name} />}
+      </p>
+      {description !== undefined && (
+        <blockquote>
+          <Foreign text={description} most={MAX_DESCRIPTION} />
+        </blockquote>
+      )}
+      {avatar !== undefined && <Picture uri={avatar} reportId={reportId} {...props} />}
+    </div>
   );
 }
 

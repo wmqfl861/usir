@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OnceCell, watch};
 use usir_media::content::role_of;
+use usir_types::archive::codes::STORAGE_FULL;
 use usir_types::archive::{FileRole, MessageRecord};
 use usir_types::matrix::codes;
 use usir_types::{
@@ -200,6 +201,14 @@ pub(super) struct Row {
     uploads: HashMap<MessageId, Upload>,
     /// Those that were taken back, in no order.
     backs: Vec<Back>,
+    /// How many times something has changed that can allow the user more in the
+    /// channel, since this process knows it.
+    allowances: u64,
+    /// The messages of which the user may not tell the others that they were
+    /// taken back, each with [`Self::allowances`] from before the server said
+    /// so. That is not in the archive: after the start of the app it is tried
+    /// once more.
+    untold: HashMap<MessageId, u64>,
     /// The last ones that are not among them any more. Whoever has read a
     /// message from the archive before that may still ask how far it is.
     done: VecDeque<MessageId>,
@@ -227,6 +236,8 @@ pub(super) struct Tries {
     /// How many times it was for something of which nobody knows whether it
     /// passes.
     refusals: u32,
+    /// What the last one failed with, if that was a phone without space.
+    full: Option<UsirError>,
 }
 
 impl Tries {
@@ -234,6 +245,7 @@ impl Tries {
     pub(super) fn have_failed(&mut self, error: &UsirError) -> bool {
         let outlook = Outlook::of(error);
         self.refusals += u32::from(outlook == Outlook::Unsure);
+        self.full = (error.code == STORAGE_FULL).then(|| error.clone());
         self.without_rule = match error.code == codes::KEY_RULE_MISSING {
             true => self.without_rule + 1,
             false => 0,
@@ -293,10 +305,14 @@ impl Row {
     }
 
     /// What is to be taken back next, for an account that is `suspended` or
-    /// not. That everybody hears of one can wait until no server has any.
+    /// not. That everybody hears of one can wait until no server has any, and
+    /// until the user may say it.
     pub(super) fn next_back(&self, suspended: bool) -> Option<&Back> {
+        let is_untold = |back: &Back| self.untold.get(&back.message) == Some(&self.allowances);
         let waiting = self.backs.iter().filter(|back| back.waits(suspended));
-        waiting.min_by_key(|back| back.is_deleted)
+        waiting
+            .filter(|back| !(back.is_deleted && is_untold(back)))
+            .min_by_key(|back| back.is_deleted)
     }
 
     /// How far all of them are, for an account that is `suspended` or not.
@@ -318,18 +334,22 @@ impl Row {
         let state = match &out.failed {
             Some(error) => OutgoingState::Failed(error.clone()),
             None if suspended => OutgoingState::Failed(UsirError::suspended()),
-            None if self.has_no_luck(out) => OutgoingState::Waiting,
-            None => OutgoingState::Sending,
+            None => match self.tries_of(out) {
+                // It goes by itself once there is space.
+                Some(Tries { full: Some(error), .. }) => OutgoingState::Failed(error.clone()),
+                Some(tries) if tries.have_no_luck() => OutgoingState::Waiting,
+                _ => OutgoingState::Sending,
+            },
         };
         out.taken_back.is_none().then_some(state)
     }
 
-    /// Whether the last attempt has failed with its files or, when these are
-    /// there, with the first message that can go.
-    fn has_no_luck(&self, out: &Out) -> bool {
+    /// How the last attempts went with its files or, when these are there,
+    /// with the first message that can go.
+    fn tries_of(&self, out: &Out) -> Option<&Tries> {
         match self.is_to_upload(out) {
-            true => self.upload_of(out).is_some_and(|upload| upload.tries.have_no_luck()),
-            false => self.tries.have_no_luck(),
+            true => self.upload_of(out).map(|upload| &upload.tries),
+            false => Some(&self.tries),
         }
     }
 }
@@ -411,10 +431,31 @@ impl Queue {
         }
     }
 
-    /// See [`Row::next_back`].
-    pub(super) fn next_back(&self, room: &RoomId, suspended: bool) -> Option<Back> {
+    /// See [`Row::next_back`]. With it is what [`Self::stays_untold`] asks for.
+    pub(super) fn next_back(&self, room: &RoomId, suspended: bool) -> Option<(Back, u64)> {
         let rows = self.rows.borrow();
-        rows.get(room)?.next_back(suspended).cloned()
+        let row = rows.get(room)?;
+        row.next_back(suspended).map(|back| (back.clone(), row.allowances))
+    }
+
+    /// The server does not let the user tell the others in `room` that
+    /// `message` was taken back. `allowances` are from before the phone asked
+    /// for that: when something has changed since, it asks again at once.
+    pub(super) fn stays_untold(&self, room: &RoomId, message: &MessageId, allowances: u64) {
+        self.note(room, |row| {
+            row.untold.insert(message.clone(), allowances);
+        });
+    }
+
+    /// Something has changed that can allow the user more in `room`.
+    pub(super) fn may_allow_more(&self, room: &RoomId) {
+        self.rows.send_if_modified(|rows| {
+            let Some(row) = rows.get_mut(room) else {
+                return false;
+            };
+            row.allowances += 1;
+            !row.untold.is_empty()
+        });
     }
 
     /// Those in `room` are `outs` and `backs` from now on.
@@ -429,6 +470,8 @@ impl Queue {
             // One that is sent again begins anew.
             let still_goes = |id: &MessageId| row.outs.iter().any(|out| out.message == *id && out.waits());
             row.uploads.retain(|id, _| still_goes(id));
+            row.untold
+                .retain(|id, _| row.backs.iter().any(|back| back.message == *id));
         });
     }
 
@@ -566,6 +609,9 @@ impl Outlook {
             // The login is over, and the next one goes on with it.
             ErrorKind::Unauthorized => Self::Later,
             _ if error.is_retryable() || error.code == codes::KEY_RULE_MISSING => Self::Later,
+            // Until the user has made space on the phone. What the others
+            // write waits for that as well.
+            _ if error.code == STORAGE_FULL => Self::Later,
             _ => Self::Unsure,
         }
     }

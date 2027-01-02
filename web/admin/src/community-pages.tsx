@@ -249,7 +249,7 @@ function Community({
           <p class="ids">
             {spaceId} · {known.local ? S.createdHere : T.createdOn(known.server_name)}
           </p>
-          <CommunityFacts community={known} />
+          <CommunityFacts community={known} api={api} onSessionEnded={onSessionEnded} />
         </>
       )}
       <Before

@@ -134,9 +134,10 @@ class FakeValkey(_Server):
             elif name == "PSUBSCRIBE" and (
                 self.anonymous or (authenticated and args[1:] == [PATTERN])
             ):
-                conn.sendall(b"*3\r\n" + bulk("psubscribe") + bulk(args[1]) + b":1\r\n")
                 subscribed = True
+                # Who has the answer gets all that is published from then on.
                 with self.lock:
+                    conn.sendall(b"*3\r\n" + bulk("psubscribe") + bulk(args[1]) + b":1\r\n")
                     self.subscribers.append(conn)
                 self.subscribed.set()
             elif name == "PING":

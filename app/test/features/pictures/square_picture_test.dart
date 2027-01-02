@@ -62,11 +62,13 @@ void main() {
   /// The files that the user decided on.
   final used = <Uint8List>[];
 
-  /// What keeps the app from using them.
+  /// What keeps the app from using them, and until when it takes.
   UsirError? refusal;
+  Completer<void>? answer;
   setUp(() {
     used.clear();
     refusal = null;
+    answer = null;
   });
 
   /// Opens the picker, in which the user takes [file]. Goes on until
@@ -88,6 +90,7 @@ void main() {
         onUse: (file) async {
           if (refusal case final refusal?) throw refusal;
           used.add(file);
+          await answer?.future;
         },
         describe: (context, error) =>
             error.code == MockErrors.offline.code ? null : 'No room',
@@ -133,6 +136,16 @@ void main() {
     expect(cut.at(10, 100), _red);
     expect(cut.at(100, 100), _green);
     expect(cut.at(190, 100), _blue);
+  });
+
+  testWidgets('leaves what the user opens meanwhile alone', (tester) async {
+    answer = Completer<void>();
+    await open(tester, await stripes(tester));
+    await tester.tap(key('picture.use'));
+    await letPicturesLoad(tester, until: () => used.isNotEmpty);
+    await goOnMeanwhile(tester, answer!);
+    expect(find.byType(SquarePicturePage), findsNothing);
+    expect(find.text('the page below'), findsOneWidget);
   });
 
   testWidgets('gives what shows after moving it', (tester) async {

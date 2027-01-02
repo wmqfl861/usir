@@ -10,6 +10,8 @@
 //! - [`KeyRuleStateStore`] stores the list of all members of a room, which
 //!   the SDK asks the server for, without those of whom a sync has told in
 //!   the meantime ([`crate::lists::Told`]);
+//! - [`KeyRuleStateStore`] lets no sync fail because of the names that the SDK
+//!   gives to rooms ([`crate::taking_in`]);
 //! - [`KeyRuleCryptoStore`] checks `save_changes` before it stores an
 //!   outbound room key with to-device messages waiting to carry it, and
 //!   refuses the save when one of those devices is not allowed, for which it
@@ -87,6 +89,7 @@ use matrix_sdk_base::store::{
 use matrix_sdk_base::{MinimalRoomMemberEvent, RoomInfo, RoomMemberships, StateChanges, StoreError};
 use zeroize::Zeroizing;
 
+use crate::given_keys::GivenKeys;
 use crate::history::{self, History};
 use crate::key_rooms::KeyRooms;
 use crate::key_rules::KeyRules;
@@ -139,9 +142,9 @@ impl StateStore for KeyRuleStateStore {
     }
 
     async fn save_changes(&self, changes: &StateChanges) -> Result<(), Self::Error> {
-        self.told
-            .save(&self.inner, changes, self.rules.own_user().as_deref())
-            .await
+        let own_user = self.rules.own_user();
+        let save = self.told.save(&self.inner, changes, own_user.as_deref());
+        taking_in::store_rooms(changes, save).await
     }
 
     async fn get_presence_event(&self, user_id: &UserId) -> Result<Option<Raw<PresenceEvent>>, Self::Error> {
@@ -493,6 +496,7 @@ pub(crate) struct KeyRuleCryptoStore {
     pub(crate) secret_requests: Arc<SecretRequests>,
     pub(crate) arrivals: Arc<Arrivals>,
     pub(crate) key_rooms: Arc<KeyRooms>,
+    pub(crate) given_keys: GivenKeys,
 }
 
 impl KeyRuleCryptoStore {
@@ -578,18 +582,28 @@ impl KeyRuleCryptoStore {
     /// messages that carry it, and hands those messages out for sending only
     /// after this save; a refused save therefore sends nothing, and the SDK
     /// discards that room key. Sessions from a key bundle and the room keys
-    /// this device sends with count as used now. Backup keys that other
-    /// devices sent are left out while none may be taken. Whoever wants to
-    /// hear of room keys hears of the new ones and of those whose sender this
-    /// device knows better now.
+    /// this device sends with count as used now, and it notes whom these are
+    /// for in channels. Backup keys that other devices sent are left out while
+    /// none may be taken. Whoever wants to hear of room keys hears of the new
+    /// ones and of those whose sender this device knows better now.
     async fn save(&self, mut changes: Changes) -> Result<(), CryptoStoreError> {
-        self.rules
+        let of_channels = self
+            .rules
             .check_outbound(
                 &changes.outbound_group_sessions,
                 self.inner.as_ref(),
                 self.state.as_ref(),
             )
             .await?;
+        if let Some(now) = self.history.now() {
+            for mut key in of_channels {
+                if !self.given_keys.knows_all(&key).await {
+                    let readers = self.rules.readers(key.session.room_id(), self.state.as_ref()).await;
+                    key.users.extend(readers.map_err(CryptoStoreError::backend)?);
+                }
+                self.given_keys.note(self.inner.as_ref(), &key, now).await?;
+            }
+        }
         let mut used_now = bundled(&changes.inbound_group_sessions);
         used_now.extend(sending(&changes.outbound_group_sessions));
         if !self.pause.takes_secrets() {
@@ -1044,6 +1058,7 @@ mod tests {
             secret_requests: Arc::default(),
             arrivals: Arc::default(),
             key_rooms: Arc::default(),
+            given_keys: GivenKeys::default(),
         }
     }
 

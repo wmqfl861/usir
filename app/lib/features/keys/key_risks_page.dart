@@ -67,9 +67,10 @@ class _KeyRisksPageState extends State<KeyRisksPage> {
       ),
     );
     if (!made || !mounted) return;
-    await openOverFirstPage<void>(
+    await replacePageOf<void>(
       context,
       KeyBackupPage(setup: newAccountSetup(auth, draft, key)),
+      overFirst: true,
     );
   }
 
@@ -135,6 +136,9 @@ KeySetup newAccountSetup(AuthApi auth, LoginDraft draft, NewKey key) =>
           language: language,
         );
       },
-      onBackedUp: (context) =>
-          openOverFirstPage<void>(context, KeyRegisterPage(draft: draft)),
+      onBackedUp: (context) => replacePageOf<void>(
+        context,
+        KeyRegisterPage(draft: draft),
+        overFirst: true,
+      ),
     );

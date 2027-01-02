@@ -123,6 +123,7 @@
 //! [`FakeDevices`] makes the devices for whoever opens them by the address of
 //! their server and a directory.
 
+mod asked_keys;
 mod communities;
 pub mod conformance;
 mod cuts;
@@ -477,6 +478,9 @@ struct Device {
     /// The pause of a key rotation, which outlives the client as the real
     /// client's store does.
     pause: Option<secrets::RotationPause>,
+    /// The new cross-signing keys of a reset that the server took and the
+    /// device has had no answer about. They outlive the client as well.
+    unanswered_reset: Option<MasterKey>,
     /// The rooms the device knows, as the real client keeps them from its
     /// syncs: those its account was in, invited to or knocking on when it
     /// synced, or had been removed from, and those it created, joined or
@@ -510,6 +514,8 @@ struct Device {
     lists: BTreeMap<RoomId, lists::MemberList>,
     /// What it knows of the devices of the peers of its direct chats.
     peers: peers::Peers,
+    /// The room keys that it lacks for what it got.
+    missing_keys: Vec<asked_keys::Missing>,
     /// The other accounts whose identity the device knows, as the real
     /// client does: those it asked for or sent something to, and the members
     /// of the encrypted rooms that it has heard of.
@@ -634,6 +640,9 @@ struct FakeSession {
     next_index: u32,
     /// The devices the key went to.
     keyed: BTreeSet<(UserId, DeviceId)>,
+    /// The accounts it was for while it was in use, each with its identity then
+    /// and the first message.
+    readers: BTreeMap<(UserId, MasterKey), u32>,
     /// The devices that have the key, with the first message index each
     /// one can decrypt.
     holders: BTreeMap<(UserId, DeviceId), u32>,
@@ -724,6 +733,7 @@ impl Room {
                 made_by: Some(device.clone()),
                 next_index: 0,
                 keyed: BTreeSet::new(),
+                readers: BTreeMap::new(),
                 holders: BTreeMap::from([(device.clone(), 0)]),
                 seen: BTreeMap::new(),
                 shared_history: self.shares_history(),
@@ -1057,6 +1067,7 @@ impl Device {
             self.held_identities.push(master_key.clone());
         }
         self.private_keys = Some(master_key);
+        self.unanswered_reset = None;
         self.signed = true;
     }
 
@@ -1380,6 +1391,13 @@ impl Server {
         Ok(())
     }
 
+    /// Uploads the new keys of a reset in the same way. `device` keeps them
+    /// until it has the answer.
+    fn upload_reset(&mut self, user: &UserId, device: &DeviceId, master_key: &MasterKey) -> Result<()> {
+        self.own_device_mut(user, device)?.unanswered_reset = Some(master_key.clone());
+        self.upload_identity(user, device, master_key)
+    }
+
     /// The current master key of `user`, if it has cross-signing.
     fn master_key(&self, user: &UserId) -> Option<MasterKey> {
         self.accounts
@@ -1616,6 +1634,7 @@ impl Server {
             recipients.push(also.clone());
         }
         let withheld = room.withheld.clone();
+        let may_read = |user: &UserId| keyed(user) && !withheld.contains(user);
 
         // Every device of the recipients, and whether it gets the room key.
         let mut devices: Vec<((UserId, DeviceId), bool)> = Vec::new();
@@ -1625,7 +1644,7 @@ impl Server {
             };
             for device in account.devices.keys() {
                 let own = user == sender && Some(device) == sender_device;
-                let gets_key = own || (keyed(user) && !withheld.contains(user) && self.cross_signed(user, device));
+                let gets_key = own || (may_read(user) && self.cross_signed(user, device));
                 devices.push(((user.clone(), device.clone()), gets_key));
             }
         }
@@ -1642,7 +1661,17 @@ impl Server {
                     .needs_new_session(&me, &keyed_now)
                     .then(|| fake_public_key(self.next()));
                 let master_key = self.master_key(sender).filter(|_| self.cross_signed(sender, device));
+                // With or without a device at the moment.
+                let readers: Vec<(UserId, MasterKey)> = recipients
+                    .iter()
+                    .filter(|user| may_read(user))
+                    .filter_map(|user| Some((user.clone(), self.master_key(user)?)))
+                    .collect();
                 let (megolm, new_holders) = self.room_mut(room_id)?.encrypt(&me, master_key, &devices, fresh);
+                let session = &mut self.room_mut(room_id)?.sessions[megolm.session];
+                for reader in readers {
+                    session.readers.entry(reader).or_insert(megolm.index);
+                }
                 for holder in &new_holders {
                     if self.device_mut(holder).is_some_and(|device| device.is_out) {
                         // It waits at the server, for nobody.
@@ -1763,6 +1792,42 @@ impl Server {
         if let Some(device) = self.accounts.get_mut(user).and_then(|a| a.devices.get_mut(device)) {
             device.inbox.push(item);
         }
+    }
+
+    /// `me` sends a message to those of the devices `targets` that the identity
+    /// with the master key `signed_by` vouches for.
+    fn send_to_devices(
+        &mut self,
+        me: &(UserId, DeviceId),
+        event_type: &str,
+        targets: &[DeviceTarget],
+        signed_by: &MasterKey,
+        content: &Value,
+    ) -> ToDeviceReport {
+        let sender_key = self.device_mut(me).map(|device| device.key());
+        let mut report = ToDeviceReport::default();
+        for target in targets {
+            self.acquaint(me, &target.user_id);
+            if self.signed_by(&target.user_id, &target.device_id) == Some(signed_by) {
+                // The receiving client takes these types only unencrypted.
+                if is_plain_to_device_type(event_type) {
+                    continue;
+                }
+                let item = SyncItem::ToDevice(ToDeviceEvent {
+                    sender: me.0.clone(),
+                    sender_device: Some(me.1.clone()),
+                    sender_key: sender_key.clone(),
+                    // Known only when the receiving device syncs.
+                    sender_master_key: None,
+                    event_type: event_type.to_owned(),
+                    content: content.clone(),
+                });
+                self.push(&target.user_id, &target.device_id, item);
+            } else {
+                report.failed.push(target.clone());
+            }
+        }
+        report
     }
 
     fn push_to_account(&mut self, user: &UserId, item: &SyncItem) {
@@ -2902,6 +2967,7 @@ impl FakeMatrix {
                 changed: peers::Changed::default(),
                 alerted: HashSet::new(),
                 outsiders: Outsiders::default(),
+                exchange: asked_keys::Exchange::default(),
                 replaced: BTreeSet::new(),
                 pending_reset: None,
                 room_list: RoomListCheck::default(),
@@ -3505,6 +3571,7 @@ impl FakeMatrix {
             made_by: None,
             next_index: 1,
             keyed: devices.iter().cloned().collect(),
+            readers: BTreeMap::new(),
             holders: devices.iter().map(|device| (device.clone(), 0)).collect(),
             seen: BTreeMap::new(),
             shared_history: forged_in.shares_history(),
@@ -3574,6 +3641,7 @@ struct ClientState {
     /// The key rule alerts reported so far, each reported once.
     alerted: HashSet<KeyRuleAlert>,
     outsiders: Outsiders,
+    exchange: asked_keys::Exchange,
     /// The rooms whose member lists the device took whole since the last sync.
     replaced: BTreeSet<RoomId>,
     /// The new cross-signing keys that the server has not taken yet.
@@ -3585,7 +3653,7 @@ struct ClientState {
 }
 
 /// New cross-signing keys of a reset, as the real client keeps them in
-/// memory.
+/// memory ([`Device::unanswered_reset`] is what it stores of them).
 #[derive(Clone)]
 struct PendingReset {
     master_key: MasterKey,
@@ -3686,6 +3754,15 @@ impl FakeMatrixClient {
             master_key,
             device_signed: server.cross_signed(&me, &device),
         })
+    }
+
+    /// Beside a sync the device gives others the room keys that they ask for,
+    /// and asks for those that it lacks.
+    fn exchange_room_keys(&self) {
+        let mut server = self.server.lock();
+        if let Ok(me) = self.me(&server) {
+            server.exchange_room_keys(&me, &mut self.lock());
+        }
     }
 
     /// The device asks for the whole member lists of `rooms`, but not where
@@ -3858,6 +3935,7 @@ impl MatrixGateway for FakeMatrixClient {
         if let Some(error) = self.server.lock().syncs_fail.get(&session.device_id) {
             return Err(error.clone());
         }
+        self.exchange_room_keys();
         self.wait_for_news(timeout, given_up.as_mut()).await?;
         self.take_turn().await;
         if given_up.enable() {
@@ -3919,6 +3997,12 @@ impl MatrixGateway for FakeMatrixClient {
             items.extend(server.gone_rooms(&me));
         }
         state.room_list.synced(now, compared);
+        let events = items.iter().filter_map(|item| match item {
+            SyncItem::Timeline(event) => Some(event),
+            _ => None,
+        });
+        server.note_missing_keys(&me, events);
+        state.exchange.synced(&mut items);
         // In a direct chat only the events of both sides reach the caller.
         items.retain(|item| match item {
             SyncItem::Timeline(event) | SyncItem::State(event) => match state.key_rules.get(&event.room_id) {
@@ -4306,6 +4390,7 @@ impl MatrixGateway for FakeMatrixClient {
             events.retain(|event| event.sender == me.0 || event.sender == peer);
         }
         server.note_strangers(&me, &events);
+        server.note_missing_keys(&me, &events);
         // As Synapse, which says that there is no more only once nothing
         // comes. Before the creation of the room there is nothing.
         let first = first.filter(|_| seen.first() != Some(&0));
@@ -4659,31 +4744,7 @@ impl MatrixGateway for FakeMatrixClient {
         if let Some(user) = target_account(targets)? {
             server.has_keys_of(&me.0, user)?;
         }
-        let sender_key = server.device_mut(&me).map(|device| device.key());
-        let (sender, sender_device) = me.clone();
-        let mut report = ToDeviceReport::default();
-        for target in targets {
-            server.acquaint(&me, &target.user_id);
-            if server.signed_by(&target.user_id, &target.device_id) == Some(signed_by) {
-                // The receiving client takes these types only unencrypted.
-                if is_plain_to_device_type(event_type) {
-                    continue;
-                }
-                let item = SyncItem::ToDevice(ToDeviceEvent {
-                    sender: sender.clone(),
-                    sender_device: Some(sender_device.clone()),
-                    sender_key: sender_key.clone(),
-                    // Known only when the receiving device syncs.
-                    sender_master_key: None,
-                    event_type: event_type.to_owned(),
-                    content: content.clone(),
-                });
-                server.push(&target.user_id, &target.device_id, item);
-            } else {
-                report.failed.push(target.clone());
-            }
-        }
-        Ok(report)
+        Ok(server.send_to_devices(&me, event_type, targets, signed_by, &content))
     }
 
     async fn room_account_data(&self, room: &RoomId, event_type: &str) -> Result<Option<Value>> {
@@ -5200,6 +5261,7 @@ impl CryptoGateway for FakeMatrixClient {
         let (me, device) = self.me(&server)?;
         let master_key = server.new_master_key();
         server.note_reset(&me, &device, &master_key)?;
+        server.own_device_mut(&me, &device)?.unanswered_reset = None;
         self.lock().pending_reset = Some(PendingReset {
             master_key: master_key.clone(),
             uia_session: None,
@@ -5213,15 +5275,26 @@ impl CryptoGateway for FakeMatrixClient {
         let device = self.me(&server)?;
         self.lock().verifications.give_up(&mut server, &device);
         let (me, device) = device;
-        let pending = self.lock().pending_reset.clone().ok_or_else(reset_not_started)?;
+        let current = server.master_key(&me);
+        let pending = self.lock().pending_reset.clone();
+        let pending = pending.or_else(|| {
+            // Of no use before the server shows them.
+            let kept = server.accounts.get(&me)?.devices.get(&device)?.unanswered_reset.clone();
+            let master_key = kept.filter(|kept| current.as_ref() == Some(kept))?;
+            Some(PendingReset {
+                master_key,
+                uia_session: None,
+            })
+        });
+        let pending = pending.ok_or_else(reset_not_started)?;
         // A server takes the first keys of an account, and the very keys it
         // has already, without a second verification, as Synapse does.
-        let current = server.master_key(&me);
         if current.is_none() || current.as_ref() == Some(&pending.master_key) {
-            server.upload_identity(&me, &device, &pending.master_key)?;
+            server.upload_reset(&me, &device, &pending.master_key)?;
             self.lock().pending_reset = None;
             return Ok(CrossSigningReset::Done);
         }
+        server.own_device_mut(&me, &device)?.unanswered_reset = None;
         let uia_session = server.new_uia_session(me, None);
         self.lock().pending_reset = Some(PendingReset {
             uia_session: Some(uia_session.clone()),
@@ -5247,7 +5320,7 @@ impl CryptoGateway for FakeMatrixClient {
         if server.master_key(&me).as_ref() != Some(&master_key) {
             server.pass_uia(&uia_session, &me, None, credential)?;
         }
-        server.upload_identity(&me, &device, &master_key)?;
+        server.upload_reset(&me, &device, &master_key)?;
         self.lock().pending_reset = None;
         Ok(())
     }

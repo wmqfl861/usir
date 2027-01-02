@@ -880,33 +880,42 @@ fn transition_secrets_are_written_once_more() {
 
 /// When the answer to the upload of new cross-signing keys is lost, the
 /// account has them and the device does not; the same keys again need no
-/// second verification (`FakeMatrix::lose_next_identity_answer`).
+/// second verification, also when the app was closed meanwhile
+/// (`FakeMatrix::lose_next_identity_answer`). They wait for nothing else.
 #[test]
 fn resets_without_an_answer_are_submitted_again() {
-    let (harness, alice, _bob, _room) = room_with_two();
-    let server = harness.server();
-    let crypto = &alice.crypto;
-    block_on(async {
-        let made = crypto.start_cross_signing_reset().await.unwrap();
-        let CrossSigningReset::NeedsReauth { uia_session } = crypto.submit_cross_signing_reset().await.unwrap() else {
-            panic!("the account has cross-signing");
-        };
-        let credential = server.reauth_credential(&alice.user_id, &uia_session).unwrap();
-        server.lose_next_identity_answer(&alice.user_id).unwrap();
-        let lost = crypto.finish_cross_signing_reset(&credential).await.unwrap_err();
-        assert_eq!(lost.kind, ErrorKind::Network);
-        let own = crypto.own_cross_signing().await.unwrap();
-        assert_eq!(own.master_key.as_ref(), Some(&made));
-        assert!(!own.has_private_keys && !own.device_signed, "{own:?}");
+    for is_closed in [false, true] {
+        let (harness, mut alice, _bob, _room) = room_with_two();
+        let server = harness.server();
+        block_on(async {
+            let made = alice.crypto.start_cross_signing_reset().await.unwrap();
+            let submitted = alice.crypto.submit_cross_signing_reset().await.unwrap();
+            let CrossSigningReset::NeedsReauth { uia_session } = submitted else {
+                panic!("the account has cross-signing");
+            };
+            let credential = server.reauth_credential(&alice.user_id, &uia_session).unwrap();
+            server.lose_next_identity_answer(&alice.user_id).unwrap();
+            let lost = alice.crypto.finish_cross_signing_reset(&credential).await.unwrap_err();
+            assert_eq!(lost.kind, ErrorKind::Network);
+            if is_closed {
+                alice = harness.restart(alice).await;
+            }
+            let own = alice.crypto.own_cross_signing().await.unwrap();
+            assert_eq!(own.master_key.as_ref(), Some(&made));
+            assert!(!own.has_private_keys && !own.device_signed, "{own:?}");
 
-        assert_eq!(
-            crypto.submit_cross_signing_reset().await.unwrap(),
-            CrossSigningReset::Done
-        );
-        let own = crypto.own_cross_signing().await.unwrap();
-        assert_eq!(own.master_key.as_ref(), Some(&made));
-        assert!(own.has_private_keys && own.device_signed, "{own:?}");
-    });
+            assert_eq!(
+                alice.crypto.submit_cross_signing_reset().await.unwrap(),
+                CrossSigningReset::Done
+            );
+            let own = alice.crypto.own_cross_signing().await.unwrap();
+            assert_eq!(own.master_key.as_ref(), Some(&made));
+            assert!(own.has_private_keys && own.device_signed, "{own:?}");
+            let alice = harness.restart(alice).await;
+            let nothing = alice.crypto.submit_cross_signing_reset().await.unwrap_err();
+            assert_eq!(nothing.code, matrix_codes::CROSS_SIGNING_RESET_NOT_STARTED);
+        });
+    }
 }
 
 /// When the answer to the first set-up of cross-signing is lost, the device

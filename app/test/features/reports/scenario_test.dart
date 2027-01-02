@@ -46,6 +46,7 @@ void main() {
     expect(forward, isTrue);
   });
 
+  // On an iPhone the pages come in from the side.
   testWidgets('somebody reports a picture in an encrypted community', (
     tester,
   ) async {
@@ -88,7 +89,7 @@ void main() {
     expect(reason, ReportReason.harassment);
     expect(comment, '没有问过我就发了');
     expect(forward, isTrue);
-  });
+  }, variant: TargetPlatformVariant.mobile());
 
   testWidgets('somebody reports a community of the directory', (tester) async {
     final operators = MockReportsApi();

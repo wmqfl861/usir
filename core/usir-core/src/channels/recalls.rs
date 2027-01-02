@@ -269,7 +269,7 @@ impl Inner {
             let _writing = self.writing.lock().await;
             self.queue.next_back(room, self.suspended)
         };
-        let Some(back) = next else {
+        let Some((back, allowances)) = next else {
             return Ok(false);
         };
         let step = match (&back.says, back.is_deleted) {
@@ -292,6 +292,7 @@ impl Inner {
         match went {
             Ok(()) => {}
             Err(e) if !tries.have_failed(&e) => return Err(e),
+            Err(e) if back.is_deleted && may_pass(&e) => self.queue.stays_untold(room, &back.message, allowances),
             Err(e) => work.gives_up(at, e).await?,
         }
         *tries = Tries::default();
@@ -768,6 +769,12 @@ impl Work<'_> {
         let named = newest.filter(|message| !self.is_dropped(&message.id) && is_named(message));
         Ok(named.cloned().collect())
     }
+}
+
+/// Whether the server may take what it refused with `error` once the user may
+/// do more in the channel.
+fn may_pass(error: &UsirError) -> bool {
+    error.kind == ErrorKind::Forbidden || error.code == codes::OUTSIDE_COMMUNITY
 }
 
 #[cfg(test)]

@@ -89,6 +89,33 @@ List<String> namelessFields(String path, String source) {
   return found;
 }
 
+/// Finds functions that close or replace the page on top after they have
+/// waited for something ([_forThePageOnTop]). By then another page may be
+/// there: the user has followed a notification or a link meanwhile, and would
+/// lose what they look at. The page that waited says which one is meant.
+///
+/// Left alone is a page that stays until the user closes it, the last word
+/// about what is over, and what comes after `backToPage`, which has closed
+/// everything on top.
+List<String> pagesOnTopAfterWaiting(String path, String source) {
+  final found = <String>[];
+  _parse(path, source, (unit, lineOf) {
+    unit.accept(
+      _Calls((node) {
+        final name = node.methodName.name;
+        final instead = _forThePageOnTop[name];
+        if (instead == null || node.target != null) return;
+        final stays = node.argumentList.arguments.any(
+          (argument) => argument.toSource() == 'stays: true',
+        );
+        if (stays || !_hasWaited(node)) return;
+        found.add('$path:${lineOf(node)}: $name after a wait, not $instead');
+      }),
+    );
+  });
+  return found;
+}
+
 /// Finds imports of [path] that start with one of [forbidden], both given
 /// relative to `lib/`.
 List<String> importsOf(
@@ -197,6 +224,15 @@ const _networkLibraries = [
   'package:web_socket',
 ];
 
+/// What closes or replaces the page on top, and what does the same for the
+/// page that calls it (`shell/navigation.dart`).
+const _forThePageOnTop = {
+  'closePage': 'closePageOf',
+  'replacePage': 'replacePageOf',
+  'openOverFirstPage': 'replacePageOf with overFirst',
+  'backToTabs': 'backToTabsFrom',
+};
+
 void _parse(
   String path,
   String source,
@@ -249,6 +285,58 @@ bool _isWithin(String name, AstNode node) {
     if (above is ArgumentList && _calledWith(above) == name) return true;
   }
   return false;
+}
+
+/// Whether the function around [call] may have waited for something before it,
+/// and has not closed what came on top meanwhile.
+bool _hasWaited(MethodInvocation call) {
+  final function = call.thisOrAncestorOfType<FunctionBody>();
+  if (function == null || !function.isAsynchronous) return false;
+  final steps = _Steps(before: call);
+  function.visitChildren(steps);
+  return steps.hasWaited;
+}
+
+/// Goes through a function up to the call [before], but not into the functions
+/// inside it.
+class _Steps extends RecursiveAstVisitor<void> {
+  _Steps({required this.before});
+
+  final MethodInvocation before;
+
+  /// Whether it has waited since it has last closed what is on top.
+  bool hasWaited = false;
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitAwaitExpression(AwaitExpression node) {
+    super.visitAwaitExpression(node);
+    final isAround = node.offset <= before.offset && before.end <= node.end;
+    if (!isAround && node.offset < before.end) hasWaited = true;
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    super.visitMethodInvocation(node);
+    final closesOthers =
+        node.methodName.name == 'backToPage' && node.end <= before.offset;
+    if (closesOthers) hasWaited = false;
+  }
+}
+
+/// Visits every call.
+class _Calls extends RecursiveAstVisitor<void> {
+  _Calls(this.found);
+
+  final void Function(MethodInvocation node) found;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    found(node);
+    super.visitMethodInvocation(node);
+  }
 }
 
 /// Visits every argument with a name.

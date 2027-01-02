@@ -19,9 +19,11 @@ from synapse.storage.databases.main.stream import StreamWorkerStore
 from synapse.types import RoomStreamToken
 from twisted.internet import defer
 
-from tests.common.history import LAST, OTHER, ROOM, THERE, Server, done, down, names
+from tests.common.history import LAST, OTHER, ROOM, THERE, Server, done, down, names, to_an_end
 from tests.common.test_missed_messages import a_room, before
 from usir_synapse.common.older_messages import AGAIN_S, PATIENCE_S, SERVERS, OlderMessages
+
+__all__ = ["to_an_end"]
 
 #: How many messages this server lacks of the room.
 OLDER = 20
@@ -50,7 +52,7 @@ def test_two_that_ask_at_once_both_get_everything() -> None:
     server = a_server()
     server.state = defer.Deferred()
     first, second = page(server, 30, 100), page(server, 30, 100)
-    server.state.callback(None)
+    server.goes_on("state")
     server.write(OLDER)
     assert got(first) == got(second) == down("m", 30)
 
@@ -105,8 +107,7 @@ def test_a_page_that_was_being_read_when_a_round_began_is_read_again() -> None:
     )
     server.go(server.federation.maybe_backfill(ROOM, 30, 100))
     server.write()
-    database, server.database = server.database, None
-    database.callback(None)
+    server.goes_on("database")
     assert not reading.called
     server.write(OLDER - 1)
     events, _, _ = done(reading)
@@ -120,7 +121,7 @@ def test_nobody_waits_before_the_first_message_is_written() -> None:
     server.state = defer.Deferred()
     first = page(server, 30, 100)
     assert got(page(server, 30, 5)) == down("m", 30, 26)
-    server.state.callback(None)
+    server.goes_on("state")
     assert got(page(server, 30, 5)) is None
     server.write(OLDER)
     assert got(first) == down("m", 30)
@@ -324,6 +325,39 @@ class Phone:
                 self.asks = False
             else:
                 self.start = answer.end_token.room_key
+
+
+def test_a_sync_token_in_backfilled_history_becomes_a_place_in_the_room() -> None:
+    """A sync hands the phone a place in the stream (``prev_batch``). Where it is below zero, the
+    history there was got from other servers, whose place in the stream is not its place in the
+    room, so going back from it by the stream skips messages (issue #1423, found by the nightly
+    check). The repair turns such a token into the room's order (topological) at the same
+    boundary, so a phone that still holds the old place reads right. A place at or above zero, one
+    already by depth, or one with no event just above it, is left as it is."""
+    server = Server()
+    server.talk("m", 20, here=False)  # m1..m20 only on the other server
+    server.talk("m", 30, "m20", first=21)  # m21..m30 here, live (stream above zero)
+    assert server.everything(100) == down("m", 30)  # paging back gets m1..m20 (below zero)
+    ((stream, depth),) = server.connection.execute(
+        "SELECT stream_ordering, topological_ordering FROM events WHERE event_id = 'm15'"
+    ).fetchall()
+    assert stream < 0  # m15 was got from the other server
+    anchor = server.older_messages._anchor
+
+    def anchored(key: RoomStreamToken) -> RoomStreamToken:
+        return done(server.go(anchor({"from_key": key, "room_id": ROOM})))["from_key"]
+
+    # A sync whose earliest kept event is m15 hands the token one below m15's stream.
+    assert anchored(RoomStreamToken(stream=stream - 1)) == RoomStreamToken(
+        topological=depth, stream=stream - 1
+    )
+    # Left as it is: above zero, already by depth, and below zero with no event just above.
+    for same in (
+        RoomStreamToken(stream=5),
+        RoomStreamToken(topological=depth, stream=stream - 1),
+        RoomStreamToken(stream=-99999),
+    ):
+        assert anchored(same) == same
 
 
 def test_install_is_a_safe_no_op_without_a_real_homeserver() -> None:

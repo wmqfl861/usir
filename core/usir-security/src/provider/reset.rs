@@ -74,6 +74,10 @@ pub(super) struct Reset {
     /// The master key of the new identity. Written before the server hears of
     /// it, so that this device knows later that the identity is its own.
     master_key: MasterKey,
+    /// The server has heard that the user was verified for it. So it may have
+    /// taken the identity, whatever this device knows of that.
+    #[serde(default)]
+    may_be_taken: bool,
     /// The new key backup is there.
     has_key_backup: bool,
 }
@@ -148,6 +152,7 @@ impl DeviceIdentity {
         let reset = Reset {
             device: self.this_device()?.device_id.to_string(),
             master_key: self.crypto.start_cross_signing_reset().await?,
+            may_be_taken: false,
             has_key_backup: false,
         };
         self.keep_reset(&reset).await?;
@@ -191,7 +196,7 @@ impl DeviceIdentity {
             };
         }
         let kept = kept.filter(|kept| kept.master_key == new.master_key);
-        let kept = kept.ok_or_else(|| {
+        let mut kept = kept.ok_or_else(|| {
             let message = "another reset has taken the place of this one";
             UsirError::new(
                 ErrorKind::Conflict,
@@ -201,19 +206,26 @@ impl DeviceIdentity {
         })?;
         self.know(new.clone());
         if !is_held {
+            kept.may_be_taken = true;
+            self.keep_reset(&kept).await?;
             self.crypto.finish_cross_signing_reset(credential).await?;
         }
         self.complete(kept).await
     }
 
-    /// Whether this device holds the new identity of a reset and has not
-    /// finished that. What is sent meanwhile may still open with the old key
-    /// backup, for as long as the server gives no new one. Asks no server.
+    /// Whether the account has the new identity of a reset on this device,
+    /// which has not finished that. What is sent meanwhile may still open with
+    /// the old key backup, for as long as the server gives no new one. Also
+    /// when another identity is there than before and this device has yet to
+    /// find out whether it is that one. Asks no server.
     pub async fn is_half_reset(&self) -> Result<bool> {
         let Some(reset) = self.kept_reset().await? else {
             return Ok(false);
         };
-        Ok(self.crypto.held_master_key().await? == Some(reset.master_key))
+        Ok(match self.crypto.held_master_key().await? {
+            Some(held) => held == reset.master_key,
+            None => reset.may_be_taken,
+        })
     }
 
     /// Finishes a reset that stopped after the server had taken the new
@@ -225,7 +237,21 @@ impl DeviceIdentity {
         let _one = self.recovering.lock().await;
         match self.taken_reset().await? {
             Some(reset) => self.complete(reset).await,
-            None => Ok(()),
+            None => self.was_not_taken().await,
+        }
+    }
+
+    /// The server has said that the account has another identity than the new
+    /// one of the reset on this device. So when this device does not hold that,
+    /// now or later, somebody else may have done it, and the user hears so
+    /// ([`Concern::IdentityReplaced`](crate::standing::Concern::IdentityReplaced)).
+    async fn was_not_taken(&self) -> Result<()> {
+        match self.kept_reset().await? {
+            Some(mut reset) if reset.may_be_taken => {
+                reset.may_be_taken = false;
+                self.keep_reset(&reset).await
+            }
+            _ => Ok(()),
         }
     }
 
@@ -275,6 +301,7 @@ impl DeviceIdentity {
         let reset = Reset {
             device: self.this_device()?.device_id.to_string(),
             master_key,
+            may_be_taken: true,
             has_key_backup: false,
         };
         self.keep_reset(&reset).await?;
@@ -315,8 +342,8 @@ impl DeviceIdentity {
             return Ok(false);
         }
         if !shown.has_private_keys {
-            // Its answer got lost. The server says again that these are the
-            // keys, unless they were lost as well when the app was closed.
+            // Its answer got lost, perhaps because the app was closed. The
+            // server says again that these are the keys.
             match self.crypto.submit_cross_signing_reset().await {
                 Err(error) if error.code == matrix_codes::CROSS_SIGNING_RESET_NOT_STARTED => {}
                 submitted => drop(submitted?),
