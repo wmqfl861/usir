@@ -201,6 +201,7 @@
     - 它的哪几条警告会引用请求的内容（`common/logs.py` 的 `QUOTING`）。`tests/common/test_logs.py` 从它的源码里按参数的名字找，多出一条就失败；名字上看不出来的要人看。
     - WP2 的文件（`community/`、`media/`、`retention/`、`common/deletion.py`、`common/reconnect.py`、`common/withdrawals.py`、`common/lost_rooms.py`）要看哪些，完整的写在 [WP2 的进度页](wp2.md)“升级 Synapse 时要看的地方”。
     - `common/older_messages.py` 在它向别的服务器要旧消息、把它们写进来、读一页历史、回答 `/messages` 的六个内部方法外面各包一层，`common/missed_messages.py` 读它的 `events`、`event_edges`、`event_backward_extremities`、`timeline_gaps` 和 `ex_outlier_stream` 五张表。没有在回答 `/messages` 时往回读的，都当作同步给一个房间的第一页（现在只有两种同步这样读）；升级时看还有没有别的地方用 `paginate_room_events_by_topological_ordering` 往回读。`tests/common/` 里和它们同名的两份测试查这些还在不在、管不管用，也查 Synapse 自己是不是已经修好了。
+    - `common/unstored.py`（WP0 写的）在它收别的服务器一批事件、记下一条、把一条写进房间、收一条发给单台设备的消息的四个内部方法外面各包一层。它哪天自己会在数据库写不进去时拒绝对方、或者再试，就去掉：看 `_handle_pdus_in_txn` 里怎样对待异常，和 `_process_incoming_pdus_in_room_inner` 没有存成时删不删 `federation_inbound_events_staging` 里的那一行。
     - `common/devices.py` 用 Synapse 的两个内部方法判断和作废别的服务器的设备名单。`tests/common/test_devices.py` 查它们还在不在、参数变没变，有没有效果由每晚的 `tests/e2e/wp1/dm_rules.py` 查。
     - 清除房间（管理接口 `DELETE /_synapse/admin/v2/rooms`）时，1.167 不删 `room_retention` 表里的行。房间里有过 `m.room.retention` 的话，这台服务器以后再加入同一个房间会一直答 500（WP2 发现，在 1.167.0 的代码里核对过）。模块只清除解散了的社群，碰不到；运营者手工清除房间才会碰到。
 12. 给服务器的每一版签名（R32，正式发布以前必须做完；做法见 [ADR 0022](../adr/0022-signed-server-releases.md)，清单的格式见 C7 `contracts/formats/server-release.md`）：打包、签名的网页、CI 的检查、安装脚本（下载前核对签名、`sudo usir-admin upgrade`，#823、#876）和每天查新版本的一边都做好了。还差项目方做的两件，见[上线清单](../launch.md)：给 `main` 开分支保护，生成两把密钥、把公钥发来。
