@@ -15,6 +15,8 @@ export const TEXT = {
   signedInAs: (actor: string, until: string) => `${actor} 已登录，有效到 ${until}`,
   logOut: "退出登录",
   loggedOut: "已经退出登录。",
+  stillSignedIn: (until: string) =>
+    `没有退出成功，这个浏览器里还登录着。请检查网络，再点一次“退出登录”。不退出的话，这次登录到 ${until} 才过期。`,
   notFound: "没有这一页。",
 } as const;
 

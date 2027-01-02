@@ -8,7 +8,7 @@
 // operator types the space ID again. On the official server the list also offers to delist
 // a blocked community in the directory, a separate call to the directory (directory.yaml).
 
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { ClosingCommunities } from "./closing-communities.tsx";
 import type { DirectoryApi } from "./directory.ts";
@@ -24,6 +24,7 @@ import {
   withoutPort,
 } from "./governance.ts";
 import { ListedCommunities } from "./listed-communities.tsx";
+import { Entries, Reload, useLongList } from "./long-list.tsx";
 import type { Go } from "./places.ts";
 import {
   COMMON_TEXT as C,
@@ -76,63 +77,27 @@ export function CommunitiesPage({
     about !== undefined && validRoomId(about) ? about : null,
   );
 
-  const [items, setItems] = useState<BlockedCommunity[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
   const [closures, setClosures] = useState(0);
-  const listing = useFailure(onSessionEnded, communityNotice);
-
-  const read = (from: string | null) => {
-    const query = from === null ? "" : `?${new URLSearchParams({ cursor: from }).toString()}`;
-    return api.call<Listed<BlockedCommunity>>("GET", `/blocked_communities${query}`);
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    setItems(null);
-    listing.clear();
-    read(null).then(
-      (page) => {
-        if (!cancelled) {
-          setItems(page.items);
-          setCursor(page.next_cursor ?? null);
-        }
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          setItems([]);
-          listing.fail(error);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api, round]);
-
-  const more = async () => {
-    if (cursor === null) {
-      return;
-    }
-    try {
-      const page = await read(cursor);
-      setItems((current) => [...(current ?? []), ...page.items]);
-      setCursor(page.next_cursor ?? null);
-    } catch (error) {
-      listing.fail(error);
-    }
-  };
+  const list = useLongList({
+    read: (from) => {
+      const query = from === null ? "" : `?${new URLSearchParams({ cursor: from }).toString()}`;
+      return api.call<Listed<BlockedCommunity>>("GET", `/blocked_communities${query}`);
+    },
+    of: [api],
+    keyOf: (community) => community.space_id,
+    onSessionEnded,
+    noticeOf: communityNotice,
+  });
 
   /** A new block goes first, as the list is newest first; a known one keeps its place. */
   const blocked = (community: BlockedCommunity) =>
-    setItems((current) => {
-      const list = current ?? [];
-      return list.some((item) => item.space_id === community.space_id)
-        ? list.map((item) => (item.space_id === community.space_id ? community : item))
-        : [community, ...list];
-    });
+    list.change((items) =>
+      items.some((item) => item.space_id === community.space_id)
+        ? items.map((item) => (item.space_id === community.space_id ? community : item))
+        : [community, ...items],
+    );
   const unblocked = (space: string) =>
-    setItems((current) => (current ?? []).filter((item) => item.space_id !== space));
+    list.change((items) => items.filter((item) => item.space_id !== space));
 
   return (
     <>
@@ -192,35 +157,21 @@ export function CommunitiesPage({
         <h3>{T.blocked}</h3>
         <p class="hint">{T.blockHint}</p>
         <p class="filters">
-          <button type="button" onClick={() => setRound(round + 1)}>
-            {C.reload}
-          </button>
+          <Reload list={list} />
         </p>
-        <Failure text={listing.failure} />
-        {items === null && <p class="state">{C.loading}</p>}
-        {items !== null && items.length === 0 && listing.failure === null && <p>{C.empty}</p>}
-        {items !== null && items.length > 0 && (
-          <ul class="entries">
-            {items.map((item) => (
-              <li key={item.space_id}>
-                <BlockedEntry
-                  community={item}
-                  api={api}
-                  directory={directory}
-                  hasDirectory={hasDirectory}
-                  onSessionEnded={onSessionEnded}
-                  onChanged={blocked}
-                  onUnblocked={unblocked}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-        {cursor !== null && (
-          <button type="button" onClick={more}>
-            {C.more}
-          </button>
-        )}
+        <Entries list={list}>
+          {(item) => (
+            <BlockedEntry
+              community={item}
+              api={api}
+              directory={directory}
+              hasDirectory={hasDirectory}
+              onSessionEnded={onSessionEnded}
+              onChanged={blocked}
+              onUnblocked={unblocked}
+            />
+          )}
+        </Entries>
       </section>
     </>
   );

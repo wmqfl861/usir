@@ -11,6 +11,7 @@ import {
   ACCOUNT_TEXT,
   COMMON_TEXT,
   DIRECTORY_TEXT,
+  formatTime,
   LOGINS_TEXT,
   NOTICES,
   OVERVIEW_TEXT,
@@ -46,6 +47,13 @@ function open(path: string, server: FakeServer, fetch: Fetch = server.fetch): vo
   window.history.replaceState(null, "", path);
   const api = new AdminApi(fetch);
   render(<App api={api} directory={new DirectoryApi(api, fetch)} window={window} />, root);
+}
+
+/** Lets that much time pass, on the clock that stands for the real one. */
+async function pass(ms: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
 }
 
 /** The backend asks once whether it manages the directory, after the session is known. */
@@ -277,9 +285,10 @@ describe("signed in", () => {
   it("goes on where one page cannot be drawn", async () => {
     const server = new FakeServer();
     signedIn(server);
-    // No answer of the module: what the page would go through is missing.
-    server.answer("GET", "/_usir/admin/v1/blocked_servers", 200, { v: 1, items: [null] });
-    open("/admin/servers", server);
+    // No answer of the module: what the report is about is missing.
+    const report = { report_id: `r_${"a".repeat(22)}` };
+    server.answer("GET", "/_usir/admin/v1/reports?state=open", 200, { v: 1, items: [report] });
+    open("/admin/reports", server);
     await shows(COMMON_TEXT.broken);
     expect(root.querySelector("header .who")?.textContent).toContain("ak 已登录");
 
@@ -441,6 +450,43 @@ describe("signed in", () => {
     await shows(NOTICES.loggedOut);
     expect(server.calls.at(-1)?.method).toBe("DELETE");
     expect(server.calls.at(-1)?.init.body).toBeUndefined();
+  });
+
+  it("says that it is still logged in when the server did not log it out", async () => {
+    const server = new FakeServer();
+    const until = Date.now() + 8 * HOUR;
+    signedIn(server, "ak", until);
+    open("/admin/", server);
+    await shows("ak 已登录");
+    await asked(server);
+    const notice = () => root.querySelector("main > [role=alert]")?.textContent;
+    const logOut = () =>
+      [...root.querySelectorAll("button")].find((b) => b.textContent === TEXT.logOut);
+
+    for (const fails of [
+      () => server.failNetwork("DELETE", SESSION),
+      () => server.answer("DELETE", SESSION, 500, { errcode: "M_UNKNOWN" }),
+    ]) {
+      fails();
+      const answer = server.hold("DELETE", SESSION);
+      act(() => logOut()?.click());
+      expect(notice()).toBeUndefined();
+      expect(logOut()?.disabled).toBe(true);
+      answer();
+      await vi.waitFor(() => expect(notice()).toBe(TEXT.stillSignedIn(formatTime(until))));
+      expect(root.textContent).not.toContain(TEXT.signedOutTitle);
+      expect(logOut()?.disabled).toBe(false);
+    }
+
+    // Whoever goes on reads it no longer.
+    act(() => root.querySelector<HTMLAnchorElement>('nav a[href="/admin/log"]')?.click());
+    expect(notice()).toBeUndefined();
+
+    // The server had done it the last time, and only its answer was lost.
+    server.answer("DELETE", SESSION, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
+    act(() => logOut()?.click());
+    await shows(NOTICES.loggedOut);
+    expect(server.callsTo("DELETE", SESSION)).toHaveLength(3);
   });
 
   it("ends every login, and asks for a new link", async () => {
@@ -641,6 +687,47 @@ describe("the directory's pages", () => {
     await shows(DIRECTORY_TEXT.noDirectory);
     expect(root.querySelector("nav section")).toBeNull();
     expect(server.calls.some((c) => c.url.startsWith("http"))).toBe(false);
+  });
+
+  it("are asked about again by themselves while nobody can say", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const server = new FakeServer();
+    signedIn(server);
+    server.failNetwork("POST", ASSERTION);
+    server.queue("POST", ASSERTION, { status: 502 }, { status: 429 });
+    server.answer("GET", `${DIRECTORY}/admin/v1/keywords`, 200, { v: 1, items: ["casino"] });
+    open("/admin/directory/keywords", server);
+    await shows("ak 已登录");
+
+    // Not taken for a server without the directory meanwhile.
+    for (const [times, wait] of [5_000, 10_000, 20_000, 40_000, 60_000, 60_000].entries()) {
+      expect(server.callsTo("POST", ASSERTION)).toHaveLength(times + 1);
+      expect(root.textContent).toContain(DIRECTORY_TEXT.checking);
+      // Waiting for the first text moved the clock a little too.
+      await pass(wait - 500);
+      expect(server.callsTo("POST", ASSERTION)).toHaveLength(times + 1);
+      await pass(500);
+    }
+    official(server);
+    await pass(60_000);
+    await shows("casino");
+    expect(root.querySelector("nav section")).not.toBeNull();
+  });
+
+  it("are asked about no more once nobody is signed in", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const server = new FakeServer();
+    signedIn(server);
+    server.failNetwork("POST", ASSERTION);
+    server.answer("DELETE", SESSION, 200, { v: 1 });
+    open("/admin/", server);
+    await shows("ak 已登录");
+    await asked(server);
+    const out = [...root.querySelectorAll("button")].find((b) => b.textContent === TEXT.logOut);
+    act(() => out?.click());
+    await shows(NOTICES.loggedOut);
+    await pass(10 * 60_000);
+    expect(server.callsTo("POST", ASSERTION)).toHaveLength(1);
   });
 
   it("lead back to the login notice when the session has ended", async () => {

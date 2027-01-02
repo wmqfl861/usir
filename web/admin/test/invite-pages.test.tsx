@@ -13,6 +13,7 @@ import {
   formatTime,
   INVITE_TEXT as I,
   INVITE_STATES,
+  NOTICES,
 } from "../src/strings.ts";
 import { called, dom } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
@@ -194,6 +195,44 @@ describe("the invite codes page", () => {
     expect(expiryInput()?.value).toBe("");
   });
 
+  it("issues one code however often the button is pressed meanwhile", async () => {
+    const server = new FakeServer();
+    show(server, []);
+    await page.shows(C.empty);
+    const answer = server.hold("POST", LIST);
+    server.answer("POST", LIST, 200, code("NEWA"));
+    const button = issueForm().querySelector<HTMLButtonElement>("button[type=submit]");
+    page.click(button);
+    expect(button?.disabled).toBe(true);
+    page.click(button);
+    answer();
+    await vi.waitFor(() => expect(codes()).toEqual(["NEWA-2XRA-9WEH"]));
+    expect(server.callsTo("POST", LIST)).toHaveLength(1);
+    expect(button?.disabled).toBe(false);
+  });
+
+  it("says when no code was issued, and keeps what was typed for another try", async () => {
+    const server = new FakeServer();
+    show(server, []);
+    await page.shows(C.empty);
+    server.answer("POST", LIST, 500, { errcode: "M_UNKNOWN" });
+    page.type(usesInput(), "3");
+    page.submit(issueForm());
+    await page.shows(NOTICES.unknown);
+    expect(usesInput()?.value).toBe("3");
+    expect(codes()).toEqual([]);
+
+    server.answer("POST", LIST, 200, code("NEWA", { max_uses: 3 }));
+    page.submit(issueForm());
+    await vi.waitFor(() => expect(codes()).toEqual(["NEWA-2XRA-9WEH"]));
+    expect(server.callsTo("POST", LIST).map(({ body }) => body)).toEqual([
+      { v: 1, max_uses: 3 },
+      { v: 1, max_uses: 3 },
+    ]);
+    expect(root.querySelector("[role=alert]")).toBeNull();
+    expect(usesInput()?.value).toBe("");
+  });
+
   it("issues a code without limits when nothing is typed", async () => {
     const server = new FakeServer();
     show(server, []);
@@ -256,8 +295,8 @@ describe("the invite codes page", () => {
 
   it("revokes a code after a confirmation and marks it revoked", async () => {
     const server = new FakeServer();
-    show(server, [code("AAAA", { uses: 1 })]);
-    await vi.waitFor(() => expect(codes()).toHaveLength(1));
+    show(server, [code("AAAA", { uses: 1 }), code("BBBB")]);
+    await vi.waitFor(() => expect(codes()).toHaveLength(2));
     server.answer("DELETE", `${LIST}/AAAA-2XRA-9WEH`, 200, { v: 1 });
 
     page.click(page.button(I.revoke));
@@ -270,6 +309,8 @@ describe("the invite codes page", () => {
     await called(server, "DELETE", `${LIST}/AAAA-2XRA-9WEH`);
     await vi.waitFor(() => expect(stateOf(page.entries()[0])).toBe(INVITE_STATES.revoked));
     expect(page.buttons(page.entries()[0])).toEqual([]);
+    expect(codes()).toEqual(["AAAA-2XRA-9WEH", "BBBB-2XRA-9WEH"]);
+    expect(stateOf(page.entries()[1])).toBe(INVITE_STATES.usable);
   });
 
   it("says when the code to revoke is gone", async () => {

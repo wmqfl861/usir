@@ -17,7 +17,7 @@ import {
   sentences,
   CONDITION_TEXT as T,
 } from "./strings.ts";
-import { Failure, type Read, useFailure } from "./ui.tsx";
+import { ActionButton, Failure, type Read, useFailure } from "./ui.tsx";
 
 const RETRY_PATH = "/waiting_servers/retry";
 /** How long after a new try the page looks what became of it. */
@@ -33,7 +33,6 @@ export function TryAgain({
   onTried: () => void;
   onSessionEnded: () => void;
 }) {
-  const [asking, setAsking] = useState(false);
   const [tried, setTried] = useState<{ count: number } | null>(null);
   const { failure, fail, clear } = useFailure(onSessionEnded, adminNotice);
 
@@ -47,7 +46,6 @@ export function TryAgain({
 
   const retry = async () => {
     clear();
-    setAsking(true);
     try {
       const { tried: count } = await api.call<{ v: 1; tried: number }>("POST", RETRY_PATH);
       setTried({ count });
@@ -55,15 +53,12 @@ export function TryAgain({
       setTried(null);
       fail(error);
     }
-    setAsking(false);
   };
 
   return (
     <>
       <p class="actions">
-        <button type="button" disabled={asking} onClick={retry}>
-          {N.retry}
-        </button>
+        <ActionButton label={N.retry} onPress={retry} />
       </p>
       {tried !== null && <p class="done">{N.trying(tried.count)}</p>}
       <Failure text={failure} />

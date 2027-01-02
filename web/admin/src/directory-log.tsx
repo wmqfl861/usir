@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { type AdminApi, ApiError } from "./api.ts";
 import type { DirectoryAction, DirectoryApi, Page } from "./directory.ts";
 import type { Action, Listed } from "./governance.ts";
+import { Entries, Reload, useLongList } from "./long-list.tsx";
 import type { Go } from "./places.ts";
 import type { DirectoryPath } from "./routes.ts";
 import {
@@ -20,7 +21,6 @@ import {
   SUBJECT_TEXT as S,
   DIRECTORY_LOG_TEXT as T,
 } from "./strings.ts";
-import { Failure, useFailure } from "./ui.tsx";
 
 export interface DirectoryLogProps {
   directory: DirectoryApi;
@@ -43,57 +43,26 @@ export function DirectoryLog({
   about,
 }: DirectoryLogProps) {
   const [only, setOnly] = useState<string | undefined>(about);
-  const [items, setItems] = useState<DirectoryAction[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
-  /** Counts the lists begun, so that a page asked for before a change of the filter stays out. */
-  const list = useRef(0);
-  const { failure, fail, clear } = useFailure(onSessionEnded, directoryNotice);
-  const operators = useOperators(api, items, onSessionEnded);
   const session = only !== undefined && SESSION_ID_RE.test(only) ? only : undefined;
-
-  const read = async (from: string | null) => {
-    const mine = list.current;
-    const query = new URLSearchParams();
-    if (only !== undefined) {
-      query.set(session === undefined ? "target" : "session_id", only);
-    }
-    if (from !== null) {
-      query.set("cursor", from);
-    }
-    const search = query.toString();
-    try {
-      const page = await directory.call<Page<DirectoryAction>>(
-        "GET",
-        search === "" ? "/actions" : `/actions?${search}`,
-      );
-      if (list.current === mine) {
-        setItems((current) => [...(current ?? []), ...page.items]);
-        setCursor(page.next_cursor ?? null);
+  const list = useLongList({
+    read: (from) => {
+      const query = new URLSearchParams();
+      if (only !== undefined) {
+        query.set(session === undefined ? "target" : "session_id", only);
       }
-    } catch (error) {
-      if (list.current === mine) {
-        setItems((current) => current ?? []);
-        fail(error);
+      if (from !== null) {
+        query.set("cursor", from);
       }
-    }
-  };
-
-  useEffect(() => {
-    list.current += 1;
-    setItems(null);
-    setCursor(null);
-    clear();
-    void read(null);
-    return () => {
-      list.current += 1;
-    };
-  }, [directory, only, round]);
-
-  const more = () => {
-    clear();
-    void read(cursor);
-  };
+      const search = query.toString();
+      const path = search === "" ? "/actions" : `/actions?${search}`;
+      return directory.call<Page<DirectoryAction>>("GET", path);
+    },
+    of: [directory, only],
+    keyOf: (action) => action.action_id,
+    onSessionEnded,
+    noticeOf: directoryNotice,
+  });
+  const operators = useOperators(api, list.items, onSessionEnded);
 
   return (
     <>
@@ -107,36 +76,22 @@ export function DirectoryLog({
             </button>
           </>
         )}
-        <button type="button" onClick={() => setRound(round + 1)}>
-          {D.reload}
-        </button>
+        <Reload list={list} />
       </p>
-      {items === null && <p class="state">{D.loading}</p>}
-      {items !== null && items.length === 0 && failure === null && <p>{D.empty}</p>}
-      {items !== null && items.length > 0 && (
-        <ul class="entries">
-          {items.map((item) => (
-            <li key={item.action_id}>
-              <Entry
-                item={item}
-                operator={operators.get(item.session_id)}
-                onLook={(page, what) => onNavigate(page, what, only)}
-                onSession={
-                  session === undefined
-                    ? () => onNavigate("directory/log", item.session_id, only)
-                    : null
-                }
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-      <Failure text={failure} />
-      {cursor !== null && (
-        <button type="button" onClick={more}>
-          {D.more}
-        </button>
-      )}
+      <Entries list={list}>
+        {(item) => (
+          <Entry
+            item={item}
+            operator={operators.get(item.session_id)}
+            onLook={(page, what) => onNavigate(page, what, only)}
+            onSession={
+              session === undefined
+                ? () => onNavigate("directory/log", item.session_id, only)
+                : null
+            }
+          />
+        )}
+      </Entries>
     </>
   );
 }

@@ -35,9 +35,14 @@ import {
   PAGES,
   TEXT,
 } from "./strings.ts";
-import type { Read } from "./ui.tsx";
+import { ActionButton, Failure, type Read } from "./ui.tsx";
 import { UpdateNotice } from "./update-notice.tsx";
 import { type Updates, useUpdates } from "./updates.ts";
+
+/** When to ask again whether this backend manages the directory: so long after the first
+ * time without an answer, then twice as long each time, up to the second number. */
+export const ASK_AGAIN_MS = 5_000;
+export const ASK_AT_LEAST_EVERY_MS = 60_000;
 
 type State =
   | { kind: "checking" }
@@ -58,15 +63,23 @@ export function App({ api, directory, window }: AppProps) {
   const [hasDirectory, setHasDirectory] = useState<boolean | null>(null);
   /** Whether the list of pages is open where it hides behind a button (styles.css). */
   const [menu, setMenu] = useState(false);
+  /** Whether the server did not end the session when it was last asked to. */
+  const [stillIn, setStillIn] = useState(false);
+
+  /** Shows a place, and no longer what was open or said at the last one. */
+  const show = (next: Place) => {
+    setPlace(next);
+    setMenu(false);
+    setStillIn(false);
+  };
 
   /** What belongs to the session until now goes: the assertion for the directory, and which
    * accounts and communities its pages were about. */
   const leave = (next: State) => {
     directory.forget();
     places.forget();
-    setPlace(places.current());
+    show(places.current());
     setHasDirectory(null);
-    setMenu(false);
     setState(next);
   };
   const signOut = (notice: Notice) => leave({ kind: "signed-out", notice });
@@ -90,10 +103,7 @@ export function App({ api, directory, window }: AppProps) {
         void begin();
       }
     };
-    const onPopState = () => {
-      setPlace(places.current());
-      setMenu(false);
-    };
+    const onPopState = () => show(places.current());
     window.addEventListener("hashchange", onHashChange);
     window.addEventListener("popstate", onPopState);
     return () => {
@@ -119,43 +129,51 @@ export function App({ api, directory, window }: AppProps) {
       return;
     }
     let cancelled = false;
-    directory.available().then(
-      (available) => {
-        if (!cancelled) {
-          setHasDirectory(available);
-        }
-      },
-      (error: unknown) => {
-        if (cancelled) {
-          return;
-        }
-        if (error instanceof ApiError && error.needsLogin) {
-          signOut("sessionEnded");
-        } else {
-          setHasDirectory(false);
-        }
-      },
-    );
+    let timer: number | undefined;
+    const ask = (wait: number): void => {
+      directory.available().then(
+        (available) => {
+          if (!cancelled) {
+            setHasDirectory(available);
+          }
+        },
+        (error: unknown) => {
+          if (cancelled) {
+            return;
+          }
+          if (error instanceof ApiError && error.needsLogin) {
+            signOut("sessionEnded");
+            return;
+          }
+          // Nobody knows, and nothing on the other pages would say that some are missing.
+          timer = window.setTimeout(() => ask(Math.min(2 * wait, ASK_AT_LEAST_EVERY_MS)), wait);
+        },
+      );
+    };
+    ask(ASK_AGAIN_MS);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [directory, signedIn]);
 
   const { updates, readUpdates } = useUpdates(api, signedIn, () => signOut("sessionEnded"));
 
   const navigate: Go = (to, about, here) => {
-    setPlace(places.go(to, about, here));
-    setMenu(false);
+    show(places.go(to, about, here));
     window.scrollTo(0, 0);
   };
 
   const onLogOut = async () => {
+    setStillIn(false);
     try {
       await logOut(api);
-      signOut("loggedOut");
-    } catch (error) {
-      signOut(noticeFor(error, "session"));
+    } catch {
+      // The page cannot take the cookie away itself: whoever opens the console here next is in.
+      setStillIn(true);
+      return;
     }
+    signOut("loggedOut");
   };
 
   if (state.kind === "checking") {
@@ -195,9 +213,7 @@ export function App({ api, directory, window }: AppProps) {
           {TEXT.signedInAs(state.session.actor, formatTime(state.session.expiresTs))}
         </p>
         <LanguageButton window={window} />
-        <button type="button" onClick={onLogOut}>
-          {TEXT.logOut}
-        </button>
+        <ActionButton label={TEXT.logOut} onPress={onLogOut} />
       </header>
       <nav id="pages" class={menu ? "open" : undefined}>
         <ul>{PAGES.map(link)}</ul>
@@ -209,6 +225,7 @@ export function App({ api, directory, window }: AppProps) {
         )}
       </nav>
       <main>
+        {stillIn && <Failure text={TEXT.stillSignedIn(formatTime(state.session.expiresTs))} />}
         <UpdateNotice updates={updates} />
         {/* Each entry of the history begins its page anew, about what it is about. */}
         <Guard key={place.entry}>

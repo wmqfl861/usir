@@ -437,7 +437,8 @@ describe("the blocked communities", () => {
 
   it("change their note, and lose their block after a confirmation", async () => {
     const server = new FakeServer();
-    listing(server, [blocked()]);
+    listing(server, [blocked(), blocked({ space_id: OTHER, name: "别的群" })]);
+    const shown = () => listed().map((entry) => entry.querySelector("h3")?.textContent);
     server.answer("PUT", `${API}/blocked_communities/${SPACE_PATH}`, 200, {
       v: 1,
       community: blocked({ note: "诈骗，已报警" }),
@@ -456,13 +457,15 @@ describe("the blocked communities", () => {
       note: "诈骗，已报警",
     });
     await page.shows(C.note("诈骗，已报警"));
+    expect(shown()).toEqual(["转卖群", "别的群"]);
+    expect(listed()[1]?.textContent).toContain(C.note("诈骗"));
 
     page.click(page.button(T.unblock, listed()[0]));
     expect(listed()[0]?.querySelector(".confirm")?.textContent).toBe(T.unblockHint);
     expect(server.callsTo("DELETE", `${API}/blocked_communities/${SPACE_PATH}`)).toEqual([]);
     page.click(page.button(T.unblock, listed()[0]));
     await called(server, "DELETE", `${API}/blocked_communities/${SPACE_PATH}`);
-    await vi.waitFor(() => expect(listed()).toEqual([]));
+    await vi.waitFor(() => expect(shown()).toEqual(["别的群"]));
   });
 
   it("offer delisting in the directory only on the official server, for a known server", async () => {

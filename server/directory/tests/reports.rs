@@ -6,12 +6,13 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
 use serde_json::{Value, json};
 use tokio::sync::watch;
-use usir_directory::reports::Taken;
+use usir_directory::reports::{Taken, purge_resolved};
 use usir_directory::store::ReportRow;
 
 const HS1: &str = "hs1.usir.test";
@@ -434,5 +435,57 @@ async fn the_inbox_picks_up_by_itself() {
     for seed in [26, 27, 28] {
         assert!(sources.contains(&json!(report_id(seed))));
     }
+    dir.finish().await;
+}
+
+/// Resolved reports leave the queue by themselves after resolved_keep_days: the
+/// directory looks when it starts, and every hour.
+#[tokio::test]
+async fn resolved_reports_leave_the_queue_by_themselves() {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+    let (hs1, _hs2, dir, listed) = setup(&admin_config()).await;
+    for seed in [40, 41, 42] {
+        let copy = handed_over(&report_id(seed), HS1, &listed, BOB);
+        hs1.offer(&report_id(seed), &token(seed), Answer::Json(copy));
+        dir.announce(HS1, &report_id(seed), &token(seed)).await;
+    }
+    assert_eq!(kept(&dir.pick_up().await), 3);
+    let reports: Vec<String> = queue(&dir).await.into_iter().map(|r| r.id).collect();
+    let resolve = async |id: &str| {
+        let change = json!({"v": 1, "state": "resolved"});
+        let path = format!("/admin/v1/reports/{id}");
+        assert_eq!(dir.admin("PUT", &path, Some(change)).await.0, 200);
+    };
+
+    resolve(&reports[0]).await;
+    dir.clock.advance(91 * DAY_MS);
+    let (stop, stopped) = watch::channel(false);
+    let purging = tokio::spawn(purge_resolved(
+        dir.store.clone(),
+        Arc::new(dir.clock.clone()),
+        90,
+        stopped,
+    ));
+    eventually("the first one leaves", async || {
+        queue(&dir).await.len() == 2
+    })
+    .await;
+
+    resolve(&reports[1]).await;
+    dir.clock.advance(91 * DAY_MS);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(60 * 60)).await;
+    tokio::time::resume();
+    eventually("the second one leaves", async || {
+        queue(&dir).await.len() == 1
+    })
+    .await;
+    assert_eq!(queue(&dir).await[0].id, reports[2], "the open one stays");
+
+    stop.send(true).expect("stop");
+    tokio::time::timeout(Duration::from_secs(5), purging)
+        .await
+        .expect("stops")
+        .expect("joined");
     dir.finish().await;
 }

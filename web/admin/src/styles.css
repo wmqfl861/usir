@@ -19,7 +19,14 @@ body {
 .notice {
   padding: 0.75rem 1rem;
   border-left: 4px solid #c27c0e;
-  background: color-mix(in srgb, #c27c0e 12%, transparent);
+  background: color-mix(in srgb, #c27c0e 12%, Canvas);
+}
+
+/* What went wrong stands above the form that it is about. The button of that is at its end, from
+   where a small window may not show the beginning. */
+.notice.failure {
+  position: sticky;
+  top: 0;
 }
 
 .update {
@@ -481,6 +488,12 @@ section.closing-notice,
   margin-top: 1rem;
   padding: 0.25rem 0;
   border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: Canvas;
+}
+
+.outcome {
+  position: sticky;
+  bottom: 0;
   background: Canvas;
 }
 

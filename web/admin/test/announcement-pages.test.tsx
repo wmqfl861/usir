@@ -110,6 +110,23 @@ describe("the announcements page", () => {
     expect(root.querySelector(".usage")?.textContent).toContain("共 2 条");
   });
 
+  it("publishes once however often the button is pressed meanwhile", async () => {
+    const server = new FakeServer();
+    show(server, []);
+    await page.shows(C.empty);
+    const answer = server.hold("POST", LIST);
+    server.answer("POST", LIST, 200, { v: 1, announcement: MAINTENANCE });
+    page.type(field(publishForm(), "body"), MAINTENANCE.body);
+    const button = publishForm().querySelector<HTMLButtonElement>("button[type=submit]");
+    page.click(button);
+    expect(button?.disabled).toBe(true);
+    page.click(button);
+    answer();
+    await vi.waitFor(() => expect(titles()).toEqual([A.untitled]));
+    expect(server.callsTo("POST", LIST)).toHaveLength(1);
+    expect(button?.disabled).toBe(false);
+  });
+
   it("publishes with a title and a language", async () => {
     const server = new FakeServer();
     server.answer("POST", LIST, 200, { v: 1, announcement: SHUTDOWN });

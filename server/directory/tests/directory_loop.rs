@@ -385,8 +385,14 @@ async fn daily_recheck_404_and_seven_days_unreachable() {
     assert!(dir.search(&[("tag", "民谣")]).await.is_empty());
     assert_eq!(dir.status(HS1, &a.id).await.as_deref(), Some("unreachable"));
 
-    // Back after ten days: listed again at the next daily check.
-    dir.advance(3 * DAY_MS).await;
+    // Back after ten days, asked once on each of them: listed again at the next check.
+    for _ in 0..3 {
+        let before = hs1.requests();
+        for _ in 0..24 {
+            dir.advance(HOUR_MS).await;
+        }
+        assert_eq!(hs1.requests(), before + 1);
+    }
     hs1.set_down(false);
     dir.advance(DAY_MS).await;
     assert_eq!(dir.search(&[("tag", "民谣")]).await, vec![a.id.clone()]);
@@ -409,8 +415,6 @@ async fn daily_recheck_404_and_seven_days_unreachable() {
     dir.finish().await;
 }
 
-/// PostgreSQL has no U+0000. A card with one is refused, like anything that is not a
-/// card: written, it would fail, and the community would be pulled again without end.
 /// After a day without the directory, all communities of a server are due at once. A
 /// large server has more than it answers in one go, and they all get through anyway:
 /// what it turns away is not asked for again and again.
@@ -470,6 +474,8 @@ async fn a_server_that_is_asked_too_often_is_asked_more_slowly() {
     dir.finish().await;
 }
 
+/// PostgreSQL has no U+0000. A card with one is refused, like anything that is not a
+/// card: written, it would fail, and the community would be pulled again without end.
 #[tokio::test]
 async fn cards_the_database_cannot_keep_are_refused() {
     let hs1 = FakeHomeserver::start(HS1).await;

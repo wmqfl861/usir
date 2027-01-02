@@ -11,11 +11,13 @@ import type { Told } from "../src/governance.ts";
 import type { DirectoryPath } from "../src/routes.ts";
 import {
   ADVICE_TEXT,
+  COMMON_TEXT,
   DIRECTORY_TEXT as D,
   EVIDENCE_LABELS,
   FILE_TEXT as F,
   failureLabel,
   formatTime,
+  NOTICES,
   reasonLabel,
   STATUS_LABELS,
   TOLD_TEXT,
@@ -184,13 +186,34 @@ describe("the communities the directory knows", () => {
     show("directory", server);
 
     await shows("夜跑团");
-    expect(root.textContent).toContain("hs1.usir.test");
-    expect(root.textContent).toContain(STATUS_LABELS.listed);
-    expect(root.textContent).toContain(D.members(12));
+    // All of it, and nothing of what it does not have: a reason, an approval, a note.
+    const since = D.since(formatTime(1_765_000_100_000));
+    const submitted = D.submitted(formatTime(1_765_000_000_000));
+    expect(root.querySelector("article")?.textContent).toBe(
+      [
+        "夜跑团",
+        `hs1.usir.test ${SPACE}`,
+        "每周三晚上一起跑步",
+        `sports · 跑步 · zh-Hans · ${D.members(12)}`,
+        `${STATUS_LABELS.listed} ${since} · ${submitted}`,
+        D.remove + D.editNote + D.refuse("hs1.usir.test") + D.history,
+      ].join(""),
+    );
     click(button(D.more));
     await shows(D.lastError("timeout"));
     expect(root.querySelectorAll("article")).toHaveLength(2);
     expect(buttons()).not.toContain(D.more);
+  });
+
+  it("have no name and no note where there is none", async () => {
+    const server = new FakeServer();
+    const { card: _card, ...unknown } = entry({ status: "pending", note: "" });
+    server.answer("GET", `${A}/listings`, 200, { v: 1, items: [unknown] });
+    show("directory", server);
+    await shows(SPACE);
+    expect(root.querySelector("article h3")?.textContent).toBe(SPACE);
+    expect(root.querySelectorAll("article p")).toHaveLength(3);
+    expect(notes()).toEqual([]);
   });
 
   it("are filtered by state", async () => {
@@ -230,6 +253,33 @@ describe("the communities the directory knows", () => {
     await note("");
     expect(await called(server, "PATCH", LISTING, 2)).toEqual({ v: 1, listed: true });
     await shows(STATUS_LABELS.pending);
+  });
+
+  it("show what was decided about each, whichever answer comes first", async () => {
+    const server = new FakeServer();
+    const second = entry({ space_id: OTHER });
+    server.answer("GET", `${A}/listings`, 200, { v: 1, items: [entry(), second] });
+    const paths = [LISTING, `${A}/listings/hs1.usir.test/${OTHER}`] as const;
+    const removed = { status: "removed" } as const;
+    server.answer("PATCH", paths[0], 200, entry(removed));
+    server.answer("PATCH", paths[1], 200, { ...second, ...removed });
+    const answers = paths.map((path) => server.hold("PATCH", path));
+    show("directory", server);
+    await shows("夜跑团");
+    const states = () =>
+      [...root.querySelectorAll<HTMLElement>("article.entry")].map((a) => a.dataset.status);
+    expect(states()).toEqual(["listed", "listed"]);
+    for (const article of root.querySelectorAll("article.entry")) {
+      click(button(D.remove, article));
+      click(article.querySelector<HTMLButtonElement>("form.note-form button[type=submit]"));
+    }
+    await called(server, "PATCH", paths[0]);
+    await called(server, "PATCH", paths[1]);
+
+    answers[1]?.();
+    await vi.waitFor(() => expect(states()).toEqual(["listed", "removed"]));
+    answers[0]?.();
+    await vi.waitFor(() => expect(states()).toEqual(["removed", "removed"]));
   });
 
   it("tell the owner why they were taken down, once their server asks", async () => {
@@ -349,6 +399,10 @@ describe("the communities the directory knows", () => {
     choose("pending");
     await shows(D.noMatch);
     choose("");
+    await shows(OTHER);
+    // Looked for again, as there may be others by now.
+    click(button(D.find));
+    await called(server, "GET", found, 3);
     await shows(OTHER);
     click(button(D.showAll));
     await vi.waitFor(() => expect(root.textContent).not.toContain(OTHER));
@@ -524,6 +578,76 @@ describe("the directory's reports", () => {
     await note("");
     expect(await called(server, "PUT", REPORT, 2)).toEqual({ v: 1, state: "open" });
     await vi.waitFor(() => expect(buttons()).toContain(D.resolve));
+    expect(root.textContent).toContain(STATUS_LABELS.listed);
+
+    // This one has it, as another operator left it.
+    const removed = report({ note: "已下架", listing: entry({ status: "removed" }) });
+    server.answer("PUT", REPORT, 200, removed);
+    click(button(D.editNote));
+    await note("已下架");
+    await shows(STATUS_LABELS.removed);
+    expect(buttons()).not.toContain(D.removeCommunity);
+  });
+
+  it("show what was decided about each, whichever answer comes first", async () => {
+    const server = new FakeServer();
+    const both = [report(), report({ id: "dr_BBBBBBBBBBBBBBBBBBBBBB" })];
+    server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: both });
+    const answers = both.map((item) => {
+      const path = `${A}/reports/${item.id}`;
+      server.answer("PUT", path, 200, { ...item, state: "resolved" });
+      return server.hold("PUT", path);
+    });
+    show("directory/reports", server);
+    await shows("夜跑团");
+    const states = () =>
+      [...root.querySelectorAll<HTMLElement>("article.entry")].map((a) => a.dataset.state);
+    for (const article of root.querySelectorAll("article.entry")) {
+      click(button(D.resolve, article));
+      click(article.querySelector<HTMLButtonElement>("form.note-form button[type=submit]"));
+    }
+    for (const item of both) {
+      await called(server, "PUT", `${A}/reports/${item.id}`);
+    }
+    expect(states()).toEqual(["open", "open"]);
+
+    answers[1]?.();
+    await vi.waitFor(() => expect(states()).toEqual(["open", "resolved"]));
+    answers[0]?.();
+    await vi.waitFor(() => expect(states()).toEqual(["resolved", "resolved"]));
+  });
+
+  it("have no words of the reporter and no note where there are none", async () => {
+    const server = new FakeServer();
+    const full = report();
+    const { comment: _comment, ...wordless } = full.report;
+    const items = [
+      { ...full, report: wordless },
+      { ...full, id: "dr_BBBBBBBBBBBBBBBBBBBBBB", report: { ...wordless, comment: "" }, note: "" },
+    ];
+    server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items });
+    show("directory/reports", server);
+    await shows("夜跑团");
+    expect(root.querySelectorAll("article")).toHaveLength(2);
+    expect(root.textContent).not.toContain(D.comment);
+    expect(notes()).toEqual([]);
+  });
+
+  it("say what to do about the reason they were made for", async () => {
+    const server = new FakeServer();
+    const full = report();
+    const items = (["minors", "scam"] as const).map((reason) => {
+      return { ...full, id: `dr_${reason}`, report: { ...full.report, reason } };
+    });
+    server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items });
+    show("directory/reports", server);
+    await shows("夜跑团");
+    const advice = [...root.querySelectorAll<HTMLDetailsElement>(".advice")];
+    expect(advice.map((of) => of.querySelector("dd")?.textContent)).toEqual([
+      ADVICE_TEXT.reasons.minors.look,
+      ADVICE_TEXT.reasons.scam.look,
+    ]);
+    expect(advice.map((of) => of.open)).toEqual([true, false]);
   });
 
   it("show what the reporter wrote apart from the page's own words", async () => {
@@ -570,6 +694,9 @@ describe("the directory's reports", () => {
     await shows(D.reopen);
     // What to do about it is only said as long as there is something to do.
     expect(root.querySelector(".advice")).toBeNull();
+    choose("open");
+    await shows(D.empty);
+    expect(server.callsTo("GET", `${A}/reports?state=open`)).toHaveLength(2);
   });
 
   it("are filtered by what they were made for, or begin with those", async () => {
@@ -617,7 +744,8 @@ describe("the directory's reports", () => {
   it("lead to what was done to the community and to the report, and to refusing the server", async () => {
     const server = new FakeServer();
     const { listing: _listing, ...gone } = report({ id: "dr_BBBBBBBBBBBBBBBBBBBBBB" });
-    server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: [report(), gone] });
+    const again = report({ id: "dr_CCCCCCCCCCCCCCCCCCCCCC", note: "再看看" });
+    server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: [report(), gone, again] });
     server.answer("GET", `${A}/reports?state=resolved`, 200, {
       v: 1,
       items: [report({ state: "resolved" })],
@@ -625,7 +753,7 @@ describe("the directory's reports", () => {
     show("directory/reports", server);
     await shows(`${D.comment}骗钱`);
     const id = report().id;
-    const [first, second] = root.querySelectorAll("article") as Iterable<Element>;
+    const [first, second, third] = root.querySelectorAll("article") as Iterable<Element>;
     click(button(D.communityHistory, first));
     expect(went).toHaveBeenLastCalledWith("directory/log", `hs1.usir.test ${SPACE}`, id);
     click(button(D.refuse("hs1.usir.test"), first));
@@ -633,6 +761,8 @@ describe("the directory's reports", () => {
     // Nothing was done to it yet; and of the other one the directory has no community.
     expect(buttons(first)).not.toContain(D.reportHistory);
     expect(buttons(second)).toEqual([D.resolve, D.editNote]);
+    // One that is open again has a history.
+    expect(buttons(third)).toContain(D.reportHistory);
     choose("resolved");
     await shows(D.reportHistory);
     click(button(D.reportHistory));
@@ -668,6 +798,53 @@ describe("the directory's reports", () => {
   });
 });
 
+describe("a note", () => {
+  const off = { v: 1, listed: false };
+  const on = { v: 1, listed: true };
+  const listings = ["directory", "/listings", "PATCH", LISTING] as const;
+  const review = ["directory/review", "/review_queue", "PATCH", LISTING] as const;
+  const removal = entry({ status: "removed", note: "旧的" });
+  const reports = [
+    "directory/reports",
+    "/reports?state=open",
+    "PUT",
+    `${A}/reports/${report().id}`,
+  ] as const;
+  const reported = [reports[0], reports[1], "PATCH", LISTING] as const;
+
+  // What is changed begins with what is there, and nothing typed takes it away. With another
+  // step it begins empty, and then nothing typed leaves the one that is there.
+  it.each([
+    [D.editNote, listings, entry({ note: "旧的" }), "旧的", { ...on, note: "" }],
+    [D.editNote, listings, entry(), "", { ...on, note: "" }],
+    [D.editRemoval, listings, removal, "旧的", { ...off, note: "", told: {} }],
+    [D.remove, listings, entry({ note: "旧的" }), "", off],
+    [D.restore, listings, removal, "", on],
+    [D.approve, review, entry({ status: "review", note: "旧的" }), "", on],
+    [D.editNote, reports, report({ note: "旧的" }), "旧的", { v: 1, state: "open", note: "" }],
+    [D.resolve, reports, report({ note: "旧的" }), "", { v: 1, state: "resolved" }],
+    [D.removeCommunity, reported, report({ note: "旧的" }), "", off],
+  ])("of “%s” at %s", async (label, [page, list, method, path], item, before, emptied) => {
+    const server = new FakeServer();
+    server.answer("GET", A + list, 200, { v: 1, items: [item] });
+    show(page, server);
+    await shows("夜跑团");
+    const written = () => root.querySelector<HTMLTextAreaElement>("form textarea[name=note]");
+    click(button(label));
+    expect(written()?.value).toBe(before);
+    click(button(COMMON_TEXT.cancel));
+    expect(written()).toBeNull();
+    expect(server.callsTo(method, path)).toEqual([]);
+
+    click(button(label));
+    await note("  ");
+    expect(await called(server, method, path)).toEqual(emptied);
+    await shows(D.notKnown);
+    await note(" 新的 ");
+    expect(await called(server, method, path, 2)).toEqual({ ...emptied, note: "新的" });
+  });
+});
+
 describe("refused servers and keywords", () => {
   it("are added and removed, the whole list each time", async () => {
     const server = new FakeServer();
@@ -683,12 +860,17 @@ describe("refused servers and keywords", () => {
     await shows("bad.example");
     expect(root.textContent).toContain(D.serverHint);
     expect(root.textContent).not.toContain(D.keywordHint);
-    const field = () => root.querySelector("form.add textarea");
+    const field = () => root.querySelector<HTMLTextAreaElement>("form.add textarea");
+    expect(field()?.placeholder).toBe(D.serverPlaceholder);
+    expect(field()?.getAttribute("aria-label")).toBe(D.serverPlaceholder);
 
     for (const none of ["not a server!", "spam.example:8448"]) {
       type(field(), none);
       click(button(D.add));
-      await shows(D.badServer);
+      // Which line is clear, as there is only this one.
+      await vi.waitFor(() =>
+        expect(root.querySelector("[role=alert]")?.textContent).toBe(D.badServer),
+      );
     }
     type(field(), "Bad.Example");
     click(button(D.add));
@@ -709,6 +891,75 @@ describe("refused servers and keywords", () => {
     );
     click(button(D.delete, row as Element));
     expect(await called(server, "PUT", LIST, 2)).toEqual({ v: 1, items: ["*.spam.example"] });
+  });
+
+  it("are changed one after the other: none can be made before the last one is answered", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/keywords`;
+    server.answer("GET", LIST, 200, { v: 1, items: ["博彩", "赌石", "返利"] });
+    server.answer("PUT", LIST, 200, { v: 1, items: ["赌石", "返利"] });
+    show("directory/keywords", server);
+    await shows("返利");
+    type(root.querySelector("form.add textarea"), "套现");
+    const works = () => [...root.querySelectorAll("button")].map((b) => !b.disabled);
+    expect(works()).toEqual([true, true, true, true, true]);
+
+    const answer = server.hold("PUT", LIST);
+    const row = (word: string) =>
+      [...root.querySelectorAll(".items li")].find((li) => li.textContent?.startsWith(word));
+    click(button(D.delete, row("博彩")));
+    expect(works()).toEqual([false, false, false, false, false]);
+    click(button(D.delete, row("赌石")));
+    click(button(D.add));
+    answer();
+    await vi.waitFor(() => expect(row("博彩")).toBeUndefined());
+    expect(works()).toEqual([true, true, true, true]);
+    expect(server.callsTo("PUT", LIST)).toHaveLength(1);
+    expect(root.querySelector("textarea")?.value).toBe("套现");
+
+    // The next one is of the list as it is now, also after one that failed.
+    server.answer("PUT", LIST, 500);
+    click(button(D.add));
+    await shows(D.failed);
+    expect(works()).toEqual([true, true, true, true]);
+    server.answer("PUT", LIST, 200, { v: 1, items: ["返利"] });
+    click(button(D.delete, row("赌石")));
+    await vi.waitFor(() => expect(row("赌石")).toBeUndefined());
+    expect(await called(server, "PUT", LIST, 3)).toEqual({ v: 1, items: ["返利"] });
+  });
+
+  it("keep what is typed while the last words are on their way", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/keywords`;
+    server.answer("GET", LIST, 200, { v: 1, items: [] });
+    server.answer("PUT", LIST, 200, { v: 1, items: ["博彩"] });
+    show("directory/keywords", server);
+    await shows(D.empty);
+    const field = () => root.querySelector("textarea");
+    type(field(), "博彩");
+    const answer = server.hold("PUT", LIST);
+    click(button(D.add));
+    await called(server, "PUT", LIST);
+    type(field(), "赌");
+    answer();
+    await shows(D.saved);
+    expect(field()?.value).toBe("赌");
+  });
+
+  it("can be read again, as others may have changed them", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/keywords`;
+    server.answer("GET", LIST, 200, { v: 1, items: ["博彩"] });
+    show("directory/keywords", server);
+    await shows("博彩");
+    server.answer("GET", LIST, 200, { v: 1, items: ["赌石"] });
+    for (const reads of [2, 3]) {
+      click(button(D.reload));
+      expect(root.querySelector(".items")).toBeNull();
+      await shows("赌石");
+      expect(server.callsTo("GET", LIST)).toHaveLength(reads);
+    }
+    expect(root.textContent).not.toContain("博彩");
   });
 
   it("have the server that another page led to in the form, and wait for the operator", async () => {
@@ -741,7 +992,10 @@ describe("refused servers and keywords", () => {
 
     expect(root.textContent).not.toContain(D.serverHint);
     expect(root.textContent).toContain(D.keywordHint);
-    type(root.querySelector("form.add textarea"), "   ");
+    const field = root.querySelector<HTMLTextAreaElement>("form.add textarea");
+    expect(field?.placeholder).toBe(D.keywordPlaceholder);
+    expect(field?.getAttribute("aria-label")).toBe(D.keywordPlaceholder);
+    type(field, "   ");
     click(button(D.add));
     await shows(D.badKeyword);
     type(root.querySelector("form.add textarea"), "  博彩 ");
@@ -816,6 +1070,37 @@ describe("categories", () => {
     expect(root.textContent).toContain(D.saved);
   });
 
+  it("are saved once, and keep what is typed meanwhile, to be saved too", async () => {
+    const server = new FakeServer();
+    server.answer("GET", LIST, 200, { v: 1, version: 4, categories: [games] });
+    server.answer("PUT", LIST, 200, { v: 1, version: 5, categories: [games] });
+    const answer = server.hold("PUT", LIST);
+    show("directory/categories", server);
+    await shows(D.categoriesVersion(4));
+    click(button(D.save));
+    expect(button(D.save).disabled).toBe(true);
+    click(button(D.save));
+    const name = () => root.querySelector<HTMLInputElement>(`input[aria-label="${D.categoryZh}"]`);
+    type(name(), "电子游戏");
+    answer();
+    await shows(D.categoriesVersion(5));
+    expect(server.callsTo("PUT", LIST)).toHaveLength(1);
+    expect(name()?.value).toBe("电子游戏");
+    expect(root.textContent).not.toContain(D.saved);
+
+    const renamed = { ...games, names: { ...games.names, "zh-Hans": "电子游戏" } };
+    server.answer("PUT", LIST, 200, { v: 1, version: 6, categories: [renamed] });
+    click(button(D.save));
+    await shows(D.saved);
+    expect(await called(server, "PUT", LIST, 2)).toEqual({
+      v: 1,
+      version: 5,
+      categories: [renamed],
+    });
+    type(name(), "桌游");
+    expect(root.textContent).not.toContain(D.saved);
+  });
+
   it("are checked the way the directory checks them before anything is sent", async () => {
     const server = new FakeServer();
     server.answer("GET", LIST, 200, { v: 1, version: 4, categories: [games] });
@@ -865,6 +1150,23 @@ describe("failures", () => {
     await shows(D.unreachable);
   });
 
+  it.each([
+    ["cannot be reached", 0, NOTICES.network],
+    ["has been asked too often", 429, NOTICES.rateLimited],
+    ["fails", 500, NOTICES.unknown],
+  ])("say when it is this server that %s", async (_, status, notice) => {
+    const server = new FakeServer();
+    signsNothing.add(server);
+    if (status === 0) {
+      server.failNetwork("POST", ASSERTION);
+    } else {
+      server.answer("POST", ASSERTION, status, { errcode: "M_UNKNOWN" });
+    }
+    show("directory", server);
+    await shows(notice);
+    expect(root.querySelectorAll("[role=alert]")).toHaveLength(1);
+  });
+
   it("say when another operator got there first", async () => {
     const server = new FakeServer();
     server.answer("GET", `${A}/listings`, 200, { v: 1, items: [entry()] });
@@ -898,6 +1200,8 @@ describe("failures", () => {
       click(button(act));
       await note("看过了");
       await shows(D.failed);
+      // In the entry itself: the list may be longer than the window.
+      expect(root.querySelector("article [role=alert]")?.textContent).toBe(D.failed);
       const form = root.querySelector("form.note-form") as HTMLFormElement;
       expect(form.querySelector("textarea")?.value).toBe("看过了");
       const submit = form.querySelector<HTMLButtonElement>("button[type=submit]");
@@ -915,7 +1219,8 @@ describe("failures", () => {
     const server = new FakeServer();
     const LIST = `${A}/keywords`;
     server.answer("GET", LIST, 200, { v: 1, items: ["博彩"] });
-    server.queue("PUT", LIST, { status: 500 }, { status: 200, body: { v: 1, items: ["赌石"] } });
+    const stored = { status: 200, body: { v: 1, items: ["赌石"] } };
+    server.queue("PUT", LIST, { status: 500 }, stored, { status: 500 });
     show("directory/keywords", server);
     await shows("博彩");
     type(root.querySelector("form.add textarea"), "赌石");
@@ -930,6 +1235,11 @@ describe("failures", () => {
     await shows(D.saved);
     expect(items()).toEqual(["赌石"]);
     expect(root.textContent).not.toContain(D.failed);
+
+    click(button(D.delete));
+    await shows(D.failed);
+    expect(items()).toEqual(["赌石"]);
+    expect(root.textContent).not.toContain(D.saved);
   });
 
   it("of the categories leave what was changed in them", async () => {
