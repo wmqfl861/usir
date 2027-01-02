@@ -114,7 +114,7 @@
   "accountRepairedAll": "All your messages are here.",
   "accountRepairedLost": "{count, plural, one{1 message is lost} other{{count} messages are lost}}. All others are here.",
   "accountRepairedSettings": "Look at your settings",
-  "accountRepairedSettingsText": "Some may be as they were at first, such as whom you have blocked, notifications and privacy.",
+  "accountRepairedSettingsText": "Some may be as they were at first, such as notifications and privacy.",
   "accountRepairedLogIn": "Once you have logged in, you go on with the messages that are here.",
   "accountRepairSuspended": "The system stopped it because you left the app. Nothing has changed. Try again, and stay in the app until it is done.",
   "accountRepairNoSpace": "This phone is out of storage, and nothing has changed. Repairing first writes a new file about as large as your messages are now. Free up some space and try again.",

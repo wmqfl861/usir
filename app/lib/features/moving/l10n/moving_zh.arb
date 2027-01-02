@@ -166,9 +166,9 @@
   "@movingRestoreContactsText": {
     "description": "Below movingRestoreContacts"
   },
-  "movingRestoreSettings": "隐私设置和拉黑名单",
+  "movingRestoreSettings": "隐私设置",
   "@movingRestoreSettings": {
-    "description": "In that list: the settings on the page called mePrivacy, and the accounts the user has blocked"
+    "description": "In that list: the settings on the page called mePrivacy. Whom the user has blocked is on the server"
   },
   "movingRestoreSettingsText": "它们只存在手机里，恢复以后要重新设一次。",
   "@movingRestoreSettingsText": {
@@ -254,9 +254,9 @@
   "@movingRestoredSettings": {
     "description": "Title of a notice once it is done"
   },
-  "movingRestoredSettingsText": "以前开过“隐藏 IP”或者“绝不使用服务器”的，拉黑过人的，到“私聊和隐私”里重新设一次。",
+  "movingRestoredSettingsText": "以前开过“隐藏 IP”或者“绝不使用服务器”的，到“私聊和隐私”里重新设一次。拉黑了谁，是照服务器上的名单来的，也在那里看一眼“拉黑名单”，少了谁、多了谁都改过来。",
   "@movingRestoredSettingsText": {
-    "description": "Below movingRestoredSettings. The words in quotation marks are the names of two switches and the title of the page where they are"
+    "description": "Below movingRestoredSettings. The words in quotation marks are the names of two switches, the title of the page where they are, and the title of another page that opens from there. The operator of the server can leave somebody out of that list, or put somebody in"
   },
   "movingRestoredSettingsGo": "去设置",
   "@movingRestoredSettingsGo": {
