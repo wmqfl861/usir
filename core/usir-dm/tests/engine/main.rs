@@ -13,6 +13,7 @@ mod downloads;
 mod faults;
 mod files;
 mod gaps;
+mod ignoring;
 mod list;
 mod lost;
 mod messages;

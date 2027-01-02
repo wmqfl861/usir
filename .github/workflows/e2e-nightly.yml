@@ -833,6 +833,19 @@ jobs:
           # Each opens an encrypted database twice.
           PROPTEST_CASES: "5000"
         run: cargo random --test like_memory
+      - name: what is sent to channels (WP3)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: core
+        run: |
+          lives() {
+            WALK_FROM=$((GITHUB_RUN_NUMBER * 100000 + $1 * 10000)) WALKS=6000 \
+              cargo random --lib whatever_happens_each_message_goes_once
+          }
+          all=()
+          for n in {0..3}; do lives "$n" & all+=("$!"); done
+          failed=0
+          for one in "${all[@]}"; do wait "$one" || failed=1; done
+          exit "$failed"
       - name: accounts over the years (WP4)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: core

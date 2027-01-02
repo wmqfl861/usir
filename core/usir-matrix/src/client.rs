@@ -99,7 +99,7 @@ use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 use crate::syncs::{Stand, Syncs};
 use crate::taking_in::{self, NotOpened, Space, space_left};
 use crate::verification::{self, SecretRequests, Verifier};
-use crate::{media, push_rules, pushers, uia};
+use crate::{ignoring, media, push_rules, pushers, uia};
 
 /// How long a request may take, with its answer. That a connection is dead
 /// shows long before (`http`); this is for an answer that comes slowly.
@@ -2495,6 +2495,16 @@ impl MatrixGateway for MatrixClient {
             .await
             .map_err(|e| http_error("write account data", &e))?;
         Ok(())
+    }
+
+    async fn ignore_list(&self) -> Result<Option<BTreeSet<UserId>>> {
+        self.own_user()?;
+        ignoring::synced(&self.client).await
+    }
+
+    async fn set_ignore_list(&self, users: &BTreeSet<UserId>) -> Result<()> {
+        self.own_user()?;
+        ignoring::write(&self.client, users).await
     }
 
     async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> Result<()> {

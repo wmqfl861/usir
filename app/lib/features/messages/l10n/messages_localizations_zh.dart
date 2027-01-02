@@ -390,7 +390,22 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   }
 
   @override
-  String get messagesBlockText => '对方的消息和请求都不再送到你这里，包括对方在社群里发的消息。对方不会知道。';
+  String get messagesBlockText =>
+      '对方的消息和请求都不再送到你这里。你们都在的社群里，对方发的消息、公告和文件你也看不到。对方不会知道，但是你的服务器的运营者看得到你拉黑了谁。';
+
+  @override
+  String messagesBlockManaged(String name) {
+    return '对方也在你管理的“$name”里。拉黑以后你看不到对方在那里说了什么，也就管不了。';
+  }
+
+  @override
+  String messagesBlockManagedMany(int count) {
+    return '对方也在你管理的 $count 个社群里。拉黑以后你看不到对方在那里说了什么，也就管不了。';
+  }
+
+  @override
+  String get messagesBlockManagedPerhaps =>
+      '要是对方也在你管理的社群里，拉黑以后你看不到对方在那里说了什么，也就管不了。';
 
   @override
   String get messagesBlockRequestText => '要举报的话，先举报再拉黑：拉黑以后，这个请求就不显示了。';
@@ -854,6 +869,13 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesBlockedEmpty => '没有拉黑任何人';
+
+  @override
+  String get messagesBlockedAfter => '取消拉黑以后，私聊里漏掉的消息，服务器还留着的会补上；社群里漏掉的不会。';
+
+  @override
+  String get messagesBlockedNoneText =>
+      '拉黑一个人以后，对方的消息和请求都不再送到你这里，在社群里也看不到对方说的话。在私聊信息和成员资料里可以拉黑。';
 
   @override
   String get messagesBlockedFromMembers => '来自社群的成员列表';

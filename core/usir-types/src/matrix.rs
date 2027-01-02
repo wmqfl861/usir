@@ -1939,6 +1939,29 @@ pub trait MatrixGateway: Send + Sync {
     /// Sets room account data of the logged-in account.
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()>;
 
+    /// Whom the homeserver of the logged-in account keeps away from it: the
+    /// account's ignore list ([`Self::set_ignore_list`]), as the last sync of
+    /// this device has it. `None` before a sync has told of one. Asks nobody,
+    /// and what was written since the last sync is not in there yet.
+    async fn ignore_list(&self) -> Result<Option<BTreeSet<UserId>>> {
+        Err(UsirError::unsupported("ignore_list"))
+    }
+
+    /// Writes the ignore list of the logged-in account
+    /// (`m.ignored_user_list`) over the one that it has. It holds for all
+    /// devices of the account, and its homeserver can read it.
+    ///
+    /// From then on the server gives the account nothing of what these
+    /// accounts write in any room, in a sync or when it is asked
+    /// ([`Self::event`], [`Self::fill_gap`]), and no invitation of theirs. It
+    /// does not say that it leaves something out, and nothing of that comes by
+    /// itself once an account is off the list. State events and messages to
+    /// devices come as before.
+    async fn set_ignore_list(&self, users: &BTreeSet<UserId>) -> Result<()> {
+        let _ = users;
+        Err(UsirError::unsupported("set_ignore_list"))
+    }
+
     /// Shows the logged-in account in `room` as `profile` says: writes its
     /// member event there anew, for which the server fills in what `profile`
     /// leaves to the global profile. When the room shows it so already, no
