@@ -5,13 +5,14 @@
 //! and every room key for a backup file (C7 `backup.md`). Also who hears of
 //! the room keys that this device gets.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::stream::{self, BoxStream};
 use hkdf::Hkdf;
 use matrix_sdk::Client;
+use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk_base::BaseClient;
 use matrix_sdk_base::crypto::RoomKeyImportResult;
 use matrix_sdk_base::crypto::olm::{Curve25519PublicKey, ExportedRoomKey, InboundGroupSession, SenderDataType};
@@ -27,6 +28,7 @@ use zeroize::Zeroizing;
 
 use crate::error::sdk;
 use crate::history;
+use crate::key_rooms::{self, KeyRooms};
 use crate::recovery::store_error;
 
 /// Where an exported session has its message index, its ratchet and its
@@ -142,19 +144,73 @@ pub(crate) async fn message_key(session: &InboundGroupSession, index: u32) -> Re
     Ok(SecretBytes::new(key.to_vec()))
 }
 
-/// Every room key in `store`, each at the first index it is known from.
-///
-/// matrix-sdk reads all sessions at once: there is no way to page through
-/// them, and the store keeps the room of a session only as a hash. They are
-/// exported one by one as the stream is read.
-pub(crate) async fn export_all(store: &DynCryptoStore) -> Result<BoxStream<'static, Value>> {
-    let sessions = store
-        .get_inbound_group_sessions()
-        .await
-        .map_err(|e| store_error("read the room keys", e))?;
-    let exported =
-        stream::iter(sessions).filter_map(|session| async move { serde_json::to_value(session.export().await).ok() });
+/// Every room key in `store`, each at the first index it is known from. They
+/// are read room by room, as far as the stream is: `noted` has the rooms. After
+/// an error the stream goes on where it was.
+pub(crate) async fn export_all(
+    store: Arc<DynCryptoStore>,
+    noted: Arc<KeyRooms>,
+) -> Result<BoxStream<'static, Result<Value>>> {
+    let failed = |e| store_error("read the room keys", e);
+    let counts = store.inbound_group_session_counts(None).await.map_err(failed)?;
+    let rooms = key_rooms::load(store.as_ref()).await.map_err(failed)?;
+    let all = AllKeys {
+        store,
+        noted,
+        rooms: rooms.into_iter().collect(),
+        at: 0,
+        sessions: Vec::new(),
+        missing: counts.total,
+    };
+    let exported = stream::unfold(all, async |mut all| {
+        let next = all.next().await.map_err(|e| store_error("read the room keys", e));
+        next.transpose().map(|next| (next, all))
+    });
     Ok(exported.boxed())
+}
+
+/// Reads the room keys in a store.
+struct AllKeys {
+    store: Arc<DynCryptoStore>,
+    noted: Arc<KeyRooms>,
+    /// The rooms in the note, in order, and how many of them were read.
+    rooms: Vec<OwnedRoomId>,
+    at: usize,
+    /// Those of the room read last that are still to come.
+    sessions: Vec<InboundGroupSession>,
+    /// How many of those that were there at first have not been read.
+    missing: usize,
+}
+
+impl AllKeys {
+    async fn next(&mut self) -> Result<Option<Value>, CryptoStoreError> {
+        loop {
+            while let Some(session) = self.sessions.pop() {
+                if let Ok(room_key) = serde_json::to_value(session.export().await) {
+                    return Ok(Some(room_key));
+                }
+            }
+            if let Some(room) = self.rooms.get(self.at) {
+                self.sessions = self.store.get_inbound_group_sessions_by_room_id(room).await?;
+                self.at += 1;
+                self.missing = self.missing.saturating_sub(self.sessions.len());
+            } else if self.missing > 0 {
+                // The store is from before the note.
+                let mut others = self.store.get_inbound_group_sessions().await?;
+                others.retain(|session| {
+                    self.rooms
+                        .binary_search_by(|room| (**room).cmp(session.room_id()))
+                        .is_err()
+                });
+                // Without the note it is as slow the next time.
+                let _ = self.noted.note(self.store.as_ref(), &others).await;
+                self.sessions = others;
+                self.missing = 0;
+            } else {
+                return Ok(None);
+            }
+        }
+    }
 }
 
 /// Takes `room_keys`, each as [`export_all`] writes them.

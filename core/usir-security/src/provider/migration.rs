@@ -155,7 +155,7 @@ impl DeviceIdentity {
     }
 
     /// Every room key of this device, for the other phone.
-    pub(crate) async fn export_room_keys(&self) -> Result<BoxStream<'static, Json>> {
+    pub(crate) async fn export_room_keys(&self) -> Result<BoxStream<'static, Result<Json>>> {
         self.crypto.export_room_keys().await
     }
 }

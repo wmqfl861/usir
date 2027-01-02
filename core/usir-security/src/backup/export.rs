@@ -55,7 +55,7 @@ pub struct Export {
     /// `None` once the backup has its end.
     writer: Option<BackupWriter>,
     /// `None` once they are written, and when there are none to write.
-    room_keys: Option<BoxStream<'static, Json>>,
+    room_keys: Option<BoxStream<'static, Result<Json>>>,
     archive: Arc<dyn Archive>,
     /// Only what an archive has that is only to be read.
     only_to_read: bool,
@@ -78,7 +78,11 @@ impl Export {
     /// ([`CryptoGateway::export_room_keys`](usir_types::CryptoGateway)).
     /// `None` for them when the account is not logged in any more and its keys
     /// are gone.
-    pub fn new(writer: BackupWriter, room_keys: Option<BoxStream<'static, Json>>, archive: Arc<dyn Archive>) -> Self {
+    pub fn new(
+        writer: BackupWriter,
+        room_keys: Option<BoxStream<'static, Result<Json>>>,
+        archive: Arc<dyn Archive>,
+    ) -> Self {
         Self {
             writer: Some(writer),
             room_keys,
@@ -131,7 +135,7 @@ impl Export {
             }
             if let Some(room_keys) = &mut self.room_keys {
                 for _ in 0..ROOM_KEYS {
-                    let Some(room_key) = room_keys.next().await else {
+                    let Some(room_key) = room_keys.next().await.transpose()? else {
                         self.room_keys = None;
                         break;
                     };

@@ -86,6 +86,7 @@ use crate::error::{http_error, join_error, never_connected, not_sent, sdk, store
 use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Attempt, Waiting};
+use crate::key_rooms::KeyRooms;
 use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for};
 use crate::lists::{Lists, Told, Who, is_brought};
 use crate::pause::{self, RotationPause};
@@ -229,6 +230,7 @@ pub struct MatrixClient {
     /// The room keys that matrix-sdk is uploading to the key backup.
     handed_out: Arc<HandedOut>,
     arrivals: Arc<Arrivals>,
+    key_rooms: Arc<KeyRooms>,
     history: Arc<History>,
     /// One history invite at a time, each with its own cutoff. A restore
     /// from the key backup holds it around each room's download: the SDK
@@ -379,6 +381,7 @@ impl MatrixClient {
             crypto_store: stores.crypto,
             handed_out: stores.handed_out,
             arrivals: stores.arrivals,
+            key_rooms: stores.key_rooms,
             history,
             history_lock: AsyncMutex::new(()),
             rule_lock: AsyncMutex::new(()),
@@ -1518,6 +1521,7 @@ struct Stores {
     handed_out: Arc<HandedOut>,
     secret_requests: Arc<SecretRequests>,
     arrivals: Arc<Arrivals>,
+    key_rooms: Arc<KeyRooms>,
     rules: Arc<KeyRules>,
     pause: Arc<RotationPause>,
     told: Arc<Told>,
@@ -1543,6 +1547,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
     let handed_out = Arc::new(HandedOut::default());
     let secret_requests = Arc::new(SecretRequests::default());
     let arrivals = Arc::new(Arrivals::default());
+    let key_rooms = Arc::new(KeyRooms::default());
     let told = Arc::new(Told::default());
     // The holder name the SDK's builder uses by default.
     let config = StoreConfig::new(CrossProcessLockConfig::multi_process("main"))
@@ -1560,6 +1565,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
             handed_out: Arc::clone(&handed_out),
             secret_requests: Arc::clone(&secret_requests),
             arrivals: Arc::clone(&arrivals),
+            key_rooms: Arc::clone(&key_rooms),
         })
         .event_cache_store(event_cache)
         .media_store(media);
@@ -1570,6 +1576,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
         handed_out,
         secret_requests,
         arrivals,
+        key_rooms,
         rules,
         pause,
         told,
@@ -2705,9 +2712,9 @@ impl CryptoGateway for MatrixClient {
         recovery.import_private_keys(keys).await
     }
 
-    async fn export_room_keys(&self) -> Result<BoxStream<'static, Value>> {
+    async fn export_room_keys(&self) -> Result<BoxStream<'static, Result<Value>>> {
         self.own_user()?;
-        room_keys::export_all(self.crypto_store.as_ref()).await
+        room_keys::export_all(Arc::clone(&self.crypto_store), Arc::clone(&self.key_rooms)).await
     }
 
     async fn import_room_keys(&self, room_keys: Vec<Value>) -> Result<RoomKeysImported> {

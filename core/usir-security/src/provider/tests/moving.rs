@@ -5,6 +5,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use futures::{StreamExt, TryStreamExt, stream};
 use usir_testkit::archive::MemoryArchive;
 use usir_types::archive::{
     ArchiveRow, ConversationKind, ConversationRecord, ImportSource, Marks, MessageRecord, ModuleImport, ModuleImported,
@@ -185,7 +186,8 @@ pub(super) async fn send(phone: &Old<'_>) {
 }
 
 pub(super) async fn room_keys(identity: &DeviceIdentity) -> Vec<Json> {
-    identity.crypto.export_room_keys().await.unwrap().collect().await
+    let room_keys = identity.crypto.export_room_keys().await.unwrap();
+    room_keys.try_collect().await.unwrap()
 }
 
 /// The backup that `writer` begins, of everything on the phone of
@@ -484,6 +486,38 @@ fn the_direct_chats_take_their_own_rows() {
         assert_eq!(chats.source(), Some(ImportSource::OldPhone));
         let contacts = new.archive.records(MODULE, "").await.unwrap();
         assert_eq!(*lock(&chats.contacts), Some(contacts));
+    });
+}
+
+/// The phone reads its room keys part by part, and can fail at each.
+#[test]
+fn an_export_goes_on_after_room_keys_that_could_not_be_read() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let (alice, _) = old_phone(&setup, 1280).await;
+        send(&alice).await;
+        let all = room_keys(&alice.identity).await;
+        assert!(!all.is_empty());
+        let failing = all.iter().flat_map(|key| {
+            let error = UsirError::internal("read the room keys");
+            [Err(error), Ok(key.clone())]
+        });
+        let failing = stream::iter(failing.collect::<Vec<_>>()).boxed();
+        let front = alice.identity.backup_front(&alice.user_id()).await.unwrap();
+        let writer = BackupWriter::to_body(&front);
+        let mut export = Export::new(writer, Some(failing), alice.identity.archive.clone());
+        let (mut body, mut failures) = (Vec::new(), 0);
+        loop {
+            match export.next().await {
+                Ok(Some(next)) => body.extend_from_slice(&next),
+                Ok(None) => break,
+                Err(_) => failures += 1,
+            }
+        }
+        assert_eq!((failures, export.exported().room_keys), (all.len(), all.len() as u64));
+        let without_failures = written(&alice.identity, BackupWriter::to_body(&front)).await;
+        assert_eq!((body, export.exported()), without_failures);
     });
 }
 

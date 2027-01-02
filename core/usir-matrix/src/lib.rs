@@ -116,6 +116,7 @@ mod held;
 mod history;
 mod http;
 mod ignoring;
+mod key_rooms;
 mod key_rules;
 mod lists;
 mod media;

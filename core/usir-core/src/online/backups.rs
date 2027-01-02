@@ -28,7 +28,7 @@ use crate::backup_files::{self, Progress};
 pub struct ForBackup {
     pub(super) front: Front,
     /// `None` when nobody is logged in: they went with the login.
-    room_keys: Option<BoxStream<'static, Json>>,
+    room_keys: Option<BoxStream<'static, Result<Json>>>,
     archive: Arc<SqlArchive>,
     /// Whether the files of the messages go along.
     with_files: bool,

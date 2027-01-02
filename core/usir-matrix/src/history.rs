@@ -655,6 +655,7 @@ mod tests {
             handed_out: Arc::default(),
             secret_requests: Arc::default(),
             arrivals: Arc::default(),
+            key_rooms: Arc::default(),
         };
         let (dave, erin) = (owned_user_id!("@dave:s"), owned_user_id!("@erin:s"));
         let first = show_new_identity(&inner, &dave).await;

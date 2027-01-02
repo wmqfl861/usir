@@ -4782,11 +4782,11 @@ impl CryptoGateway for FakeMatrixClient {
         server.import_private_keys(&me.0, &me.1, keys)
     }
 
-    async fn export_room_keys(&self) -> Result<BoxStream<'static, Value>> {
+    async fn export_room_keys(&self) -> Result<BoxStream<'static, Result<Value>>> {
         let server = self.server.lock();
         let holder = self.me(&server)?;
         let room_keys = server.export_room_keys(&holder);
-        Ok(stream::iter(room_keys).boxed())
+        Ok(stream::iter(room_keys.into_iter().map(Ok)).boxed())
     }
 
     async fn import_room_keys(&self, room_keys: Vec<Value>) -> Result<RoomKeysImported> {

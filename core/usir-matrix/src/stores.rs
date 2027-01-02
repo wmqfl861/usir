@@ -39,7 +39,9 @@
 //!   notes the peers of direct chats whose devices or identity it has stored
 //!   anew or deleted ([`KeyRules::take_changed_peers`]);
 //! - [`KeyRuleCryptoStore`] stores what a sync brings as a whole or not at all
-//!   ([`crate::taking_in`]).
+//!   ([`crate::taking_in`]);
+//! - [`KeyRuleCryptoStore`] notes the rooms of the room keys that it stores
+//!   ([`KeyRooms`]).
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md`,
 //! `docs/adr/0009-history-key-bundles.md` and `docs/adr/0015-key-rotation.md`
@@ -86,6 +88,7 @@ use matrix_sdk_base::{MinimalRoomMemberEvent, RoomInfo, RoomMemberships, StateCh
 use zeroize::Zeroizing;
 
 use crate::history::{self, History};
+use crate::key_rooms::KeyRooms;
 use crate::key_rules::KeyRules;
 use crate::lists::Told;
 use crate::pause::RotationPause;
@@ -489,6 +492,7 @@ pub(crate) struct KeyRuleCryptoStore {
     pub(crate) handed_out: Arc<HandedOut>,
     pub(crate) secret_requests: Arc<SecretRequests>,
     pub(crate) arrivals: Arc<Arrivals>,
+    pub(crate) key_rooms: Arc<KeyRooms>,
 }
 
 impl KeyRuleCryptoStore {
@@ -585,6 +589,9 @@ impl KeyRuleCryptoStore {
         let mut keys = room_keys::names(&changes.inbound_group_sessions);
         keys.extend(self.keys_with_new_identities(&changes.identities).await?);
         let peers = self.changed_peers(&changes).await?;
+        self.key_rooms
+            .note(self.inner.as_ref(), &changes.inbound_group_sessions)
+            .await?;
         let saving = self.handed_out.saving(&changes.inbound_group_sessions).await;
         self.inner.save_changes(changes).await?;
         drop(saving);
@@ -687,6 +694,7 @@ impl CryptoStore for KeyRuleCryptoStore {
             None => bundled(&sessions),
         };
         let stored = room_keys::names(&sessions);
+        self.key_rooms.note(self.inner.as_ref(), &sessions).await?;
         let saving = self.handed_out.saving(&sessions).await;
         self.inner
             .save_inbound_group_sessions(sessions, backed_up_to_version)
@@ -967,10 +975,11 @@ impl CryptoStore for KeyRuleCryptoStore {
 
 #[cfg(test)]
 mod tests {
-    use futures::{FutureExt, StreamExt};
+    use futures::{FutureExt, StreamExt, TryStreamExt};
     use matrix_sdk::ruma::api::client::backup::add_backup_keys;
     use matrix_sdk::ruma::api::client::keys::get_keys;
     use matrix_sdk::ruma::{device_id, owned_device_id, owned_room_id, owned_user_id, uint, user_id};
+    use matrix_sdk::{SqliteCryptoStore, SqliteStoreConfig};
     use matrix_sdk_base::crypto::OlmMachineBuilder;
     use matrix_sdk_base::crypto::olm::{ExportedRoomKey, ForwarderData, KnownSenderData, SenderData};
     use matrix_sdk_base::crypto::store::types::{BackupDecryptionKey, SecretsInboxItem};
@@ -985,6 +994,7 @@ mod tests {
     use usir_types::{Clock, MasterKey, Timestamp};
 
     use super::*;
+    use crate::key_rooms;
     use crate::key_rules::Recipients;
     use crate::key_rules::tests::{Published, published, raw};
 
@@ -1022,6 +1032,7 @@ mod tests {
             handed_out: Arc::default(),
             secret_requests: Arc::default(),
             arrivals: Arc::default(),
+            key_rooms: Arc::default(),
         }
     }
 
@@ -1152,6 +1163,99 @@ mod tests {
             assert_eq!(kept.len(), 1);
             let key = |session: ExportedRoomKey| session.session_key.to_base64();
             assert_eq!(key(kept[0].export().await), key(real.export().await));
+        });
+    }
+
+    /// The IDs of `sessions`.
+    fn ids(sessions: &[InboundGroupSession]) -> BTreeSet<String> {
+        let ids = sessions.iter().map(|session| session.session_id().to_owned());
+        ids.collect()
+    }
+
+    /// The IDs of `room_keys`, which an export gave.
+    fn exported_ids(room_keys: &[serde_json::Value]) -> Vec<String> {
+        let id = |key: &serde_json::Value| key["session_id"].as_str().expect("an ID").to_owned();
+        room_keys.iter().map(id).collect()
+    }
+
+    /// The rooms of room keys are noted whichever way matrix-sdk stores them,
+    /// and the keys are read by that. When the store fails in the middle, the
+    /// rest comes later.
+    #[test]
+    fn room_keys_are_read_room_by_room() {
+        usir_testkit::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let config = SqliteStoreConfig::new(dir.path()).key(Some(&[7; 32]));
+            let inner = SqliteCryptoStore::open_with_config(&config).await.unwrap();
+            let inner = inner.into_crypto_store();
+            let store = store_on(&inner, Arc::new(History::new(None)), Arc::default());
+            let rooms =
+                ["!a", "!b", "!c", "!d"].map(|room| OwnedRoomId::try_from(format!("{room}:hs1.usir.test")).unwrap());
+            let sessions = [3, 0, 1, 0, 2].map(|room: usize| bundled_session(&rooms[room]));
+            let all = ids(&sessions);
+
+            let [synced, from_a_file, backed_up @ ..] = sessions;
+            let changes = Changes {
+                inbound_group_sessions: vec![synced],
+                ..Changes::default()
+            };
+            store.save_changes(changes).await.unwrap();
+            store
+                .save_inbound_group_sessions(vec![from_a_file], None)
+                .await
+                .unwrap();
+            store
+                .save_inbound_group_sessions(backed_up.into(), Some("1"))
+                .await
+                .unwrap();
+            assert_eq!(key_rooms::load(inner.as_ref()).await.unwrap(), rooms.into());
+
+            let mut room_keys = room_keys::export_all(Arc::clone(&inner), Arc::default()).await.unwrap();
+            let mut read = vec![room_keys.next().await.unwrap().unwrap()];
+            inner.close().await.unwrap();
+            let failed = loop {
+                match room_keys.next().await.unwrap() {
+                    Ok(room_key) => read.push(room_key),
+                    Err(failed) => break failed,
+                }
+            };
+            assert_eq!(read.len(), 2, "both of the first room: {failed:?}");
+            room_keys.next().await.unwrap().unwrap_err();
+            inner.reopen().await.unwrap();
+            read.extend(room_keys.try_collect::<Vec<_>>().await.unwrap());
+            let read = exported_ids(&read);
+            assert_eq!((read.len(), BTreeSet::from_iter(read)), (5, all));
+        });
+    }
+
+    /// Nobody noted the rooms in a store from before that. All of its keys are
+    /// read at once one time.
+    #[test]
+    fn room_keys_from_before_the_note_are_read_as_well() {
+        usir_testkit::block_on(async {
+            let inner = MemoryStore::new().into_crypto_store();
+            let store = store_on(&inner, Arc::new(History::new(None)), Arc::default());
+            let rooms = [
+                owned_room_id!("!old:hs1.usir.test"),
+                owned_room_id!("!both:hs1.usir.test"),
+            ];
+            let before = [&rooms[0], &rooms[1]].map(|room| bundled_session(room));
+            let after = [bundled_session(&rooms[1])];
+            let all = &ids(&before) | &ids(&after);
+            inner.save_inbound_group_sessions(before.into(), None).await.unwrap();
+            store.save_inbound_group_sessions(after.into(), None).await.unwrap();
+            assert_eq!(
+                key_rooms::load(inner.as_ref()).await.unwrap(),
+                [rooms[1].clone()].into()
+            );
+
+            for _ in 0..2 {
+                let room_keys = room_keys::export_all(Arc::clone(&inner), Arc::clone(&store.key_rooms));
+                let read = room_keys.await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+                let read = exported_ids(&read);
+                assert_eq!((read.len(), BTreeSet::from_iter(read)), (3, all.clone()));
+                assert_eq!(key_rooms::load(inner.as_ref()).await.unwrap(), rooms.clone().into());
+            }
         });
     }
 
