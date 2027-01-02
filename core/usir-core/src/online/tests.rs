@@ -8,6 +8,7 @@ mod decisions;
 mod devices;
 mod importing;
 mod key_backup;
+mod mending;
 mod modules;
 mod moving;
 mod notices;

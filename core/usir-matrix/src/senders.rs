@@ -11,9 +11,10 @@ use matrix_sdk::ruma::{OwnedUserId, RoomId as MatrixRoomId, UserId as MatrixUser
 use matrix_sdk_base::crypto::olm::SenderData;
 use matrix_sdk_base::crypto::store::DynCryptoStore;
 use matrix_sdk_base::crypto::{DeviceData, UserIdentityData};
-use usir_types::{DeviceKey, MasterKey, Result, UsirError};
+use usir_types::{DeviceKey, MasterKey, Result};
 
 use crate::convert::{self, Senders, SendingDevice, SessionSender};
+use crate::error::stores_error;
 use crate::key_rules::{device_key, master_key_of, vouches_for};
 
 /// Some events of one room, as the SDK made them.
@@ -59,7 +60,7 @@ impl Senders {
             let session = store
                 .get_inbound_group_session(room, session_id)
                 .await
-                .map_err(|e| UsirError::internal(format!("read who sent the room keys: {e}")))?;
+                .map_err(|e| stores_error("read who sent the room keys", &e))?;
             let Some(session) = session else {
                 continue;
             };
@@ -104,7 +105,7 @@ async fn device_signers(
         let known = store
             .get_user_devices(&user)
             .await
-            .map_err(|e| UsirError::internal(format!("read devices: {e}")))?;
+            .map_err(|e| stores_error("read devices", &e))?;
         for SendingDevice { key, device, .. } in senders {
             let signed = known
                 .values()
@@ -124,5 +125,5 @@ pub(crate) async fn stored_identity(store: &DynCryptoStore, user: &MatrixUserId)
     store
         .get_user_identity(user)
         .await
-        .map_err(|e| UsirError::internal(format!("read identity: {e}")))
+        .map_err(|e| stores_error("read identity", &e))
 }

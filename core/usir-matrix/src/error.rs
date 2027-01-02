@@ -15,7 +15,7 @@ use std::iter;
 use matrix_sdk::ruma::api::error::{ErrorBody, ErrorKind as RumaErrorKind, RetryAfter};
 use matrix_sdk::{Error, HttpError};
 use rusqlite::ErrorCode;
-use rusqlite::ffi::{Error as SqliteError, SQLITE_IOERR_SHMSIZE};
+use rusqlite::ffi::{Error as SqliteError, SQLITE_IOERR_CORRUPTFS, SQLITE_IOERR_READ, SQLITE_IOERR_SHMSIZE};
 use serde_json::{Map, Value};
 use usir_types::archive::codes as archive_codes;
 use usir_types::error::codes;
@@ -44,7 +44,8 @@ pub(crate) fn sdk(step: &str, err: Error) -> UsirError {
 }
 
 /// An error of the SDK's stores during `step`. Those that pass without anything
-/// being wrong with the stores get the code that the archive has for them.
+/// being wrong with the stores get the code that the archive has for them, and
+/// what SQLite cannot read [`matrix_codes::STORES_DAMAGED`].
 pub(crate) fn stores_error(step: &str, err: &(dyn StdError + 'static)) -> UsirError {
     let message = format!("{step}: {err}");
     // The SDK wraps what SQLite says more than once.
@@ -56,6 +57,11 @@ pub(crate) fn stores_error(step: &str, err: &(dyn StdError + 'static)) -> UsirEr
             (ErrorKind::Conflict, archive_codes::STORAGE_FULL)
         }
         Some((ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked, _)) => (ErrorKind::Unavailable, archive_codes::BUSY),
+        // The last two are what the storage itself says of a part of the file
+        // that it has lost.
+        Some(
+            (ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt, _) | (_, SQLITE_IOERR_READ | SQLITE_IOERR_CORRUPTFS),
+        ) => (ErrorKind::Internal, matrix_codes::STORES_DAMAGED),
         _ => return UsirError::internal(message),
     };
     UsirError::new(kind, code, message)
@@ -172,7 +178,7 @@ mod tests {
     use matrix_sdk_base::StoreError;
     use matrix_sdk_base::crypto::OlmError;
     use matrix_sdk_base::crypto::store::CryptoStoreError;
-    use rusqlite::ffi::{SQLITE_BUSY, SQLITE_CORRUPT, SQLITE_FULL, SQLITE_IOERR_READ, SQLITE_LOCKED};
+    use rusqlite::ffi::{SQLITE_BUSY, SQLITE_CANTOPEN, SQLITE_CORRUPT, SQLITE_FULL, SQLITE_LOCKED, SQLITE_NOTADB};
     use serde_json::json;
     use usir_types::ErrorParams;
 
@@ -189,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn stores_that_open_later_are_not_damaged() {
+    fn stores_that_open_later_are_told_from_damaged_ones() {
         let said = |code| {
             let said = rusqlite::Error::SqliteFailure(SqliteError::new(code), None);
             let error = stores_error("test", &StoreError::backend(said));
@@ -203,10 +209,12 @@ mod tests {
             let busy = (ErrorKind::Unavailable, archive_codes::BUSY.to_owned());
             assert_eq!(said(code), busy, "{code}");
         }
-        for code in [SQLITE_CORRUPT, SQLITE_IOERR_READ] {
-            let other = (ErrorKind::Internal, codes::INTERNAL.to_owned());
-            assert_eq!(said(code), other, "{code}");
+        for code in [SQLITE_CORRUPT, SQLITE_NOTADB, SQLITE_IOERR_READ, SQLITE_IOERR_CORRUPTFS] {
+            let damaged = (ErrorKind::Internal, matrix_codes::STORES_DAMAGED.to_owned());
+            assert_eq!(said(code), damaged, "{code}");
         }
+        let other = (ErrorKind::Internal, codes::INTERNAL.to_owned());
+        assert_eq!(said(SQLITE_CANTOPEN), other);
     }
 
     #[test]

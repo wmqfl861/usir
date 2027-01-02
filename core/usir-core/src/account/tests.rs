@@ -1090,6 +1090,25 @@ async fn an_archive_that_cannot_be_read_now_opens_when_its_key_is_right_again() 
     assert_eq!(stands(&phone.open().await), (Phase::SignedIn, None));
 }
 
+/// The server gives it once more.
+#[tokio::test]
+async fn what_the_syncs_have_brought_is_no_loss() {
+    let world = World::new();
+    let (phone, account) = alices_phone(&world).await;
+    let device = account.state().login.unwrap().device_id;
+    phone.close(account).await;
+    fs::write(phone.place("matrix").0.join(FakeDevices::STATE), "?").unwrap();
+    for _ in 0..2 {
+        let account = phone.open().await;
+        assert_eq!(stands(&account), (Phase::SignedIn, None));
+        assert_eq!(account.state().login.unwrap().device_id, device);
+        phone.close(account).await;
+    }
+    // Only when it is damaged.
+    phone.fail_at("mend the stores");
+    assert_eq!(stands(&phone.open().await), (Phase::SignedIn, None));
+}
+
 #[tokio::test]
 async fn a_damaged_device_only_has_the_user_log_in_again() {
     type Damage = fn(&Phone);

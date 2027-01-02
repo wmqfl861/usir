@@ -176,6 +176,11 @@ pub trait MatrixHarness: Send + Sync {
         self.reopen(account).await
     }
 
+    /// The app of `account` ends as in [`Self::reopen`], and its stores are
+    /// mended before it starts again
+    /// ([`Devices::mend`](usir_types::matrix::Devices::mend)).
+    async fn mend(&self, account: TestAccount) -> TestAccount;
+
     /// The global account data `event_type` of `account` as the server
     /// keeps it; `None` when there is none.
     async fn account_data(&self, account: &TestAccount, event_type: &str) -> Option<Value>;
@@ -347,6 +352,7 @@ macro_rules! matrix_conformance_tests {
             what_was_not_stored_comes_again,
             unstored_changes_of_the_rooms_come_again,
             an_unstored_first_sync_comes_again,
+            a_mended_device_goes_on,
             the_state_of_rooms_outlives_an_unstored_sync,
             syncs_can_be_given_out_once_more,
             cross_signing_is_set_up_once,

@@ -81,7 +81,7 @@ use usir_types::matrix::codes;
 use usir_types::{Clock, ErrorKind, MasterKey, Result, SecretBytes, UsirError};
 use zeroize::Zeroizing;
 
-use crate::error::{http_error, sdk};
+use crate::error::{http_error, sdk, stores_error};
 use crate::held::{self, HeldIdentities};
 use crate::key_rules::{master_key_of, vouches_for};
 use crate::pause::{self, RotationPause};
@@ -265,8 +265,8 @@ pub(crate) fn not_found(err: &HttpError) -> bool {
     err.client_api_error_kind() == Some(&RumaErrorKind::NotFound)
 }
 
-pub(crate) fn store_error(step: &str, err: impl std::fmt::Display) -> UsirError {
-    UsirError::internal(format!("{step}: {err}"))
+pub(crate) fn store_error(step: &str, err: impl std::error::Error + 'static) -> UsirError {
+    stores_error(step, &err)
 }
 
 /// Runs `f`, which derives a key, on a blocking thread.
