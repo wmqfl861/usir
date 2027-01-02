@@ -4,7 +4,7 @@
 
 Older messages of a community on another server are fetched when somebody scrolls back
 (``usir_synapse.common.older_messages`` and ``missed_messages``). Without the module's part
-some of them stay out in two cases, and nobody can tell (issue 1423). Both are played here,
+some of them stay out in three cases, and nobody can tell (issue 1423). All are played here,
 and what the phones have at the end is compared with what was sent:
 
 1. the first members of a community on hs2 scroll back at about the same time, while hs2 still
@@ -13,7 +13,9 @@ and what the phones have at the end is compared with what was sent:
    servers are restarted before they can again, so neither knows any more what it still had
    to send: the other one gets the newest message and the few before it. Phones that were on
    all the time and phones that were off get the rest the way the app fills a gap: they page
-   back from where the sync begins to where the last one ended.
+   back from where the sync begins to where the last one ended;
+3. the only member on hs2 leaves the community and comes back before their phone syncs again,
+   and somebody on hs1 writes in between.
 
 To keep the servers apart it stops both ingress proxies, which only the servers use to reach
 each other, and starts them again at the end, also when a step fails; nothing else can use
@@ -73,7 +75,11 @@ class Phone:
 
     def sync(self) -> dict[str, Any]:
         """One sync, and what it brought of the channel."""
-        room = {"rooms": [self.channel], "timeline": {"limit": TIMELINE}}
+        room = {
+            "rooms": [self.channel],
+            "timeline": {"limit": TIMELINE},
+            "state": {"lazy_load_members": True},
+        }
         path = f"/_matrix/client/v3/sync?filter={q(json.dumps({'room': room}))}"
         if self.since is not None:
             path += f"&since={q(self.since)}&timeout=1000"
@@ -176,6 +182,25 @@ def all_at_once(suffix: str) -> None:
     ok(f"five phones of hs2 scroll back at the same time, in {CHANNELS} channels: nothing missing")
 
 
+def left_and_came_back(suffix: str) -> None:
+    owner, member = login(HS1, f"back-owner-{suffix}"), login(HS2, f"back-member-{suffix}")
+    space, channel = community(owner, "出去又回来")
+    enter(member, space, channel)
+    phone = Phone(member, channel)
+    phone.begin()
+    sent = write(owner, channel, "before 0")
+    phone.wait_for("before 0")
+    for room_id in (channel, space):
+        member.must("POST", f"/_matrix/client/v3/rooms/{q(room_id)}/leave", {})
+    sent |= write(owner, channel, "meanwhile 0")
+    enter(member, space, channel)
+    sent |= write(owner, channel, "after 0")
+    phone.wait_for("after 0")
+    lack = phone.lacks(sent)
+    check(lack is None, f"coming back before the next sync: {lack}")
+    ok("somebody leaves and comes back before their phone syncs again: nothing missing")
+
+
 def compose(*command: str) -> None:
     result = subprocess.run(  # noqa: S603
         ["docker", "compose", "-f", str(COMPOSE), *command],  # noqa: S607
@@ -249,6 +274,7 @@ def main() -> int:
     suffix = secrets.token_hex(3)
     try:
         all_at_once(suffix)
+        left_and_came_back(suffix)
         apart_for_a_while(suffix)
     except E2EError as e:
         print(f"FAIL {e}", flush=True)

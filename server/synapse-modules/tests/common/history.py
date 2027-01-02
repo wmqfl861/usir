@@ -175,6 +175,9 @@ class Server:
             _storage_controllers=None,
             _relations_handler=self.paging._relations_handler,
         )
+        self.syncing._load_filtered_recents = MethodType(
+            SyncHandler._load_filtered_recents, self.syncing
+        )
         self.older_messages = OlderMessages(SimpleNamespace(api=SimpleNamespace(_hs=self)))  # type: ignore[arg-type]
         if repaired:
             self.older_messages.install()
@@ -227,6 +230,9 @@ class Server:
 
     def get_pagination_handler(self) -> Any:
         return self.paging
+
+    def get_sync_handler(self) -> Any:
+        return self.syncing
 
     def run_as_background_process(self, _name: str, func: Any, *args: Any, **kwargs: Any) -> None:
         defer.ensureDeferred(func(*args, **kwargs))
@@ -472,13 +478,27 @@ class Server:
             self.reactor.advance(0)
         return done(answer)
 
-    def sync(self, limit: int, *, joined: bool = True) -> tuple[list[str], bool]:
-        """What a sync says now of the room, to a phone that has nothing of it yet: the messages,
-        the latest first, and whether there are more before them. The user has just ``joined``, or
-        else the phone is new."""
-        now = StreamToken.START.copy_and_replace(
-            StreamKeyType.ROOM, RoomStreamToken(stream=self.now())
-        )
+    def sync(
+        self, limit: int, *, joined: bool = True, since: int | None = None
+    ) -> tuple[list[str], bool]:
+        """What a sync says now of the room: the messages, the latest first, and whether there are
+        more before them. The user has just ``joined``, or else the phone is new. Or the last sync
+        ended at the place ``since`` in the stream, and the user has left and come back after that,
+        or else stayed in the room."""
+
+        def token(stream: int) -> StreamToken:
+            key = RoomStreamToken(stream=stream)
+            return StreamToken.START.copy_and_replace(StreamKeyType.ROOM, key)
+
+        recent, before = None, (now := token(self.now()))
+        if since is not None:
+            came = {
+                event.internal_metadata.stream_ordering: event
+                for event in (self.all[name] for name in self.here - self.rejected)
+            }
+            latest = sorted(place for place in came if place > since)[-limit - 1 :]
+            recent = [came[place] for place in latest]
+            before = token(latest[0] - 1 if latest else since)
         wants = SimpleNamespace(
             timeline_limit=lambda: limit,
             blocks_all_room_timeline=lambda: False,
@@ -489,12 +509,13 @@ class Server:
         ):
             batch = done(
                 self.go(
-                    SyncHandler._load_filtered_recents(
-                        self.syncing,
+                    self.syncing._load_filtered_recents(
                         ROOM,
-                        SimpleNamespace(now_token=now),  # type: ignore[arg-type]
-                        SimpleNamespace(filter_collection=wants, user=BEN.user),  # type: ignore[arg-type]
-                        now,
+                        SimpleNamespace(now_token=now),
+                        SimpleNamespace(filter_collection=wants, user=BEN.user),
+                        upto_token=before,
+                        since_token=None if joined or since is None else token(since),
+                        potential_recents=recent,
                         newly_joined_room=joined,
                     )
                 )

@@ -20,7 +20,9 @@ A sync asks nobody for what is missing. A phone to which the room is new gets th
 that are here, and if nobody of this server was in the room for a while, those from before that
 time and those from after it as if there had been none in between. So they begin after the latest
 place where something is missing (``_latest``). The sync says that there is more, and the phone
-asks for that like for any other page.
+asks for that like for any other page. A phone whose user left the room and came back since its
+last sync has the room already, and gets what reached this server since then, in one piece. If
+something is missing there, it gets the room like a new one (``_recent``).
 
 Synapse asks the others one after the other until one answers, whatever the answer. That one may
 lack the same messages: it was cut off for a while, somebody there came in later, or it went back
@@ -132,9 +134,11 @@ class OlderMessages:
         self._missed = MissedMessages(store)
         self._read = store.paginate_room_events_by_topological_ordering
         store.paginate_room_events_by_topological_ordering = self._page
-        paging = hs.get_pagination_handler()
+        paging, syncing = hs.get_pagination_handler(), hs.get_sync_handler()
         self._answer = paging.get_messages
         paging.get_messages = self._messages
+        self._sync = syncing._load_filtered_recents
+        syncing._load_filtered_recents = self._recent
 
     # -- writing ---------------------------------------------------------------
 
@@ -222,6 +226,24 @@ class OlderMessages:
         if len(above[0]) == len(page[0]):
             return page  # nothing that is here lies before what is missing, or not on this page
         return above if above[0] else ([], from_key, True)
+
+    async def _recent(
+        self,
+        room_id: str,
+        builder: Any,
+        config: Any,
+        upto_token: Any,
+        potential_recents: list[Any] | None = None,
+        newly_joined_room: bool = False,
+        **asked: Any,
+    ) -> Any:
+        """What a sync says of a room, in which ``potential_recents`` came since the last one."""
+        if newly_joined_room and potential_recents:
+            oldest = min(event.depth for event in potential_recents)
+            if await self._missed.holes(room_id, oldest):
+                potential_recents, upto_token = None, builder.now_token
+        asked.update(potential_recents=potential_recents, newly_joined_room=newly_joined_room)
+        return await self._sync(room_id, builder, config, upto_token, **asked)
 
     async def _anchor(self, asked: dict[str, Any]) -> dict[str, Any]:
         """A sync hands the phone a place in the stream (``prev_batch``). Where that place is

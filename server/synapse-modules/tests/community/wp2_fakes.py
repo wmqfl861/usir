@@ -1002,6 +1002,7 @@ class FakeHomeServer:
         self.device_messages = FakeDeviceMessageHandler()
         self.federation_sender = FakeFederationSender(server)
         self.pagination = FakePaginationHandler(server)
+        self.syncs = SimpleNamespace(_load_filtered_recents=None)  # nobody syncs here
         self.storage_controllers = SimpleNamespace(state=FakeStateController(server))
         self.datastores = SimpleNamespace(main=FakeStore(server))
         self.event_rules = FakeEventRules(server)
@@ -1062,6 +1063,9 @@ class FakeHomeServer:
 
     def get_pagination_handler(self) -> FakePaginationHandler:
         return self.pagination
+
+    def get_sync_handler(self) -> SimpleNamespace:
+        return self.syncs
 
     def get_storage_controllers(self) -> SimpleNamespace:
         return self.storage_controllers
