@@ -83,6 +83,7 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
         ["me", "meOwnData"],
         ["me", "meAbout"],
         ["me", "meServer"],
+        ["me", "meStorage"],
         ["messages", "messagesMute"],
         ["moving", "movingPhone"],
         ["moving", "movingFile"],

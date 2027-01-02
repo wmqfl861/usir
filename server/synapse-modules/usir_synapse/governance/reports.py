@@ -22,6 +22,10 @@ report from a user of this server. Before it answers, the module
   configured key only the results are kept;
 - keeps the files that the content names, as far as they are here (``kept``).
 
+Whoever got no answer sends the report again, as the app suggests. The same one, with the
+same check results, is the first one as long as that is open, for ``AGAIN_MS``
+(``Answered``).
+
 The answer lists the recipients: this server always; the community's server or the
 other account's server unless ``forward`` is false, and only when this server deals
 with it (``ctx.policy``); the directory for a listed community, whatever ``forward``
@@ -55,6 +59,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import logging
 import re
@@ -106,6 +111,7 @@ from usir_synapse.governance.guard import CREATE, MEMBER, localpart_of, server_o
 from usir_synapse.governance.seen import SeenRooms, State
 from usir_synapse.governance.servers import valid_server_name
 from usir_synapse.governance.texts import MINORS, REASON_RE, can_store
+from usir_synapse.governance.turns import Turns
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
@@ -124,6 +130,9 @@ PURGE_TASK = "governance_report_content"
 PURGE_INTERVAL_MS = 60 * 60 * 1000
 #: Resolved reports forgotten in one transaction.
 FORGET_BATCH = 200
+
+#: Within this time a report is not taken twice, as long as the first is open.
+AGAIN_MS = 60 * 60 * 1000
 
 REPORT_ID_PREFIX = "r_"
 REPORT_ID_BYTES = 16
@@ -934,6 +943,43 @@ def keys_of(entries: Iterable[Submission]) -> list[MessageKey | None]:
     return keys
 
 
+class Answered:
+    """The answers to the reports of the last ``AGAIN_MS``, by all there is in the report:
+    sent twice, it would be on the desks of two operators twice.
+
+    In memory only. After a restart the same report is a new one, and that is better: the
+    message keys for the other server were lost with the first, and come along again."""
+
+    def __init__(self) -> None:
+        self._answers: dict[bytes, tuple[int, dict[str, Any]]] = {}
+
+    @staticmethod
+    def name(report: Report, checked: Iterable[Checked]) -> bytes:
+        """The same for the same report, whenever it was sent."""
+        said = [
+            report.reporter,
+            report.target,
+            report.reason,
+            report.comment,
+            report.recipients,
+            report.evidence,
+            [None if c.sealed is None else c.sealed.body() for c in checked],
+        ]
+        return hashlib.sha256(json.dumps(said, sort_keys=True).encode("ascii")).digest()
+
+    def get(self, name: bytes, now_ms: int) -> dict[str, Any] | None:
+        self._answers = {
+            name: (ts, answer)
+            for name, (ts, answer) in self._answers.items()
+            if abs(now_ms - ts) < AGAIN_MS
+        }
+        found = self._answers.get(name)
+        return None if found is None else found[1]
+
+    def put(self, name: bytes, now_ms: int, answer: dict[str, Any]) -> None:
+        self._answers[name] = (now_ms, answer)
+
+
 class Reports:
     """``submitReport``, and the reports for the admin API."""
 
@@ -970,6 +1016,9 @@ class Reports:
         #: ``servers.ServerPolicy.allowed_now``, for the preview; without it, memory only.
         self._allowed_now = allowed_now
         self._files = files
+        self._answered = Answered()
+        #: Reports of one account are taken one after another.
+        self._turns = Turns()
 
     def _limit(self) -> Limit:
         per_day = int(self._tunables.get(REPORTS_PER_DAY))
@@ -1021,10 +1070,26 @@ class Reports:
             listed=listed,
             content=self.seal(report_id, checked),
         )
+        name = self._answered.name(report, checked)
+        async with self._turns.of(reporter):
+            answer = self._answered.get(name, now)
+            if answer is not None:
+                first = await self.store.get(answer["report_id"])
+                if first is not None and first.state == "open":
+                    logger.info("report %s was sent again", first.report_id)
+                    return 200, answer
+            answer = await self._take(report, checked, keys_of(entries))
+            self._answered.put(name, now, answer)
+        return 200, answer
+
+    async def _take(
+        self, report: Report, checked: list[Checked], keys: list[MessageKey | None]
+    ) -> dict[str, Any]:
+        """Keeps a new report and has it handed over; what it is answered."""
         rows: list[tuple[Any, ...]] = []
-        if recipients and self.handovers is not None:
+        if report.recipients and self.handovers is not None:
             # The message keys go on, in memory only, to the server holding the room.
-            rows = self.handovers.plan(report, keys_of(entries))
+            rows = self.handovers.plan(report, keys)
         await self.store.insert(report, rows)
         await self.keep_files(report, checked)
         if rows and self.handovers is not None:
@@ -1032,10 +1097,10 @@ class Reports:
         verified = sum(1 for c in checked if c.status == "verified")
         logger.info(
             "report %s taken: %d evidence entries, %d verified, %d recipients elsewhere",
-            report_id,
+            report.report_id,
             len(checked),
             verified,
-            len(recipients),
+            len(report.recipients),
         )
         evidence = []
         for c in checked:
@@ -1043,9 +1108,9 @@ class Reports:
             if "event_id" in c.result:
                 item["event_id"] = c.result["event_id"]
             evidence.append(item)
-        return 200, {
+        return {
             "v": 1,
-            "report_id": report_id,
+            "report_id": report.report_id,
             "recipients": report.all_recipients(),
             "evidence": evidence,
         }

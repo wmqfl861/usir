@@ -388,6 +388,15 @@ def test_deleting_a_file_of_this_server(admin: Admin) -> None:
     assert admin.actions() == [("ak", "media.delete", f"mxc://{HERE}/{OWN}", None)]
     code, body = admin.delete(HERE, OWN)
     assert (code, body["errcode"]) == (404, "M_NOT_FOUND")
+    assert len(admin.actions()) == 1
+
+
+def test_a_deletion_that_broke_off_is_completed_by_the_next(admin: Admin) -> None:
+    # Synapse had deleted the file, and nobody was told any more.
+    resolve(admin.module.ctx.admin.delete_media(HERE, OWN))
+    assert admin.deleted == []
+    code, body = admin.delete(HERE, OWN)
+    assert (code, body["errcode"]) == (404, "M_NOT_FOUND")
     assert admin.deleted == [(HERE, OWN)]
 
 

@@ -10,6 +10,7 @@ import logging
 from typing import Any
 
 import pytest
+from twisted.internet import defer
 from wp10_report_fakes import (
     ALICE,
     BOB,
@@ -55,10 +56,10 @@ from usir_synapse.common.error_codes import (
     USIR_GOVERNANCE_TARGET_INVALID,
 )
 from usir_synapse.common.router import Group
-from usir_synapse.common.testing import FakeRequest, resolve
+from usir_synapse.common.testing import FakeRequest, resolve, started
 from usir_synapse.governance.evidence import CONTENT_MAX, EvidenceKey, compact, parse_evidence
 from usir_synapse.governance.megolm import MessageKey
-from usir_synapse.governance.reports import REPORTS_PER_DAY
+from usir_synapse.governance.reports import AGAIN_MS, REPORTS_PER_DAY
 from usir_synapse.governance.servers import InteropProbe
 
 DIRECTORY = {"kind": "directory", "server_name": "directory.usir.test"}
@@ -294,7 +295,8 @@ def test_a_report_without_evidence_is_taken(world: World) -> None:
 
 
 def test_report_ids_follow_the_contract(world: World) -> None:
-    ids = {world.report(report_body(community()))[1]["report_id"] for _ in range(3)}
+    bodies = [report_body(community(), comment=str(n)) for n in range(3)]
+    ids = {world.report(body)[1]["report_id"] for body in bodies}
     assert len(ids) == 3
     assert all(i.startswith("r_") and len(i) == 24 for i in ids)
 
@@ -976,6 +978,90 @@ def test_the_log_has_counts_only(world: World, caplog: pytest.LogCaptureFixture)
     assert "taken: 2 evidence entries, 1 verified" in text
     for secret in (ALICE, CAROL, DM_CAROL, CHANNEL, "你等着", "对方一直骚扰", key_of(A, 3)):
         assert secret not in text
+
+
+# ---- No answer arrived, and the app sends the report again -------------------------------
+
+
+def test_a_report_sent_again_is_the_same_report(world: World) -> None:
+    body = report_body(community(), megolm("$a3"), room(OPEN, "$spam"), comment="群里发辱骂")
+    first = world.report(body)
+    world.api.clock.advance(AGAIN_MS - 1)
+    assert first[0] == 200 and world.report(body) == first
+    assert count(world) == 1
+    handed_over = world.api.db.query("SELECT COUNT(*) FROM usir_governance_handovers")
+    assert handed_over == [(len(first[1]["recipients"]) - 1,)]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"comment": "又发了一条"},
+        {"reason": "hate"},
+        {"forward": False},
+        {"target": dm(DM_BOB, BOB)},
+        {"evidence": []},
+        {"evidence": [direct(("reported", 1, "你等着瞧"))]},
+    ],
+)
+def test_a_report_that_differs_is_another_one(world: World, other: dict[str, Any]) -> None:
+    body = report_body(dm(), direct(("reported", 1, "你等着")))
+    world.report(body)
+    assert world.report(body | other)[0] == 200
+    assert count(world) == 2
+
+
+def test_the_same_about_another_community_is_another_report(world: World) -> None:
+    for space_id in (UNKNOWN_SPACE, rid("v")):
+        assert world.report(report_body(community(space_id, THERE)))[0] == 200
+    assert count(world) == 2
+
+
+def test_two_accounts_who_say_the_same_have_two_reports(world: World) -> None:
+    body = report_body(community())
+    assert world.report(body)[1] != world.report(body, user_id=BOB)[1]
+    assert count(world) == 2
+
+
+def test_sent_again_when_more_can_be_checked_it_is_another_one(world: World) -> None:
+    """The message had not arrived here yet."""
+    late = world.api.events.pop("$carol")
+    body = report_body(dm(), room(DM_CAROL, "$carol"))
+    assert [e["status"] for e in world.report(body)[1]["evidence"]] == ["not_found"]
+    world.api.events["$carol"] = late
+    assert [e["status"] for e in world.report(body)[1]["evidence"]] == ["verified"]
+    assert count(world) == 2
+
+
+def test_later_or_once_it_is_dealt_with_the_same_is_a_new_report(world: World) -> None:
+    body = report_body(community())
+    ids = []
+    for wait in (0, AGAIN_MS, 0):
+        world.api.clock.advance(wait)
+        ids.append(world.report(body)[1]["report_id"])
+        if len(ids) == 2:
+            done = {"v": 1, "outcome": "no_action"}
+            assert world.admin("PUT", f"/reports/{ids[1]}/resolution", done)[0] == 200
+    assert len(set(ids)) == 3 == count(world)
+    assert world.report(body)[1]["report_id"] == ids[2]
+
+
+def test_sent_twice_at_the_same_moment_it_is_taken_once(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = world.governance.reports.store
+    insert, written = store.insert, defer.Deferred[None]()
+
+    async def slowly(*args: Any) -> None:
+        await written
+        await insert(*args)
+
+    monkeypatch.setattr(store, "insert", slowly)
+    first, second = (started(world.reporting(report_body(community()))) for _ in range(2))
+    assert not first.called and not second.called
+    written.callback(None)
+    assert first.result == second.result and first.result[0] == 200
+    assert count(world) == 1
 
 
 # ---- Evidence, by itself ----------------------------------------------------------------

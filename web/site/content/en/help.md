@@ -42,6 +42,12 @@ Open “Notifications” under “Me”. If none can arrive, or they may be late
 
 Update to the newest version first: in the app store, if you got the app there, or, if you got it from this website, with “Check for updates” under “Me”.
 
+**It cannot reach your server, while other apps work.** See whether the date and time of the phone are right; the easiest way is to let the phone set them. If they are right, try again after a while. If it stays that way, [write to us](#contact), or ask the operator if your account is on a self-hosted server.
+
+**The phone is out of storage.** No new messages come in until there is some space again; then the app goes on by itself. “Storage” under “Me” shows which chats take up the most. You can clear pictures, videos and files there, or delete something else on the phone. Texts and voice messages stay.
+
+**A part of your messages is damaged.** The storage of a phone sometimes goes bad. When the app says so, open that and repair them: everything that can still be read stays.
+
 **Do not delete the app to install it again.** Your messages are stored on the phone and go with the app. If you have to, export a backup file under “Me” first.
 
 If the update did not help, [write to us](#contact).

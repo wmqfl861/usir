@@ -752,6 +752,7 @@ with silent_server() as silent:
             "v": 1,
             "target": listed_target,
             "reason": "scam",
+            "comment": f"还在骗 {tag}",  # without it, it would be the report from before
             "evidence": [{"type": "room", "room_id": listed_chat, "event_ids": [spam]}],
         },
         alice,

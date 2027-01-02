@@ -30,6 +30,7 @@ from usir_synapse.common.testing import (
 )
 from usir_synapse.governance import ANNOUNCEMENTS_TASK, Governance
 from usir_synapse.governance.announcements import (
+    AGAIN_MS,
     BODY_MAX,
     MAX_BYTES,
     MAX_COUNT,
@@ -228,9 +229,30 @@ def test_title_and_lang_may_be_left_out(admin: Admin) -> None:
 
 
 def test_every_announcement_gets_an_id_of_its_own(admin: Admin) -> None:
+    fields = {"title": "停止服务的通知", "lang": "zh-Hans"}
+    ids = [admin.published_id(**fields), admin.published_id("明天凌晨维护一小时。", **fields)]
+    for name, other in (("title", "通知"), ("lang", "zh-Hant")):
+        ids.append(admin.published_id(**(fields | {name: other})))
+        ids.append(admin.published_id(**{k: v for k, v in fields.items() if k != name}))
+    assert len(set(ids)) == len(ids) == len(admin.server_info())
+
+
+def test_sent_again_when_the_answer_got_lost_it_is_published_once(admin: Admin) -> None:
+    for n in range(MAX_COUNT - 1):
+        admin.published_id(f"第 {n} 条")
+    _, answer = admin.publish(title="停止服务的通知", lang="zh-Hans")
+    before = admin.server_info(), admin.actions()
+    for ms in (0, AGAIN_MS - 1):
+        admin.api.clock.advance(ms)
+        assert admin.publish(title="停止服务的通知", lang="zh-Hans") == (200, answer)
+    assert (admin.server_info(), admin.actions()) == before
+
+
+def test_the_same_words_later_are_another_announcement(admin: Admin) -> None:
     first = admin.published_id()
+    admin.api.clock.advance(AGAIN_MS)
     second = admin.published_id()
-    assert first != second
+    assert [a["id"] for a in admin.server_info()] == [second, first]
 
 
 def test_the_list_is_newest_first(admin: Admin) -> None:
