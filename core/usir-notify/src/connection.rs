@@ -157,14 +157,14 @@ impl Connection<'_> {
                 (networks, failures) = (told.networks, 0);
             }
 
-            let asked = self.clock.now();
+            let asked = self.clock.uptime();
             let mut outcome = Ok(0);
             if !has_news {
                 let Some(answer) = self.ask().await else { continue };
                 has_news = answer.is_ok();
                 outcome = answer.map(|()| 0);
             }
-            let was_quiet = self.clock.now().saturating_duration_since(asked) >= A_WHILE;
+            let was_quiet = self.clock.uptime().saturating_sub(asked) >= A_WHILE;
             if has_news {
                 outcome = self.look().await;
                 has_news = outcome.is_err();

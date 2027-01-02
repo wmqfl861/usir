@@ -19,6 +19,10 @@
 //! - A server says so when it is asked too often. What is due for it is spread then:
 //!   after a day without the directory, all communities of a large server are due at
 //!   once, and most of them would go on being turned away, hour after hour.
+//! - Pulls of one community can overtake each other, and operators decide while one is
+//!   under way. So a pull has a number: once one that began later has brought an answer,
+//!   an earlier one says nothing any more. And its result is decided on the entry as it
+//!   is when it comes in, not as it was when it began.
 //! - Time comes from a [`Clock`], so the seven days can be compressed in
 //!   tests.
 
@@ -43,6 +47,8 @@ pub enum Processed {
     NotListed,
     Rejected(&'static str),
     Unreachable,
+    /// The pull came too late to count (see [`Store::arrive`]).
+    Late,
 }
 
 impl Processed {
@@ -52,16 +58,18 @@ impl Processed {
             Processed::NotListed => "not_listed",
             Processed::Rejected(_) => "rejected",
             Processed::Unreachable => "unreachable",
+            Processed::Late => "late",
         }
     }
 
     /// The result that the 202 of a submission names (`Submitted` in
-    /// contracts/http/directory.yaml), or the reason of its 403.
-    pub fn answer(self) -> Result<&'static str, &'static str> {
+    /// contracts/http/directory.yaml), if there is one, or the reason of its 403.
+    pub fn answer(self) -> Result<Option<&'static str>, &'static str> {
         match self {
-            Processed::Listed => Ok("taken"),
-            Processed::NotListed => Ok("not_listed"),
-            Processed::Unreachable => Ok("unreachable"),
+            Processed::Listed => Ok(Some("taken")),
+            Processed::NotListed => Ok(Some("not_listed")),
+            Processed::Unreachable => Ok(Some("unreachable")),
+            Processed::Late => Ok(None),
             Processed::Rejected(reason) => Err(reason),
         }
     }
@@ -82,17 +90,17 @@ pub const REASON_NOT_USIR_SERVER: &str = "not_usir_server";
 /// server/synapse-modules/usir_synapse/directory/listing.py).
 const SPREAD_MS: i64 = 2_000;
 
-/// Decides what to write for one pull. Pure, so the state machine can be
-/// tested without a database or a network.
+/// Decides what to write for one pull, with the entry as it is now. Pure, so the state
+/// machine can be tested without a database or a network.
 pub fn decide(
-    claimed: &Claimed,
+    entry: &Claimed,
     outcome: ListingOutcome,
     filter: &KeywordFilter,
     now: i64,
     config: &RecheckConfig,
 ) -> (FetchUpdate, Processed) {
     let forget_or_delist = |reason: &str| {
-        if claimed.status == Status::Pending && !claimed.ever_listed {
+        if entry.status == Status::Pending && !entry.ever_listed {
             FetchUpdate::Drop
         } else {
             FetchUpdate::Delist {
@@ -103,7 +111,7 @@ pub fn decide(
     match outcome {
         ListingOutcome::Listed(Listing { card, .. }) => {
             let approved =
-                claimed.approved_hash.as_deref() == Some(store::content_hash(&card).as_str());
+                entry.approved_hash.as_deref() == Some(store::content_hash(&card).as_str());
             let hit = if approved {
                 None
             } else {
@@ -127,12 +135,13 @@ pub fn decide(
         ListingOutcome::NotListed => (forget_or_delist(REASON_NOT_LISTED), Processed::NotListed),
         ListingOutcome::Invalid(reason) => (forget_or_delist(reason), Processed::Rejected(reason)),
         ListingOutcome::Unreachable(reason) => {
-            let attempts = claimed.attempts.saturating_add(1);
-            let update = match claimed.status {
+            let attempts = entry.attempts.saturating_add(1);
+            let update = match entry.status {
                 Status::Pending if attempts >= config.pending_attempts => {
                     forget_or_delist(REASON_UNREACHABLE)
                 }
-                Status::Pending => FetchUpdate::Unreachable {
+                // Delisted: by an earlier pull, while this one ran.
+                Status::Pending | Status::Delisted => FetchUpdate::Unreachable {
                     status: Status::Pending,
                     attempts,
                     unreachable_since_ts: None,
@@ -140,7 +149,7 @@ pub fn decide(
                     reason,
                 },
                 Status::Listed | Status::Review => {
-                    let since = claimed.unreachable_since_ts.unwrap_or(now);
+                    let since = entry.unreachable_since_ts.unwrap_or(now);
                     if now - since >= config.unreachable_delist_after_ms {
                         FetchUpdate::Unreachable {
                             status: Status::Unreachable,
@@ -151,7 +160,7 @@ pub fn decide(
                         }
                     } else {
                         FetchUpdate::Unreachable {
-                            status: claimed.status,
+                            status: entry.status,
                             attempts,
                             unreachable_since_ts: Some(since),
                             next_fetch_ts: Some(
@@ -162,7 +171,7 @@ pub fn decide(
                     }
                 }
                 Status::Unreachable => {
-                    let since = claimed.unreachable_since_ts.unwrap_or(now);
+                    let since = entry.unreachable_since_ts.unwrap_or(now);
                     if now - since >= config.unreachable_retry_for_ms {
                         FetchUpdate::Delist {
                             reason: REASON_UNREACHABLE.to_owned(),
@@ -177,24 +186,13 @@ pub fn decide(
                         }
                     }
                 }
-                // Never claimed: these have no next fetch.
-                Status::Delisted | Status::Removed | Status::RejectedServer => {
-                    FetchUpdate::Delist {
-                        reason: REASON_UNREACHABLE.to_owned(),
-                    }
-                }
+                // No pull arrives at these.
+                Status::Removed | Status::RejectedServer => FetchUpdate::Delist {
+                    reason: REASON_UNREACHABLE.to_owned(),
+                },
             };
             (update, Processed::Unreachable)
         }
-    }
-}
-
-fn status_after(update: &FetchUpdate, before: Status) -> Option<Status> {
-    match update {
-        FetchUpdate::Good { status, .. } | FetchUpdate::Unreachable { status, .. } => Some(*status),
-        FetchUpdate::Delist { .. } => Some(Status::Delisted),
-        FetchUpdate::Drop if before == Status::Pending => None,
-        FetchUpdate::Drop => Some(before),
     }
 }
 
@@ -240,10 +238,6 @@ impl Worker {
         }
     }
 
-    async fn filter(&self) -> Result<KeywordFilter, sqlx::Error> {
-        Ok(KeywordFilter::new(self.store.keywords().await?))
-    }
-
     /// [`Worker::pull_listing`], which has many steps with time limits of their own,
     /// with one limit over all of them.
     async fn pull(&self, claimed: &Claimed) -> ListingOutcome {
@@ -285,11 +279,9 @@ impl Worker {
         }
     }
 
-    /// Pulls one claimed community and writes the result. The keywords are read
-    /// afterwards: a pull can take long, and an operator's change counts at once.
+    /// Pulls one claimed community and writes the result.
     pub async fn process(&self, claimed: Claimed) -> Result<Processed, sqlx::Error> {
         let outcome = self.pull(&claimed).await;
-        let filter = self.filter().await?;
         let now = self.clock.now_ms();
         let detail = match &outcome {
             ListingOutcome::Invalid(r) => Some((*r).to_owned()),
@@ -301,15 +293,18 @@ impl Worker {
                 .spread_due(&claimed.server_name, now, SPREAD_MS)
                 .await?;
         }
-        let (update, processed) = decide(&claimed, outcome, &filter, now, &self.config);
-        let after = status_after(&update, claimed.status);
-        self.store
-            .apply(&claimed.server_name, &claimed.space_id, now, update)
-            .await?;
-        let changed = after != Some(claimed.status);
         let server_name = claimed.server_name.as_str();
         let space_id = claimed.space_id.as_str();
-        let before = claimed.status.as_str();
+        let Some(arrival) = self.store.arrive(&claimed).await? else {
+            tracing::debug!(server_name, space_id, "a pull came too late");
+            return Ok(Processed::Late);
+        };
+        let filter = KeywordFilter::new(&arrival.keywords);
+        let (update, processed) = decide(&arrival.entry, outcome, &filter, now, &self.config);
+        let before = arrival.entry.status;
+        let after = arrival.write(now, update).await?;
+        let changed = after != Some(before);
+        let before = before.as_str();
         let after = after.map_or("forgotten", Status::as_str);
         let detail = detail.as_deref().unwrap_or("");
         if changed {
@@ -467,6 +462,7 @@ mod tests {
             unreachable_since_ts: None,
             approved_hash: None,
             ever_listed: status != Status::Pending,
+            pull: 1,
         }
     }
 

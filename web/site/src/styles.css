@@ -60,6 +60,11 @@ main,
   padding: 1.25rem 1.5rem;
 }
 
+/* A long account ID or server name does not make the page wider than the screen. */
+main {
+  overflow-wrap: break-word;
+}
+
 .bar {
   display: flex;
   align-items: center;
