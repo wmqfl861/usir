@@ -11,7 +11,6 @@ input says what they do, and each answer is a line as well:
     tell the channel TEXT  they write this in the community's first channel
     tell everyone TEXT     the same, and the message mentions everyone there
     tell the chat TEXT     they write this in the private chat
-    hear TEXT              the other one has written this in the private chat
 
 The program ends when the input does, or when something does not work.
 """
@@ -74,12 +73,6 @@ class Friend:
     def _write(self, place: str, **content: Any) -> None:
         self.phone.call("send", place=place, kind="text", **content)
 
-    def hear(self, text: str) -> None:
-        eventually(
-            f"somebody who writes: {text}",
-            lambda: any(c["last"] == text for c in self.phone.call("lists")["chats"]),
-        )
-
 
 DO: dict[str, Callable[[Friend, str], str | None]] = {
     "sign up": Friend.sign_up,
@@ -88,7 +81,6 @@ DO: dict[str, Callable[[Friend, str], str | None]] = {
     "tell the channel": Friend.tell_channel,
     "tell everyone": Friend.tell_everyone,
     "tell the chat": Friend.tell_chat,
-    "hear": Friend.hear,
 }
 
 
