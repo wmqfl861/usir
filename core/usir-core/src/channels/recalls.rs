@@ -26,7 +26,7 @@ use usir_types::{ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, 
 
 use super::Inner;
 use super::kept::{Held, Waiting, read, write};
-use super::queue::{Back, Tries};
+use super::queue::{Back, Deletion, Tries};
 use super::stamp::{NUMBER, digest, said, stamp};
 use super::work::Work;
 
@@ -504,25 +504,22 @@ impl Work<'_> {
         if meant.is_empty() {
             // It can be an own message that got no answer yet, which then says
             // what event it is ([`Self::confirm`]).
-            let target = EventId::new(target);
-            let outs = self.outs.iter_mut();
-            outs.for_each(|out| out.note_deletion(&target, &event.sender));
+            let deletion = Deletion {
+                event: EventId::new(target),
+                by: event.sender.clone(),
+                place,
+            };
+            self.outs.iter_mut().for_each(|out| out.note_deletion(&deletion));
         }
         for message in meant {
-            self.was_deleted(message, &event.sender, Some(place));
+            self.was_deleted(message, &event.sender, place);
         }
         Ok(())
     }
 
-    /// What becomes of `message` when the server says that `user` has deleted
-    /// it ([`Self::redact`]), with an event that is at `place` if this comes
-    /// with that.
-    pub(super) fn was_deleted(
-        &mut self,
-        message: MessageRecord,
-        user: &UserId,
-        place: Option<Timestamp>,
-    ) -> MessageRecord {
+    /// What becomes of `message` when the server says with an event at `place`
+    /// that `user` has deleted it.
+    pub(super) fn was_deleted(&mut self, message: MessageRecord, user: &UserId, place: Timestamp) -> MessageRecord {
         let operator = self.channel.as_ref().map(|channel| &channel.creator);
         let by = match user {
             by if *by == message.sender => RecalledBy::Sender,
@@ -537,9 +534,7 @@ impl Work<'_> {
         let stays = !is_recalled && self.trust_in(&message) > Trust::Server;
         let (mut now, mut marks) = (message.clone(), message.marks());
         // Its own event does not come any more, and was before that one.
-        if mem::take(&mut marks.unplaced)
-            && let Some(place) = place
-        {
+        if mem::take(&mut marks.unplaced) {
             marks.sent_at = Some(message.sent_at());
             now.timestamp = place;
         }

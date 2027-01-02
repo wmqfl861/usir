@@ -977,8 +977,7 @@ fn why_not(phone: &Phone, message: &MessageRecord) -> Option<UsirError> {
 
 #[tokio::test]
 async fn whatever_happens_each_message_goes_once() {
-    let from = std::env::var("FROM").map_or(0, |from| from.parse().unwrap());
-    for seed in from..from + LIVES {
+    for seed in 0..LIVES {
         let mut life = Life::new(seed).await;
         for _ in 0..EVENTS {
             life.goes_on().await;

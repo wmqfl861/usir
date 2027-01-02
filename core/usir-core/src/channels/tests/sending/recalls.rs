@@ -632,6 +632,7 @@ async fn an_admin_can_delete_what_had_no_answer() {
         if is_dismissed {
             community.has_admins(&[]).await;
         }
+        carol.says("two").await;
 
         if is_opened_again {
             alice = community.reopen(alice).await;
@@ -641,11 +642,11 @@ async fn an_admin_can_delete_what_had_no_answer() {
             alice.sync().await;
         }
         assert_eq!(alice.sends_out().await, []);
-        carol.says("two").await;
+        carol.says("three").await;
         alice.sync().await;
         let gone = alice.shows().await;
         let what = format!("{encrypted}, {hears_first}, {is_opened_again}, {is_dismissed}");
-        assert_eq!(gone, ["recalled by Admin", "two"], "{what}");
+        assert_eq!(gone, ["recalled by Admin", "two", "three"], "{what}");
         assert_eq!(alice.still_to_do().await, NOTHING);
         assert_eq!(alice.event_of(&one).await, message.event_id.unwrap());
         assert!(!alice.message(&one).await.marks().unplaced, "{what}");
@@ -737,6 +738,9 @@ async fn nobody_else_takes_back_what_had_no_answer() {
         let deletion = json!({ "redacts": event });
         let deletion = community.event("deletion", "carol", "m.room.redaction", deletion);
         let claim = json!({ "event_id": event, "stamp": stamp, "sender": alice.me });
+        bob.sends_notice(claim).await;
+        // As if it was of bob, who can take back his own.
+        let claim = json!({ "event_id": event, "stamp": stamp });
         bob.sends_notice(claim).await;
 
         if !hears_first {

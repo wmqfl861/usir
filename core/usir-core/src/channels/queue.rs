@@ -43,6 +43,16 @@ const REMEMBERED: usize = 64;
 /// archive with them.
 const MOST_DELETED: usize = 100;
 
+/// What the server said of an event that this phone does not know.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Deletion {
+    pub(super) event: EventId,
+    /// Who has deleted it.
+    pub(super) by: UserId,
+    /// Where the channel was by then.
+    pub(super) place: Timestamp,
+}
+
 /// An own message that the server has not confirmed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Out {
@@ -66,11 +76,11 @@ pub(super) struct Out {
     /// out is whether it does, and as which event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) taken_back: Option<String>,
-    /// The events that this phone did not know when the server said that
-    /// somebody has deleted them, with who it was, since the server may have
-    /// the message. It can be one of them, and then its own event never comes.
+    /// What was deleted since the server may have the message, and was not
+    /// known to this phone. The message can be one of these, and then its own
+    /// event never comes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) deleted: Vec<(EventId, UserId)>,
+    pub(super) deleted: Vec<Deletion>,
 }
 
 impl ToDo for Out {
@@ -94,23 +104,22 @@ impl Out {
         self.waits() && self.file.is_some() && self.tried.is_none()
     }
 
-    /// Notes that the server says that `user` has deleted `event`, which this
-    /// phone does not know.
-    pub(super) fn note_deletion(&mut self, event: &EventId, user: &UserId) {
-        let new = (event.clone(), user.clone());
-        if self.tried.is_none() || self.deleted.contains(&new) {
+    /// Notes `new`, if the message can be what was deleted.
+    pub(super) fn note_deletion(&mut self, new: &Deletion) {
+        let is_same = |known: &Deletion| (&known.event, &known.by) == (&new.event, &new.by);
+        if self.tried.is_none() || self.deleted.iter().any(is_same) {
             return;
         }
         if self.deleted.len() >= MOST_DELETED {
             self.deleted.remove(0);
         }
-        self.deleted.push(new);
+        self.deleted.push(new.clone());
     }
 
-    /// Who has deleted the message, when it is `event`.
-    pub(super) fn deleted_by(&self, event: &EventId) -> Vec<UserId> {
-        let its = self.deleted.iter().filter(|(deleted, _)| deleted == event);
-        its.map(|(_, user)| user.clone()).collect()
+    /// The deletions of the message, when that is `event`.
+    pub(super) fn into_deletions_of(self, event: &EventId) -> Vec<Deletion> {
+        let all = self.deleted.into_iter();
+        all.filter(|deletion| deletion.event == *event).collect()
     }
 
     /// Whether the server, if it has the message, takes it for the same one
@@ -594,20 +603,29 @@ mod tests {
             taken_back: None,
             deleted: Vec::new(),
         };
-        let event = |n: usize| EventId::new(format!("$event-{n}"));
-        let [carol, dave] = ["carol", "dave"].map(|name| UserId::new(format!("@{name}:hs1.usir.test")));
-        out.note_deletion(&event(0), &carol);
+        let deletion = |n: usize, by: &str| Deletion {
+            event: EventId::new(format!("$event-{n}")),
+            by: UserId::new(format!("@{by}:hs1.usir.test")),
+            place: Timestamp::from_millis(10),
+        };
+        out.note_deletion(&deletion(0, "carol"));
         assert_eq!(out.deleted, [], "the server does not have it yet");
 
         out.tried = Some(Timestamp::from_millis(1));
         for n in 0..=MOST_DELETED {
-            out.note_deletion(&event(n), &carol);
-            out.note_deletion(&event(n), &carol);
+            out.note_deletion(&deletion(n, "carol"));
+            // A sync can come again.
+            out.note_deletion(&Deletion {
+                place: Timestamp::from_millis(11),
+                ..deletion(n, "carol")
+            });
         }
         assert_eq!(out.deleted.len(), MOST_DELETED);
-        assert_eq!(out.deleted_by(&event(0)), []);
-        assert_eq!(out.deleted_by(&event(1)), std::slice::from_ref(&carol));
-        out.note_deletion(&event(MOST_DELETED), &dave);
-        assert_eq!(out.deleted_by(&event(MOST_DELETED)), [carol, dave]);
+        let last = MOST_DELETED;
+        out.note_deletion(&deletion(last, "dave"));
+        let of = |n: usize| out.clone().into_deletions_of(&deletion(n, "").event);
+        assert_eq!(of(1), []);
+        assert_eq!(of(2), [deletion(2, "carol")]);
+        assert_eq!(of(last), [deletion(last, "carol"), deletion(last, "dave")]);
     }
 }

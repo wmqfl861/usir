@@ -550,7 +550,7 @@ impl Work<'_> {
             return Ok(false);
         }
         let message = archive.message(&self.id, &attempt.id).await?;
-        let deleted_by = self.outs.remove(at).deleted_by(&sent.event_id);
+        let deletions = self.outs.remove(at).into_deletions_of(&sent.event_id);
         let Some(mut message) = message else {
             return Ok(true);
         };
@@ -601,8 +601,8 @@ impl Work<'_> {
         // While this phone does not know the channel, it cannot tell either how
         // much the word of the server counts there.
         if self.channel.is_some() {
-            for user in &deleted_by {
-                message = self.was_deleted(message, user, None);
+            for deletion in deletions {
+                message = self.was_deleted(message, &deletion.by, deletion.place);
             }
         }
         if message.recalled_by().is_some() {
