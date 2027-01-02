@@ -478,9 +478,17 @@ py-spy 对 hs1 采样（社群约 2600 人、事件缓存 `100K`，成员陆续�
 
     还有一处不丢东西，但是进不去：一台服务器刚才没有答，Synapse 隔一会儿才再理它，这期间加入和申请都不去问，直接说连不上，它回来了也一样。有共同房间的，它一打招呼就好了；头一次去的没有共同的房间。现在照样去问，先问答得上的，再问刚才没有答的，最多三台，每台最多等 20 秒。
 
-    还差的一处：社群的服务器关着的时候，别处的人谢绝了它的邀请、撤回了给它的申请。他自己那边算数，社群的服务器回来以后不知道，照样显示“已邀请”“申请中”。
+    还有一处在发现 37：社群的服务器关着的时候，别处的人谢绝了它的邀请、撤回了给它的申请。
 
     回归测试：`tests/common/test_reconnect.py`，`tests/community/test_removals.py` 里 “AllHaveLeft” 那几条；两台、三台真的服务器上的 `tests/community/test_synapse_two_servers.py::test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back` 和 `test_a_server_that_was_away_gets_what_was_written_as_soon_as_it_is_back`，在原来的代码上失败。
+
+37. **对方的服务器关着的时候谢绝、撤回，它回来以后一直不知道。** 2027-01-02 在两台真的服务器上查到。谢绝邀请、撤回申请的人，他的服务器在那个房间里没有人，离开不会自己传过去，要向房间里的一台服务器要一个离开事件的模板，签好交回去。这件事只做一次：那台服务器没有答，就在自己这里记一条离开，以后再也不提。它回来以后照样显示“已邀请”“申请中”，要管理员自己撤回、谢绝；私聊请求也一样，发请求的人看不到被拒绝了。
+
+    现在没有告诉成的记在库里，那台服务器回来打了招呼（发现 35），10 秒以内补上（`usir_synapse/common/withdrawals.py`）。为此打招呼的对象又多了一种：被请到本服务器的人在的房间、或者向它申请的人，他们的服务器。补之前先看他的身份是不是还停在那条离开上，后来又被邀请、又申请、已经在里面的不补；对方说没有什么可以谢绝的，也不再问。
+
+    库里只记离开事件的 ID 和要告诉的服务器。要告诉谁得另外记着：申请一结束，申请人自己的服务器就把他写的回答抹掉，申请时附带的“社群是谁建的”也跟着没了，重启以后就查不出来。
+
+    回归测试：`tests/common/test_withdrawals.py`；`tests/community/test_synapse_two_servers.py::test_who_declined_while_the_other_server_was_away_is_not_waited_for_once_it_is_back`，谢绝的人自己的服务器中间也重启一次，在原来的代码上等不到。
 
     回归测试：`tests/common/test_reconnect.py`；`tests/community/test_synapse_two_servers.py::test_a_server_that_was_away_gets_what_was_written_as_soon_as_it_is_back`，两边先后停下，都等到对方不再试了才开机，在原来的代码上等不到；`tests/deploy/test_deploy_files.py::test_a_server_that_was_away_is_tried_again_soon`。
 

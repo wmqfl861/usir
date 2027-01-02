@@ -374,6 +374,31 @@ def test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back(
         is_told(cat, "org.usir.community.application_closed")
 
 
+def test_who_declined_while_the_other_server_was_away_is_not_waited_for_once_it_is_back(
+    tmp_path: Path,
+) -> None:
+    """Their own server lets them go at once, and tells the other one when it says hello
+    (``common.withdrawals``), also if it was started again itself meanwhile."""
+    with servers(tmp_path, HS1, HS2) as (one, other):
+        ann = login(one.api, "ann")
+        bob, ben, cat = (login(other.api, name) for name in ("bob", "ben", "cat"))
+        chat = asks_to_chat(ann, bob)
+        club, by_application = (create(ann, join_mode=mode)[0] for mode in ("invite", "approval"))
+        path, whom = f"{V3}/rooms/{q(club)}/invite", {"user_id": ben.user_id}
+        assert ann.call("POST", path, whom)[0] == 200
+        knock = f"{V3}/knock/{q(by_application)}?server_name={HS1}"
+        assert cat.call("POST", knock, {"reason": "喜欢读书"})[0] == 200
+        one.stop()
+        for user, room_id in ((cat, by_application), (ben, club)):
+            assert user.call("POST", f"{V3}/rooms/{q(room_id)}/leave", {})[0] == 200
+        other.stop()
+        other.start()
+        assert bob.call("POST", f"{V3}/rooms/{q(chat)}/leave", {})[0] == 200
+        one.start()
+        for user, room_id in ((cat, by_application), (ben, club), (bob, chat)):
+            wait_for("the answer", partial(has_left, ann, room_id, user))
+
+
 def joins(user: User, room_id: str) -> bool | None:
     return user.call("POST", f"{V3}/join/{q(room_id)}", {})[0] == 200 or None
 
