@@ -133,8 +133,8 @@ for _ in 1 2; do
   : >"$log"
   xcrun simctl uninstall "$simulator" "$app" 2>/dev/null || true
   photos="$(photos)"
-  sudo ifconfig lo0 alias "$address" 255.255.255.255
-  for one in "${near[@]}"; do sudo ifconfig lo0 alias "$one" 255.255.255.0; done
+  sudo ifconfig lo0 alias "$address" netmask 255.255.255.255
+  for one in "${near[@]}"; do sudo ifconfig lo0 alias "$one" netmask 255.255.255.0; done
   (cd "$root/app" && exec ../tools/ci/device-test.sh "$simulator" integration_test/system_ios_test.dart "$log") &
   test=$!
   done=0
