@@ -651,6 +651,23 @@ fn what_waits_for_a_new_identity_goes_once_the_user_has_confirmed_it() {
     assert_eq!(world.messages(&bob, &chat), [("alice".to_owned(), "one".to_owned())]);
 }
 
+/// The server removes the declaration with the account, and takes the account
+/// out of its chats after that.
+#[test]
+fn whoever_deleted_their_account_is_gone_and_no_impostor() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), key_phone(&mut world));
+    let chat = world.chat(&alice, &bob);
+    world.identities.set_declaration(&bob.user, None);
+    alice.identity.devices_changed(&bob.user);
+    world.run();
+    assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityRefused]);
+    world.delete(&bob, &chat).unwrap();
+    world.sync(&alice);
+    let view = alice.view(&chat).unwrap();
+    assert_eq!((view.state, view.alerts), (ChatState::PeerLeft, vec![]));
+}
+
 /// Alice accepted the request while Bob changed his identity, and her app
 /// ended before it had an answer.
 #[test]

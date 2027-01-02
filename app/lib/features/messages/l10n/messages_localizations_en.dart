@@ -322,7 +322,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesErrorIdentityRefused =>
-      'Their identity could not be checked: the servers show no proof for it, or somebody is posing as them. Meet them and scan the QR code on their phone; you can chat after that.';
+      'Their identity could not be checked: the servers show no proof for it, or somebody is posing as them. It is the same once they have deleted their account. Meet them and scan the QR code on their phone; you can chat after that.';
 
   @override
   String messagesErrorRequestLimit(String wait) {
@@ -632,7 +632,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesContactNotRightText =>
-      'The proof that the servers show is not right: it may be gone, its signature may not fit, or it may be an earlier one. Somebody may be posing as them.';
+      'The proof that the servers show is not right: it may be gone, its signature may not fit, or it may be an earlier one. Somebody may be posing as them. It is the same once they have deleted their account.';
 
   @override
   String get messagesContactScanOnline =>

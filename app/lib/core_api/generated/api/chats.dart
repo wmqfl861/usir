@@ -466,7 +466,11 @@ class ChatSummary {
   final bool blocked;
 
   /// What the user should know about the safety of the chat, in the order
-  /// of [`ChatAlert`]; empty when nothing is wrong.
+  /// of [`ChatAlert`]; empty when nothing is wrong. Once the peer has
+  /// declined or left ([`Self::state`]) there is no
+  /// [`ChatAlert::IdentityUpdating`] and no [`ChatAlert::IdentityRefused`]:
+  /// nothing goes to them, and an account that was deleted can prove
+  /// nothing any more.
   final List<ChatAlert> alerts;
 
   const ChatSummary({

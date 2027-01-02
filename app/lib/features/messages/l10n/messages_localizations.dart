@@ -600,7 +600,7 @@ abstract class MessagesLocalizations {
   /// Error: the peer's identity fails its check, or its server shows no proof for its key.
   ///
   /// In zh, this message translates to:
-  /// **'没有核对出对方的身份：服务器拿不出证明，或者有人在冒充。请当面扫对方手机上的二维码，核对之后才能私聊。'**
+  /// **'没有核对出对方的身份：服务器拿不出证明，或者有人在冒充。对方删除了账号，也会这样。请当面扫对方手机上的二维码，核对之后才能私聊。'**
   String get messagesErrorIdentityRefused;
 
   /// Error: too many requests for private chats today. The placeholder is one of the commonWait texts.
@@ -1116,7 +1116,7 @@ abstract class MessagesLocalizations {
   /// Explains messagesContactNotRight.
   ///
   /// In zh, this message translates to:
-  /// **'服务器给出的身份证明不对：可能没有了，可能签名对不上，也可能是一份旧的。有人可能在冒充对方。'**
+  /// **'服务器给出的身份证明不对：可能没有了，可能签名对不上，也可能是一份旧的。有人可能在冒充对方。对方删除了账号，也会这样。'**
   String get messagesContactNotRightText;
 
   /// Advice below messagesContactNotRightText: their app has to publish the proof again first.

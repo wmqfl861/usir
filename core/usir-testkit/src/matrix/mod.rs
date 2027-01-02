@@ -3589,7 +3589,8 @@ impl FakeMatrixClient {
     }
 
     /// A call reads or writes what the device has stored, which takes a
-    /// moment ([`FakeMatrix::have_stores_take_turns`]).
+    /// moment ([`FakeMatrix::have_stores_take_turns`]). Every async method of
+    /// the client begins with this.
     async fn use_stores(&self) {
         if self.server.stores_take_turns.load(Ordering::SeqCst) {
             let _turn = self.stores.lock().await;

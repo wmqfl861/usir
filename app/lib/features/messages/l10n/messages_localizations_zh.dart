@@ -288,7 +288,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesErrorIdentityRefused =>
-      '没有核对出对方的身份：服务器拿不出证明，或者有人在冒充。请当面扫对方手机上的二维码，核对之后才能私聊。';
+      '没有核对出对方的身份：服务器拿不出证明，或者有人在冒充。对方删除了账号，也会这样。请当面扫对方手机上的二维码，核对之后才能私聊。';
 
   @override
   String messagesErrorRequestLimit(String wait) {
@@ -578,7 +578,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesContactNotRightText =>
-      '服务器给出的身份证明不对：可能没有了，可能签名对不上，也可能是一份旧的。有人可能在冒充对方。';
+      '服务器给出的身份证明不对：可能没有了，可能签名对不上，也可能是一份旧的。有人可能在冒充对方。对方删除了账号，也会这样。';
 
   @override
   String get messagesContactScanOnline =>
