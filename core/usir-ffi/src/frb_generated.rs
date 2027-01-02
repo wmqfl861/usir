@@ -13796,6 +13796,7 @@ impl SseDecode for crate::api::app::Connection {
             3 => crate::api::app::Connection::NoNetwork,
             4 => crate::api::app::Connection::ServerUnreachable,
             5 => crate::api::app::Connection::WrongDate,
+            6 => crate::api::app::Connection::StorageFull,
             _ => unreachable!("Invalid variant for Connection: {}", inner),
         };
     }
@@ -19919,6 +19920,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::app::Connection {
             Self::NoNetwork => 3.into_dart(),
             Self::ServerUnreachable => 4.into_dart(),
             Self::WrongDate => 5.into_dart(),
+            Self::StorageFull => 6.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -25027,6 +25029,7 @@ impl SseEncode for crate::api::app::Connection {
                 crate::api::app::Connection::NoNetwork => 3,
                 crate::api::app::Connection::ServerUnreachable => 4,
                 crate::api::app::Connection::WrongDate => 5,
+                crate::api::app::Connection::StorageFull => 6,
                 _ => {
                     unimplemented!("");
                 }

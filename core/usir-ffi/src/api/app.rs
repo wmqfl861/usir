@@ -258,6 +258,11 @@ pub enum Connection {
     /// that this phone has: the date of the phone is wrong, or the certificate
     /// has expired. Other calls fail with `USIR_CLIENT_CERTIFICATE_DATE` then.
     WrongDate,
+    /// The phone has too little space left, and nothing that came in since
+    /// then is here. The core library asks the server for nothing that it
+    /// could not keep. It looks every few seconds whether there is more space,
+    /// and goes on by itself.
+    StorageFull,
 }
 
 /// What a notice is about.

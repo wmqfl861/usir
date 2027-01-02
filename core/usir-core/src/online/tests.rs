@@ -30,8 +30,9 @@ use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt};
 use serde_json::json;
 use usir_testkit::platform::SeededRng;
+use usir_types::archive::codes::{BUSY, STORAGE_FULL};
 use usir_types::matrix::SyncItem;
-use usir_types::{Clock, DeviceId, LifecycleState, NetworkState, UserId};
+use usir_types::{Clock, DeviceId, ErrorKind, LifecycleState, NetworkState, UserId, UsirError};
 
 use super::*;
 use crate::account::{Login, Phase, Reason};
@@ -257,6 +258,67 @@ async fn a_wrong_date_shows_until_it_is_right() {
         world.server.set_wrong_date(is_wrong);
         takes(&world, SECOND, app.shows(expected)).await;
     }
+}
+
+/// The phone has no space left, and the user makes some.
+#[tokio::test]
+async fn a_full_phone_asks_for_nothing_until_it_has_space() {
+    let world = World::new();
+    let app = App::of_alice(&world).await;
+    let inbox = Inbox::of(&app);
+    let (clock, server) = (&world.clock, world.server.matrix());
+    let device = app.login().device_id;
+    let fails = |kind, code| server.fail_syncs(&device, Some(UsirError::new(kind, code, "a store of the phone")));
+    let is_full = || fails(ErrorKind::Conflict, STORAGE_FULL);
+    let goes_on = || server.fail_syncs(&device, None);
+    // It tries again and again, and shows this all the time.
+    let keeps_showing = async |connection, within| {
+        for _ in 0..10 {
+            eventually(|| clock.pending_sleeps() == 1).await;
+            let wait = clock.next_deadline().unwrap().saturating_duration_since(clock.now());
+            assert!(wait <= within, "{wait:?}");
+            clock.advance_to_next();
+            all_rest().await;
+            assert_eq!(*app.online.connection().borrow(), connection);
+        }
+    };
+
+    // It has asked already, and gets the answer.
+    eventually(|| clock.pending_sleeps() == 1).await;
+    is_full();
+    inbox.send(&world, "one");
+    inbox.gets("one").await;
+    app.shows(Connection::StorageFull).await;
+    inbox.send(&world, "two");
+    // The user may be making room right now.
+    keeps_showing(Connection::StorageFull, Duration::from_secs(4)).await;
+    assert_eq!(inbox.take(), [""; 0]);
+
+    // Somebody who waits for a sync hears why none comes.
+    let refused = super::restoring::connected(app.online.connection()).await.unwrap_err();
+    assert_eq!(refused.code, STORAGE_FULL);
+
+    goes_on();
+    clock.advance_to_next();
+    inbox.gets("two").await;
+    app.shows(Connection::Connected).await;
+
+    // In the background it has nothing to say, and back in front it looks at
+    // once.
+    is_full();
+    app.host.set_lifecycle(LifecycleState::Background);
+    app.shows(Connection::Connecting).await;
+    app.host.set_lifecycle(LifecycleState::Foreground);
+    app.shows(Connection::StorageFull).await;
+
+    // Another process at the stores is no silent server.
+    fails(ErrorKind::Unavailable, BUSY);
+    clock.advance_to_next();
+    app.shows(Connection::Connecting).await;
+    keeps_showing(Connection::Connecting, Duration::from_secs(30)).await;
+    goes_on();
+    clock.advance_to_next();
+    app.shows(Connection::Connected).await;
 }
 
 #[tokio::test]
