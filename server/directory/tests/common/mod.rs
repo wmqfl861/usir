@@ -154,7 +154,8 @@ struct FakeState {
     /// Listings it still serves before it says that it is asked too often.
     allowance: Mutex<Option<usize>>,
     turned_away: AtomicUsize,
-    requests: AtomicUsize,
+    /// The space IDs whose listing was asked for.
+    asked: Mutex<Vec<String>>,
     version_requests: AtomicUsize,
     /// Report ID → its pickup token and what the pickup answers, once.
     reports: Mutex<HashMap<String, (String, Answer)>>,
@@ -189,7 +190,7 @@ async fn version(State(state): State<Arc<FakeState>>) -> Response {
 }
 
 async fn listing(State(state): State<Arc<FakeState>>, Path(space_id): Path<String>) -> Response {
-    state.requests.fetch_add(1, Ordering::SeqCst);
+    state.asked.lock().expect("lock").push(space_id.clone());
     if *state.down.lock().expect("lock") {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
@@ -330,9 +331,14 @@ impl FakeHomeserver {
         self.state.turned_away.load(Ordering::SeqCst)
     }
 
+    /// The space ID of every request of a listing so far.
+    pub fn asked(&self) -> Vec<String> {
+        self.state.asked.lock().expect("lock").clone()
+    }
+
     /// Requests of listings.
     pub fn requests(&self) -> usize {
-        self.state.requests.load(Ordering::SeqCst)
+        self.state.asked.lock().expect("lock").len()
     }
 
     /// Requests of `/version`.

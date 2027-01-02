@@ -35,7 +35,7 @@ impl App {
     }
 
     /// The same on a phone that has `clock`.
-    async fn set_up_with(clock: Arc<dyn Clock>, world: &World, email: &str) -> Self {
+    pub(super) async fn set_up_with(clock: Arc<dyn Clock>, world: &World, email: &str) -> Self {
         let app = Self::with_clock(Phone::new(world), clock).await;
         world.log_in(&app.account, email).await.unwrap();
         app.has_set_up(SetUp::Ready).await;
