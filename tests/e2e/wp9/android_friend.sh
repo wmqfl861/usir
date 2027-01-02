@@ -3,12 +3,13 @@
 #
 # A friend writes while the app is closed, and the phone tells the user:
 #
-#   tests/e2e/wp9/android_friend.sh <device>
+#   tests/e2e/wp9/android_friend.sh <device> [<apk>]
 #
 # android_notice.sh tries every part of this by itself, with a homeserver of its own. Here
 # all of them are real: the app as its users have it, with its login and its keys, on hs1 of
 # the development environment, and a friend (friend.py) with the core library on hs2. Builds
-# the app, installs it, and does with taps on the screen what its user does:
+# the app, or takes the package it is given, installs it, and does with taps on the screen
+# what its user does:
 #
 #   1. Signs up with an email address. The phone asks whether the app may show
 #      notifications, and the app is to stay connected by itself, also while the phone sleeps.
@@ -28,11 +29,12 @@
 
 set -euo pipefail
 
-if [ $# -ne 1 ]; then
-  echo "usage: $0 <device>" >&2
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  echo "usage: $0 <device> [<apk>]" >&2
   exit 2
 fi
 serial="$1"
+apk="${2:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=tests/e2e/wp9/emulator.sh
 . "$here/emulator.sh"
@@ -63,9 +65,11 @@ friend() {
   echo "$answer"
 }
 
-(cd "$root/app" && flutter build apk --debug --target-platform "$platform")
-timeout 120 "$adb" -s "$serial" install -r "$root/app/build/app/outputs/flutter-apk/app-debug.apk" \
-  </dev/null >/dev/null || fail 'the app is not installed'
+if [ -z "$apk" ]; then
+  (cd "$root/app" && flutter build apk --debug --target-platform "$platform")
+  apk="$root/app/build/app/outputs/flutter-apk/app-debug.apk"
+fi
+timeout 180 "$adb" -s "$serial" install -r "$apk" </dev/null >/dev/null || fail 'the app is not installed'
 become_root
 trust "$SSL_CERT_FILE"
 lead_to 10.231.0.10 hs1.usir.test
@@ -150,11 +154,12 @@ not_told() {
 # hears <what the friend does> <line>...: the friend does it, and then the notifications say
 # just these lines.
 hears() {
-  local start
+  local start sent
   start="$(date +%s%3N)"
   friend "$1" >/dev/null
+  sent="$(date +%s%3N)"
   until_true 30 say private "${@:2}" || not_told "no such notifications after the friend did this: $1"
-  echo "$1: the phone has told after $(($(date +%s%3N) - start)) ms"
+  echo "$1: sent within $((sent - start)) ms, and the phone has told $(($(date +%s%3N) - sent)) ms later"
 }
 # The language of the friend's app names the channel.
 channel='综合聊天|Birds'

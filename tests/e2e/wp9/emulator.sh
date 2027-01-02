@@ -354,8 +354,15 @@ for versions in notices.values():
 number() { [ "$api" -lt 29 ] || echo "$1"; }
 # say <private|public> <line>...: whether they say just this.
 say() { [ "$(notices "$1")" = "$(printf '%s\n' "${@:2}" | LC_ALL=C sort)" ]; }
-# tap_notice <regular expression>: taps the notification that says this.
+# tap_notice <regular expression>: taps the notification that says this. The line at its top
+# shows more of some of them, and a second tap opens them.
 tap_notice() {
   shell 'cmd statusbar expand-notifications'
-  tap "$1"
+  for _ in $(seq 3); do
+    tap "$1"
+    ! until_true 5 not_in_front NotificationShade || return 0
+    echo "the list of notifications is still there after a tap on $1:" >&2
+    screen_text | head -n 12 >&2
+  done
+  fail "the notification does not open: $1"
 }
