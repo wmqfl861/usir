@@ -327,8 +327,11 @@ fn a_look_for_a_new_phone_that_a_block_ended_begins_anew() {
     let bob = world.replace_phone(bob, backup, &[]);
     world.sync(&bob);
     world.send(&bob, &chat, "Hello").unwrap();
-    let down = UsirError::network("down");
-    alice.network.fault(Call::Devices, Fault::Refused(down));
+    for _ in 0..2 {
+        // Once more when the sync is over.
+        let down = UsirError::network("down");
+        alice.network.fault(Call::Devices, Fault::Refused(down));
+    }
     world.sync(&alice);
     world.block(&alice, &bob.user).unwrap();
     world.pass(MINUTE);
@@ -1041,6 +1044,7 @@ fn a_blocked_peer_is_not_heard_and_hears_nothing() {
     world.pass(SECOND);
     let waits = world.send(&bob, &chat, "two").unwrap();
     world.sync(&bob);
+    alice.network.expire_messages(true);
     alice.network.take_calls();
     world.sync_all(&[&alice, &bob]);
     world.pass(DAY);
@@ -1062,6 +1066,7 @@ fn a_blocked_peer_is_not_heard_and_hears_nothing() {
     world.unblock(&alice, &bob.user).unwrap();
     world.sync_all(&[&alice, &bob]);
     assert_eq!(world.outgoing(&bob, &chat, &waits).state, OutgoingState::Pending);
+    alice.network.expire_messages(false);
     world.set_never_server(&alice, &chat, None).unwrap();
     world.sync_all(&[&alice, &bob]);
     for phone in [&alice, &bob] {

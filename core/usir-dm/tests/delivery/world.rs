@@ -1355,6 +1355,10 @@ impl World {
         };
         let attempt = posted.attempt();
         let now = self.time(i);
+        if matches!(self.phones[i].crash, Some(Crash::BeforeCommit)) {
+            // The phone will not know what became of it.
+            self.phones[i].left.extend(posted.message().cloned());
+        }
         self.traffic.events.failed_posts += u64::from(outcome != PostOutcome::Stored);
         let stored = matches!(outcome, PostOutcome::Stored | PostOutcome::AnswerLost);
         let event = match posted {

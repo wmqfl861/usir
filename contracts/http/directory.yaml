@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.10.0
+  version: 0.10.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -114,9 +114,10 @@ paths:
         names: the listing was taken, the server says that the community is not listed, or
         the directory could not get the listing this time. A 202 without a result means
         that the pull is still to come, because too many others are running or this one
-        takes longer. The answer never says that a listing is held for manual review, so
-        the keyword list stays private. 403 means the directory refuses the community,
-        with the reason. Unknown fields are ignored.
+        takes longer, or that something newer counts already: a pull that began later, or
+        what an operator decided meanwhile. The answer never says that a listing is held
+        for manual review, so the keyword list stays private. 403 means the directory
+        refuses the community, with the reason. Unknown fields are ignored.
 
         A community that an operator removed stays out, whoever submits it. Only its own
         server hears why: with an ask, the directory pulls the listing, and if ask_sha256
@@ -145,7 +146,7 @@ paths:
                   pattern: '^[A-Za-z0-9_-]{43}$'
       responses:
         '202':
-          description: What the pull came to, or that it is still to come.
+          description: What the pull came to, if that is known and counts.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Submitted'}
@@ -665,8 +666,9 @@ components:
             the listing; whether it is in the index or held for manual review it does not
             say. not_listed: the server says that the community is not listed, and the
             directory does not list it either. unreachable: the directory could not get
-            the listing from the server this time. Absent while the pull is still to come.
-            New values may be added; unknown values mean the same as none.
+            the listing from the server this time. Absent while the pull is still to come,
+            and when something newer counts already. New values may be added; unknown values
+            mean the same as none.
           type: string
           examples: [taken]
     Rejected:

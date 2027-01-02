@@ -969,6 +969,12 @@ abstract class AccountLocalizations {
   /// **'连不上你的服务器，请看看手机的日期对不对'**
   String get accountWrongDate;
 
+  /// Banner on every tab: this phone has too little space left, so no new messages come in. Opens the page “Storage”
+  ///
+  /// In zh, this message translates to:
+  /// **'手机的存储空间不够了，收不到新消息'**
+  String get accountStorageFull;
+
   /// Banner on every tab: connecting takes longer than usual
   ///
   /// In zh, this message translates to:

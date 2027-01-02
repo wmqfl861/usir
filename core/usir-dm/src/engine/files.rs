@@ -456,11 +456,10 @@ impl Core {
     /// Has the user's clearing leave what is here of a message whose own file
     /// is to come, or no longer.
     pub async fn note_coming(&self, key: &Key) -> Result<Vec<Mutation>> {
-        if self.lines.get(&key.0).is_some_and(|line| line.has_files(&key.1)) {
-            // It leaves them until the peer has them.
-            return Ok(Vec::new());
-        }
-        self.note_all(key, self.is_to_come(key)).await
+        // It leaves what the peer has yet to get, too: also what the user has
+        // just had come back on a new phone.
+        let is_to_give = self.lines.get(&key.0).is_some_and(|line| line.has_files(&key.1));
+        self.note_all(key, is_to_give || self.is_to_come(key)).await
     }
 
     /// Whether files of a message are to come.

@@ -285,6 +285,35 @@ def test_the_confirming_event_must_be_the_one_the_file_was_sent_with(
     assert claim_of(c.server, media_id).state == "confirmed"
 
 
+def test_a_claim_is_confirmed_by_its_own_account_once_the_file_is_there_and_in_time(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    general = c.rooms["general"]
+
+    def refused(user_id: str, claim_id: str, event_id: str) -> tuple[int, str]:
+        with pytest.raises(SynapseError) as raised:
+            c.confirm(user_id, claim_id, general, event_id)
+        return raised.value.code, raised.value.errcode
+
+    media_id = c.reserve(BOB)
+    claim_id = c.declare(BOB, media_id, 100)["claim_id"]
+    sent, by_ann = (c.send_file(user, general, media_id) for user in (BOB, ANN))
+    assert refused(BOB, claim_id, sent) == (404, "USIR_MEDIA_CLAIM_NOT_FOUND")  # no file yet
+    upload(c.server, BOB, media_id, 100, tmp_path)
+    assert refused(ANN, claim_id, by_ann) == (404, "USIR_MEDIA_CLAIM_NOT_FOUND")
+    assert refused(BOB, "c" + claim_id[1:-1] + "-", sent) == (404, "USIR_MEDIA_CLAIM_NOT_FOUND")
+    for _ in range(2):  # the answer to the first may have got lost
+        assert c.confirm(BOB, claim_id, general, sent) == {"v": 1}
+    assert claim_of(c.server, media_id).event_id == sent
+    late = c.reserve(BOB)
+    claim_id = c.declare(BOB, late, 100)["claim_id"]
+    upload(c.server, BOB, late, 100, tmp_path)
+    c.server.api.clock.advance(60_000)
+    code = refused(BOB, claim_id, c.send_file(BOB, general, late))
+    assert code == (410, "USIR_MEDIA_CLAIM_EXPIRED")
+
+
 def test_a_community_picture_is_confirmed_by_the_spaces_avatar(
     community: Community, tmp_path: Path
 ) -> None:
@@ -721,6 +750,23 @@ def test_an_admin_lists_and_releases_files_like_the_owner(
     assert usage(c, BOB) == (0, 50)
 
 
+def test_an_admin_who_left_neither_lists_nor_releases_files(
+    community: Community, tmp_path: Path
+) -> None:
+    """Their power level may still stand in the space when they are gone."""
+    c = community
+    admin, posted = c.member("eve", admin=True), c.post_file(BOB, tmp_path)
+    assert c.call("GET", "/media/list", admin, space_id=c.space)["files"] != []
+    resolve(c.server.api.update_room_membership(admin, admin, c.space, "leave"))
+    with pytest.raises(SynapseError) as raised:
+        c.call("GET", "/media/list", admin, space_id=c.space)
+    assert raised.value.code == 403
+    with pytest.raises(SynapseError) as raised:
+        c.post("/media/release", admin, claim_id=posted.claim_id)
+    assert raised.value.errcode == "USIR_MEDIA_CLAIM_NOT_FOUND"
+    assert (HS1, posted.media_id) in c.server.api.media
+
+
 class Sessions:
     async def verify(self, token: str) -> AdminSession | None:
         return (
@@ -945,6 +991,22 @@ def test_chat_and_dm_files_expire_with_their_messages(community: Community, tmp_
     assert run(c.server).expired == 1  # the chat file, with the channel's 90 days
     gone = {name for name, m in files.items() if (HS1, m) not in c.server.api.media}
     assert gone == {"chat", "dm"}
+
+
+def test_a_file_in_a_chat_goes_after_the_days_that_its_community_chose(
+    community: Community, tmp_path: Path
+) -> None:
+    c = community
+    chosen = {**c.server.api.room(c.space).content(ev.SETTINGS), "retention_days": 30}
+    event = {"type": ev.SETTINGS, "room_id": c.space, "sender": ANN, "state_key": ""}
+    resolve(c.server.api.create_and_send_event_into_room({**event, "content": chosen}))
+    c.server.settle()
+    posted = c.post_file(BOB, tmp_path, channel_key="general")
+    c.server.api.clock.advance(30 * DAY - 1)
+    assert run(c.server).expired == 0
+    c.server.api.clock.advance(1)
+    assert run(c.server).expired == 1
+    assert (HS1, posted.media_id) not in c.server.api.media
 
 
 def test_a_members_picture_waits_for_them_when_they_leave(

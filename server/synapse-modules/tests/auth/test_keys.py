@@ -107,6 +107,20 @@ def test_another_accounts_key_fails(server: Server) -> None:
     assert verify_fails(server, body) == (401, INVALID)
 
 
+def test_a_key_opens_no_account_that_has_none() -> None:
+    """An account that logs in by email has no key recorded, as if its registration had been
+    interrupted. Only the key that its ID comes from would make up for that."""
+    server = make_server(email=True)
+    alice = server.email_login("alice@example.org")
+    server.matrix_login(alice)
+    body = server.key_body(KEY1, register=False, user_id=alice["user_id"])
+    assert verify_fails(server, body) == (401, INVALID)
+    with pytest.raises(ValueError, match="does not belong"):
+        resolve(server.auth.keys.add_root(alice["user_id"], signing.public_key_of(KEY1)))
+    assert server.api.db.query("SELECT 1 FROM usir_auth_keys") == []
+    assert server.api.devices(alice["user_id"]) == {alice["device_id"]}
+
+
 def test_a_rotated_key_is_superseded(server: Server) -> None:
     server.key_login(KEY1)
     # What a rotation (a later step) records: KEY2 becomes KEY1_ID's current key.

@@ -93,9 +93,9 @@ class JoinsUnderWay:
         self._since = {key: at for key, at in self._since.items() if now - at < JOIN_MS}
         self._since[(room_id, user_id)] = now
 
-    def end(self, room_id: str, user_id: str) -> None:
-        """The join is here, or there will be none."""
-        self._since.pop((room_id, user_id), None)
+    def end(self, room_id: str, user_id: str) -> bool:
+        """The join is here, or there will be none. Whether one was under way."""
+        return self._since.pop((room_id, user_id), None) is not None
 
     def wait_ms(self, room_id: str, user_id: str) -> int:
         """How long the user's join of the room may still take; 0 when none is under way."""

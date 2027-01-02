@@ -19,6 +19,7 @@ message content.
 - ``knocks``: what an applicant answered is erased once the application is over.
 - ``joins``: how many members a community takes and how many communities an account is in.
 - ``crossings``: an invitation and the invited user's own join do not cross.
+- ``introductions``: the server of a newcomer hears what was written while they came in.
 - ``departures``: who is out of another server's community leaves its channels as well.
 - ``removals``, ``reminders``: the server of a removed member can make sense of the
   removal, and is told again when it does not know of it.
@@ -67,6 +68,7 @@ from usir_synapse.community.applications import ApplicationNotices
 from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.departures import Departures
 from usir_synapse.community.http import CreateCommunity
+from usir_synapse.community.introductions import Introductions
 from usir_synapse.community.joins import JoinLimits
 from usir_synapse.community.knocks import Knocks
 from usir_synapse.community.matrix import ModuleRooms
@@ -221,11 +223,13 @@ class Community:
         self.store = Store(ctx.api)
         self.rooms = ModuleRooms(ctx.api)
         self.remote = RemoteRooms(ctx.api, ctx.api.server_name, ctx.clock_ms)
+        self.under_way = crossings.JoinsUnderWay(ctx.clock_ms)
         self.applications = ApplicationNotices(
             self.rooms,
             ctx.admin.event,
             service_user_id=ctx.service.user_id,
             server_allowed=ctx.policy.server_allowed,
+            joining=self.under_way.wait_ms,
             later=ctx.tasks.later,
         )
         self.knocks = Knocks(self.rooms, self.store, service_user_id=ctx.service.user_id)
@@ -246,7 +250,6 @@ class Community:
             ),
             left_elsewhere=self.departures.out,
         )
-        self.under_way = crossings.JoinsUnderWay(ctx.clock_ms)
         self.recovery = Recovery(
             getattr(ctx.api, "_hs", None),
             self.store,
@@ -274,6 +277,9 @@ class Community:
             recovery=self.recovery,
             knocks=self.knocks,
         )
+        introductions = Introductions(
+            self.rooms, self.under_way, service_user_id=ctx.service.user_id, later=ctx.tasks.later
+        )
         #: The accounts with a community being created, and the number of the request.
         creating: dict[str, str | None] = {}
         self.callbacks = Callbacks(
@@ -291,7 +297,7 @@ class Community:
             classify=self.remote.classify,
             recheck_devices=partial(recheck_devices, ctx.api),
             check_other_servers=lambda: bool(t.get("community.check_other_servers")),
-            joined=self.under_way.end,
+            joined=introductions.joined,
         )
         self.create = CreateCommunity(
             creating=creating,
