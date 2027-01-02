@@ -516,21 +516,51 @@ mod tests {
 
     #[test]
     fn limits_must_be_positive() {
-        let c = Config::from_toml("[database]\nurl = \"postgres://x\"\n").expect("valid");
-        assert_eq!(c.reports.waiting_max, 1_000);
-        for bad in [
-            "[server]\nbody_timeout_ms = 0",
-            "[reports]\nconcurrency = 0",
-            "[reports]\nwaiting_per_caller = 0",
-            "[reports]\npickup_timeout_ms = 0",
-            "[limits]\nimmediate_pulls = 0",
-            "[limits]\nimmediate_pulls_per_caller = 0",
-            "[recheck]\npending_concurrency = 0",
-            "[recheck]\npull_timeout_ms = 300000",
+        let with = |line: &str| {
+            Config::from_toml(&format!("[database]\nurl = \"postgres://x\"\n{line}\n"))
+        };
+        assert_eq!(with("").expect("valid").reports.waiting_max, 1_000);
+        for (section, keys) in [
+            ("server", "body_timeout_ms"),
+            ("fetch", "timeout_ms connect_timeout_ms max_response_bytes"),
+            (
+                "recheck",
+                "interval_ms outage_retry_ms unreachable_delist_after_ms pending_retry_ms \
+                 pull_timeout_ms lease_ms concurrency pending_concurrency tick_ms pending_attempts",
+            ),
+            (
+                "limits",
+                "page_size immediate_pulls immediate_pulls_per_caller",
+            ),
+            (
+                "reports",
+                "waiting_max waiting_per_caller concurrency pickup_timeout_ms max_copy_bytes \
+                 resolved_keep_days",
+            ),
         ] {
-            let text = format!("[database]\nurl = \"postgres://x\"\n{bad}\n");
-            assert!(Config::from_toml(&text).is_err(), "{bad}");
+            for key in keys.split(' ') {
+                let bad = format!("[{section}]\n{key} = 0");
+                assert!(with(&bad).is_err(), "{bad}");
+            }
         }
+    }
+
+    #[test]
+    fn limits_fit_together() {
+        let recheck = |line: &str| {
+            let text = format!("[database]\nurl = \"postgres://x\"\n{line}\n");
+            Config::from_toml(&text).is_ok()
+        };
+        // A pull ends before another process takes it for a dead one.
+        assert!(recheck("[recheck]\npull_timeout_ms = 10\nlease_ms = 11"));
+        assert!(!recheck("[recheck]\npull_timeout_ms = 10\nlease_ms = 10"));
+        // What was taken down is looked for a while longer.
+        let keys = ["unreachable_retry_for_ms", "unreachable_delist_after_ms"];
+        let [retry, delist] = keys;
+        assert!(recheck(&format!("[recheck]\n{retry} = 10\n{delist} = 10")));
+        assert!(!recheck(&format!("[recheck]\n{retry} = 9\n{delist} = 10")));
+        assert!(recheck("[limits]\npage_size = 100"));
+        assert!(!recheck("[limits]\npage_size = 101"));
     }
 
     /// A limit that all callers share for one name must leave room next to any one

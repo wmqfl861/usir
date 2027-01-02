@@ -3,7 +3,7 @@
 // one with an optional number of uses and expiry, and the list of all codes, where a code
 // can be revoked. Registrations already made with a code stay.
 
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import {
   INVITE_REQUIRED,
@@ -13,13 +13,8 @@ import {
   MAX_INVITE_USES,
 } from "./config.ts";
 import { ConfigEditor } from "./config-pages.tsx";
-import {
-  COMMON_TEXT as C,
-  formatTime,
-  INVITE_TEXT as I,
-  INVITE_STATES,
-  inviteNotice,
-} from "./strings.ts";
+import { Entries, Reload, useLongList } from "./long-list.tsx";
+import { formatTime, INVITE_TEXT as I, INVITE_STATES, inviteNotice } from "./strings.ts";
 import { Confirm, Failure, useFailure } from "./ui.tsx";
 
 export interface InvitesPageProps {
@@ -30,67 +25,29 @@ export interface InvitesPageProps {
 }
 
 export function InvitesPage({ api, onSessionEnded, now = Date.now }: InvitesPageProps) {
-  const [items, setItems] = useState<InviteCode[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
-  const listing = useFailure(onSessionEnded, inviteNotice);
-
-  const read = (from: string | null) => {
-    const query = from === null ? "" : `?${new URLSearchParams({ cursor: from }).toString()}`;
-    return api.call<InvitePage>("GET", `/invite_codes${query}`);
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    setItems(null);
-    listing.clear();
-    read(null).then(
-      (page) => {
-        if (!cancelled) {
-          setItems(page.items);
-          setCursor(page.next_cursor ?? null);
-        }
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          setItems([]);
-          listing.fail(error);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api, round]);
-
-  const more = async () => {
-    if (cursor === null) {
-      return;
-    }
-    try {
-      const page = await read(cursor);
-      setItems((current) => [...(current ?? []), ...page.items]);
-      setCursor(page.next_cursor ?? null);
-    } catch (error) {
-      listing.fail(error);
-    }
-  };
+  const list = useLongList({
+    read: (from) => {
+      const query = from === null ? "" : `?${new URLSearchParams({ cursor: from }).toString()}`;
+      return api.call<InvitePage>("GET", `/invite_codes${query}`);
+    },
+    of: [api],
+    keyOf: (invite) => invite.code,
+    onSessionEnded,
+    noticeOf: inviteNotice,
+  });
 
   /** The list is ordered by code: a new one goes where it belongs among those read. */
   const issued = (invite: InviteCode) =>
-    setItems((current) => {
-      const list = current ?? [];
-      const at = list.findIndex((item) => item.code > invite.code);
+    list.change((items, whole) => {
+      const at = items.findIndex((item) => item.code > invite.code);
       if (at === -1) {
         // Past the codes read so far: the next pages bring it, unless this was the last.
-        return cursor === null ? [...list, invite] : list;
+        return whole ? [...items, invite] : items;
       }
-      return [...list.slice(0, at), invite, ...list.slice(at)];
+      return [...items.slice(0, at), invite, ...items.slice(at)];
     });
   const changed = (invite: InviteCode) =>
-    setItems((current) =>
-      (current ?? []).map((item) => (item.code === invite.code ? invite : item)),
-    );
+    list.change((items) => items.map((item) => (item.code === invite.code ? invite : item)));
 
   return (
     <>
@@ -103,33 +60,19 @@ export function InvitesPage({ api, onSessionEnded, now = Date.now }: InvitesPage
         <h3>{I.list}</h3>
         <p class="hint">{I.listHint}</p>
         <p class="filters">
-          <button type="button" onClick={() => setRound(round + 1)}>
-            {C.reload}
-          </button>
+          <Reload list={list} />
         </p>
-        <Failure text={listing.failure} />
-        {items === null && <p class="state">{C.loading}</p>}
-        {items !== null && items.length === 0 && listing.failure === null && <p>{C.empty}</p>}
-        {items !== null && items.length > 0 && (
-          <ul class="entries">
-            {items.map((item) => (
-              <li key={item.code}>
-                <InviteEntry
-                  invite={item}
-                  api={api}
-                  onSessionEnded={onSessionEnded}
-                  onChanged={changed}
-                  now={now}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-        {cursor !== null && (
-          <button type="button" onClick={more}>
-            {C.more}
-          </button>
-        )}
+        <Entries list={list}>
+          {(item) => (
+            <InviteEntry
+              invite={item}
+              api={api}
+              onSessionEnded={onSessionEnded}
+              onChanged={changed}
+              now={now}
+            />
+          )}
+        </Entries>
       </section>
     </>
   );

@@ -27,6 +27,7 @@ import { DirectoryLog } from "./directory-log.tsx";
 import { EvidenceList } from "./evidence.tsx";
 import { Foreign } from "./foreign.tsx";
 import { blockedServerEntry, withoutPort } from "./governance.ts";
+import { Entries, Reload, useLongList } from "./long-list.tsx";
 import type { Go } from "./places.ts";
 import { isReason, type ReportReason } from "./reports.ts";
 import type { DirectoryPath } from "./routes.ts";
@@ -143,65 +144,32 @@ function Listings({
   const [draft, setDraft] = useState(about ?? "");
   /** What the list is limited to; empty for all. */
   const [find, setFind] = useState(about ?? "");
-  const [items, setItems] = useState<ListingEntry[] | null>(null);
-  const [next, setNext] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
-  const { failure, fail, clear } = useFailure(onSessionEnded);
+  const list = useLongList({
+    read: (from) => {
+      const query = new URLSearchParams();
+      if (!review && status !== "") {
+        query.set("status", status);
+      }
+      if (!review && find !== "") {
+        query.set("find", find);
+      }
+      if (from !== null) {
+        query.set("cursor", from);
+      }
+      const qs = query.toString();
+      const path = (review ? "/review_queue" : "/listings") + (qs ? `?${qs}` : "");
+      return directory.call<Page<ListingEntry>>("GET", path);
+    },
+    of: [directory, review, status, find],
+    keyOf: (entry) => keyOfListing(entry),
+    onSessionEnded,
+    noticeOf: directoryNotice,
+  });
 
-  const read = (cursor: string | null) => {
-    const query = new URLSearchParams();
-    if (!review && status !== "") {
-      query.set("status", status);
-    }
-    if (!review && find !== "") {
-      query.set("find", find);
-    }
-    if (cursor !== null) {
-      query.set("cursor", cursor);
-    }
-    const qs = query.toString();
-    const path = (review ? "/review_queue" : "/listings") + (qs ? `?${qs}` : "");
-    return directory.call<Page<ListingEntry>>("GET", path);
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    setItems(null);
-    clear();
-    read(null).then(
-      (page) => {
-        if (!cancelled) {
-          setItems(page.items);
-          setNext(page.next_cursor ?? null);
-        }
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          setItems([]);
-          fail(error);
-        }
-      },
+  const changed = (entry: ListingEntry) =>
+    list.change((items) =>
+      items.map((item) => (keyOfListing(item) === keyOfListing(entry) ? entry : item)),
     );
-    return () => {
-      cancelled = true;
-    };
-  }, [directory, review, status, find, round]);
-
-  const more = async () => {
-    if (next === null) {
-      return;
-    }
-    try {
-      const page = await read(next);
-      setItems([...(items ?? []), ...page.items]);
-      setNext(page.next_cursor ?? null);
-    } catch (error) {
-      fail(error);
-    }
-  };
-
-  const replace = (entry: ListingEntry) =>
-    setItems((items ?? []).map((e) => (sameListing(e, entry) ? entry : e)));
 
   return (
     <Fragment>
@@ -211,7 +179,8 @@ function Listings({
           onSubmit={(event) => {
             event.preventDefault();
             setFind(draft.trim());
-            setRound(round + 1);
+            // Also when it is the same as before.
+            list.reload();
           }}
         >
           <label>
@@ -260,73 +229,40 @@ function Listings({
             </select>
           </label>
         )}{" "}
-        <button type="button" onClick={() => setRound(round + 1)}>
-          {D.reload}
-        </button>
+        <Reload list={list} />
       </p>
-      <Failure text={failure} />
-      <EntryList
-        items={items}
-        none={failure !== null ? null : find === "" ? D.empty : D.noMatch}
-        directory={directory}
-        fail={fail}
-        clear={clear}
-        onChanged={replace}
-        // Back from elsewhere, the review queue shows all of it again, as it is short.
-        onGo={(to, what, entry) => onNavigate(to, what, review ? undefined : entry.space_id)}
-      />
-      {next !== null && (
-        <button type="button" onClick={more}>
-          {D.more}
-        </button>
-      )}
+      <Entries list={list} none={find === "" ? D.empty : D.noMatch}>
+        {(entry) => (
+          <Entry
+            entry={entry}
+            directory={directory}
+            onSessionEnded={onSessionEnded}
+            onChanged={changed}
+            // Back from elsewhere, the review queue shows all of it again, as it is short.
+            onGo={(to, what) => onNavigate(to, what, review ? undefined : entry.space_id)}
+          />
+        )}
+      </Entries>
     </Fragment>
   );
 }
 
-function sameListing(a: ListingEntry, b: ListingEntry): boolean {
-  return a.server_name === b.server_name && a.space_id === b.space_id;
-}
-
-interface EntryListProps {
-  items: ListingEntry[] | null;
-  /** What to say when there are none; null when nobody knows, as they could not be read. */
-  none: string | null;
-  directory: DirectoryApi;
-  fail: (error: unknown) => void;
-  clear: () => void;
-  onChanged: (entry: ListingEntry) => void;
-  /** Opens the page ``to`` about ``what``, which belongs to the entry. */
-  onGo: (to: DirectoryPath, what: string, entry: ListingEntry) => void;
-}
-
-function EntryList({ items, none, ...rest }: EntryListProps) {
-  if (items === null) {
-    return <p class="state">{D.loading}</p>;
-  }
-  if (items.length === 0) {
-    return none === null ? null : <p>{none}</p>;
-  }
-  return (
-    <ul class="entries">
-      {items.map((entry) => (
-        <li key={`${entry.server_name} ${entry.space_id}`}>
-          <Entry entry={entry} {...rest} />
-        </li>
-      ))}
-    </ul>
-  );
-}
+const keyOfListing = ({ server_name, space_id }: ListingEntry) => `${server_name} ${space_id}`;
 
 function Entry({
   entry,
   directory,
-  fail,
-  clear,
+  onSessionEnded,
   onChanged,
   onGo,
-}: Omit<EntryListProps, "items" | "none"> & { entry: ListingEntry }) {
+}: CallProps & {
+  entry: ListingEntry;
+  onChanged: (entry: ListingEntry) => void;
+  /** Opens the page ``to`` about ``what``, which belongs to the entry. */
+  onGo: (to: DirectoryPath, what: string) => void;
+}) {
   const [acting, setActing] = useState<Action | null>(null);
+  const { failure, fail, clear } = useFailure(onSessionEnded);
   const labelOf = (action: Action) =>
     action === "note" && entry.status === "removed" ? D.editRemoval : ACTION_LABELS[action];
   /** What is off, or goes off now: its owner may be told why. */
@@ -336,10 +272,10 @@ function Entry({
     if (note !== "" || action === "note") {
       body.note = note;
     }
+    clear();
     try {
       onChanged(await directory.call<ListingEntry>("PATCH", listingPath(entry), body));
       setActing(null);
-      clear();
     } catch (error) {
       fail(error);
     }
@@ -348,6 +284,7 @@ function Entry({
     <article class="entry" data-status={entry.status}>
       <ListingSummary entry={entry} />
       {entry.status === "rejected_server" && <p class="hint">{D.rejectedHint}</p>}
+      <Failure text={failure} />
       {acting === null ? (
         <p class="actions">
           {actionsFor(entry.status).map((action) => (
@@ -355,11 +292,7 @@ function Entry({
               {labelOf(action)}
             </button>
           ))}
-          <CommunityLinks
-            entry={entry}
-            history={D.history}
-            onGo={(to, what) => onGo(to, what, entry)}
-          />
+          <CommunityLinks entry={entry} history={D.history} onGo={onGo} />
         </p>
       ) : removing ? (
         <RemovalForm
@@ -369,9 +302,9 @@ function Entry({
           onDone={(changed) => {
             onChanged(changed);
             setActing(null);
-            clear();
           }}
           fail={fail}
+          clear={clear}
           onCancel={() => setActing(null)}
         />
       ) : (
@@ -394,6 +327,7 @@ function RemovalForm({
   directory,
   onDone,
   fail,
+  clear,
   onCancel,
 }: {
   entry: ListingEntry;
@@ -401,12 +335,14 @@ function RemovalForm({
   directory: DirectoryApi;
   onDone: (entry: ListingEntry) => void;
   fail: (error: unknown) => void;
+  clear: () => void;
   onCancel: () => void;
 }) {
   const isOff = entry.status === "removed";
   const submit = async (written: Written) => {
     // What is left out stays as it is, so what was written before and is empty now is sent.
     const body = { listed: false, ...(isOff && { note: "", told: {} }), ...written };
+    clear();
     try {
       onDone(await directory.call<ListingEntry>("PATCH", listingPath(entry), body));
     } catch (error) {
@@ -507,72 +443,37 @@ function Reports({
   const [reason, setReason] = useState<ReportReason | "">(isReason(about) ? about : "");
   /** The only report to show, which another page led to. */
   const [only, setOnly] = useState<string | undefined>(isReason(about) ? undefined : about);
-  const [items, setItems] = useState<DirectoryReport[] | null>(null);
-  const [next, setNext] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
-  const { failure, fail, clear } = useFailure(onSessionEnded);
-
-  const read = async (cursor: string | null): Promise<Page<DirectoryReport>> => {
-    if (only !== undefined) {
-      try {
-        const report = await directory.call<DirectoryReport>("GET", `/reports/${segment(only)}`);
-        return { v: 1, items: [report] };
-      } catch (error) {
-        // Not a failure: it was resolved some time ago.
-        if (error instanceof DirectoryError && error.status === 404 && !error.noDirectory) {
-          return { v: 1, items: [] };
+  const list = useLongList({
+    read: async (from): Promise<Page<DirectoryReport>> => {
+      if (only !== undefined) {
+        try {
+          const report = await directory.call<DirectoryReport>("GET", `/reports/${segment(only)}`);
+          return { v: 1, items: [report] };
+        } catch (error) {
+          // Not a failure: it was resolved some time ago.
+          if (error instanceof DirectoryError && error.status === 404 && !error.noDirectory) {
+            return { v: 1, items: [] };
+          }
+          throw error;
         }
-        throw error;
       }
-    }
-    const query = new URLSearchParams({ state });
-    if (reason !== "") {
-      query.set("reason", reason);
-    }
-    if (cursor !== null) {
-      query.set("cursor", cursor);
-    }
-    return directory.call<Page<DirectoryReport>>("GET", `/reports?${query.toString()}`);
-  };
+      const query = new URLSearchParams({ state });
+      if (reason !== "") {
+        query.set("reason", reason);
+      }
+      if (from !== null) {
+        query.set("cursor", from);
+      }
+      return directory.call<Page<DirectoryReport>>("GET", `/reports?${query.toString()}`);
+    },
+    of: [directory, state, reason, only],
+    keyOf: (report) => report.id,
+    onSessionEnded,
+    noticeOf: directoryNotice,
+  });
 
-  useEffect(() => {
-    let cancelled = false;
-    setItems(null);
-    clear();
-    read(null).then(
-      (page) => {
-        if (!cancelled) {
-          setItems(page.items);
-          setNext(page.next_cursor ?? null);
-        }
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          setItems([]);
-          fail(error);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [directory, state, reason, only, round]);
-
-  const more = async () => {
-    if (next === null) {
-      return;
-    }
-    try {
-      const page = await read(next);
-      setItems([...(items ?? []), ...page.items]);
-      setNext(page.next_cursor ?? null);
-    } catch (error) {
-      fail(error);
-    }
-  };
-
-  const replace = (report: DirectoryReport) =>
-    setItems((items ?? []).map((r) => (r.id === report.id ? report : r)));
+  const changed = (report: DirectoryReport) =>
+    list.change((items) => items.map((item) => (item.id === report.id ? report : item)));
 
   return (
     <Fragment>
@@ -601,38 +502,20 @@ function Reports({
             <ReasonFilter value={reason} onChange={setReason} />
           </Fragment>
         )}{" "}
-        <button type="button" onClick={() => setRound(round + 1)}>
-          {D.reload}
-        </button>
+        <Reload list={list} />
       </p>
-      <Failure text={failure} />
-      {items === null ? (
-        <p class="state">{D.loading}</p>
-      ) : items.length === 0 ? (
-        failure === null && <p>{only === undefined ? D.empty : D.reportGone}</p>
-      ) : (
-        <ul class="entries">
-          {items.map((report) => (
-            <li key={report.id}>
-              <ReportEntry
-                report={report}
-                directory={directory}
-                api={api}
-                onSessionEnded={onSessionEnded}
-                fail={fail}
-                clear={clear}
-                onChanged={replace}
-                onGo={(to, what) => onNavigate(to, what, report.id)}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-      {next !== null && (
-        <button type="button" onClick={more}>
-          {D.more}
-        </button>
-      )}
+      <Entries list={list} none={only === undefined ? D.empty : D.reportGone}>
+        {(report) => (
+          <ReportEntry
+            report={report}
+            directory={directory}
+            api={api}
+            onSessionEnded={onSessionEnded}
+            onChanged={changed}
+            onGo={(to, what) => onNavigate(to, what, report.id)}
+          />
+        )}
+      </Entries>
     </Fragment>
   );
 }
@@ -644,21 +527,16 @@ function ReportEntry({
   directory,
   api,
   onSessionEnded,
-  fail,
-  clear,
   onChanged,
   onGo,
-}: {
+}: CallProps & {
   report: DirectoryReport;
-  directory: DirectoryApi;
   api: AdminApi;
-  onSessionEnded: () => void;
-  fail: (error: unknown) => void;
-  clear: () => void;
   onChanged: (report: DirectoryReport) => void;
   onGo: (to: DirectoryPath, what: string) => void;
 }) {
   const [acting, setActing] = useState<ReportAction | null>(null);
+  const { failure, fail, clear } = useFailure(onSessionEnded);
   const listing = report.listing;
   const actions: ReportAction[] = [report.state === "open" ? "resolve" : "reopen", "note"];
   if (listing !== undefined && actionsFor(listing.status).includes("remove")) {
@@ -673,7 +551,6 @@ function ReportEntry({
   const done = (changed: DirectoryReport) => {
     onChanged(changed);
     setActing(null);
-    clear();
   };
   const submit = async (action: Exclude<ReportAction, "remove">, note: string) => {
     const body: { v: 1; state: "open" | "resolved"; note?: string } = {
@@ -683,6 +560,7 @@ function ReportEntry({
     if (note !== "" || action === "note") {
       body.note = note;
     }
+    clear();
     try {
       const path = `/reports/${segment(report.id)}`;
       const updated = await directory.call<DirectoryReport>("PUT", path, body);
@@ -724,6 +602,7 @@ function ReportEntry({
         from={report.from_server}
       />
       {report.note !== undefined && report.note !== "" && <p class="note">{D.note(report.note)}</p>}
+      <Failure text={failure} />
       {acting === null ? (
         <p class="actions">
           {actions.map((action) => (
@@ -748,6 +627,7 @@ function ReportEntry({
             directory={directory}
             onDone={(entry) => done({ ...report, listing: entry })}
             fail={fail}
+            clear={clear}
             onCancel={() => setActing(null)}
           />
         )
@@ -768,9 +648,12 @@ function NotRead({ failure, again }: { failure: string | null; again: () => void
   return failure === null ? (
     <p class="state">{D.loading}</p>
   ) : (
-    <button type="button" onClick={again}>
-      {D.reload}
-    </button>
+    <Fragment>
+      <Failure text={failure} />
+      <button type="button" onClick={again}>
+        {D.reload}
+      </button>
+    </Fragment>
   );
 }
 
@@ -793,6 +676,9 @@ function StringListPage({
   /** What an entry has to be, and the line that is none if there are others. */
   const [problem, setProblem] = useState<{ text: string; line?: string } | null>(null);
   const [saved, setSaved] = useState(false);
+  /** While a change is on its way no other can be made: it would be one of the list as it was
+   * before, and so take the first one back. */
+  const [busy, setBusy] = useState(false);
   const [round, setRound] = useState(0);
   const { failure, fail, clear } = useFailure(onSessionEnded);
 
@@ -819,15 +705,18 @@ function StringListPage({
 
   const store = async (next: string[]) => {
     setSaved(false);
+    setBusy(true);
+    clear();
     try {
       const list = await directory.call<StringList>("PUT", path, { v: 1, items: next });
       setItems(list.items);
       setSaved(true);
-      clear();
       return true;
     } catch (error) {
       fail(error);
       return false;
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -851,7 +740,8 @@ function StringListPage({
     }
     setProblem(null);
     if (await store(next)) {
-      setDraft("");
+      // What was typed meanwhile stays.
+      setDraft((now) => (now === draft ? "" : now));
     }
   };
 
@@ -859,7 +749,6 @@ function StringListPage({
     <Fragment>
       <p class="hint">{kind === "server" ? D.serverHint : D.keywordHint}</p>
       <p class="hint">{D.listHint}</p>
-      <Failure text={failure} />
       {items === null ? (
         <NotRead failure={failure} again={() => setRound(round + 1)} />
       ) : (
@@ -873,8 +762,10 @@ function StringListPage({
               aria-label={kind === "server" ? D.serverPlaceholder : D.keywordPlaceholder}
               onInput={(event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}
             />{" "}
-            <button type="submit">{D.add}</button>{" "}
-            <button type="button" onClick={() => setRound(round + 1)}>
+            <button type="submit" disabled={busy}>
+              {D.add}
+            </button>{" "}
+            <button type="button" disabled={busy} onClick={() => setRound(round + 1)}>
               {D.reload}
             </button>
           </form>
@@ -889,7 +780,6 @@ function StringListPage({
               {problem.text}
             </p>
           )}
-          {saved && <p class="state">{D.saved}</p>}
           {items.length === 0 ? (
             <p>{D.empty}</p>
           ) : (
@@ -897,13 +787,22 @@ function StringListPage({
               {items.map((item) => (
                 <li key={item}>
                   <span>{item}</span>{" "}
-                  <button type="button" onClick={() => store(items.filter((i) => i !== item))}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => store(items.filter((i) => i !== item))}
+                  >
                     {D.delete}
                   </button>
                 </li>
               ))}
             </ul>
           )}
+          {/* In sight from every entry, and below them, so that none moves when it comes. */}
+          <div class="outcome">
+            <Failure text={failure} />
+            {saved && <p class="state">{D.saved}</p>}
+          </div>
         </Fragment>
       )}
     </Fragment>
@@ -916,7 +815,9 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
   const [current, setCurrent] = useState<Categories | null>(null);
   const [rows, setRows] = useState<Category[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  /** The rows as they were saved last: nothing has been changed since if these are ``rows``. */
+  const [saved, setSaved] = useState<Category[] | null>(null);
+  const [busy, setBusy] = useState(false);
   const [round, setRound] = useState(0);
   const { failure, fail, clear } = useFailure(onSessionEnded);
 
@@ -941,8 +842,7 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
     };
   }, [directory, round]);
 
-  const change = (index: number, field: "key" | "zh-Hans" | "en", value: string) => {
-    setSaved(false);
+  const change = (index: number, field: "key" | "zh-Hans" | "en", value: string) =>
     setRows(
       rows.map((row, i) => {
         if (i !== index) {
@@ -953,7 +853,6 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
           : { ...row, names: { ...row.names, [field]: value } };
       }),
     );
-  };
 
   const save = async (event: Event) => {
     event.preventDefault();
@@ -971,28 +870,28 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
       return;
     }
     setProblem(null);
+    setBusy(true);
+    clear();
     try {
       const list = await directory.call<Categories>("PUT", "/categories", {
         v: 1,
         version: current.version,
         categories,
       });
+      const stored = list.categories.map(copyCategory);
       setCurrent(list);
-      setRows(list.categories.map(copyCategory));
-      setSaved(true);
-      clear();
+      // What was typed meanwhile stays, to be saved as well.
+      setRows((now) => (now === rows ? stored : now));
+      setSaved(stored);
     } catch (error) {
       fail(error);
+    } finally {
+      setBusy(false);
     }
   };
 
   if (current === null) {
-    return (
-      <Fragment>
-        <Failure text={failure} />
-        <NotRead failure={failure} again={() => setRound(round + 1)} />
-      </Fragment>
-    );
+    return <NotRead failure={failure} again={() => setRound(round + 1)} />;
   }
   return (
     <form class="categories" onSubmit={save}>
@@ -1031,13 +930,7 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
                   onInput={(v) => change(index, "en", v)}
                 />
                 <td>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSaved(false);
-                      setRows(rows.filter((_, i) => i !== index));
-                    }}
-                  >
+                  <button type="button" onClick={() => setRows(rows.filter((_, i) => i !== index))}>
                     {D.delete}
                   </button>
                 </td>
@@ -1049,21 +942,20 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
       <p class="actions">
         <button
           type="button"
-          onClick={() => {
-            setSaved(false);
-            setRows([...rows, { key: "", names: { "zh-Hans": "", en: "" } }]);
-          }}
+          onClick={() => setRows([...rows, { key: "", names: { "zh-Hans": "", en: "" } }])}
         >
           {D.add}
         </button>
-        <button type="submit">{D.save}</button>
+        <button type="submit" disabled={busy}>
+          {D.save}
+        </button>
       </p>
       {problem !== null && (
         <p class="notice" role="alert">
           {problem}
         </p>
       )}
-      {saved && <p class="state">{D.saved}</p>}
+      {saved === rows && <p class="state">{D.saved}</p>}
     </form>
   );
 }

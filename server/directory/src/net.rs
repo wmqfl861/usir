@@ -314,10 +314,6 @@ impl HttpFetcher {
         &self.dns
     }
 
-    pub fn allow_private(&self) -> bool {
-        self.allow_private
-    }
-
     /// GET without following redirects. With `connect_to`, the connection for
     /// the URL's host goes there instead, while TLS and Host use the server name.
     pub async fn get(
@@ -487,6 +483,7 @@ mod tests {
     use axum::response::IntoResponse;
     use axum::routing::get;
     use reqwest::dns::Resolve;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
 
@@ -594,6 +591,72 @@ mod tests {
         assert_eq!(asked.load(Ordering::SeqCst), 1);
         assert!(matches!(get(6).await, Err(FetchError::Redirect)));
         assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    /// Answers one request with so many bytes: in one piece whose length is said first, or in
+    /// pieces, as many as it takes, without saying how much there will be.
+    async fn answering(bytes: usize, in_pieces: bool) -> Url {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let (mut peer, _) = listener.accept().await.expect("peer");
+            let mut request = [0; 1024];
+            let _ = peer.read(&mut request).await;
+            let head = if in_pieces {
+                "transfer-encoding: chunked".into()
+            } else {
+                format!("content-length: {bytes}")
+            };
+            let _ = peer
+                .write_all(format!("HTTP/1.1 200 OK\r\n{head}\r\n\r\n").as_bytes())
+                .await;
+            let mut left = bytes;
+            while left > 0 {
+                let piece = if in_pieces { left.min(400) } else { left };
+                left -= piece;
+                let text = "x".repeat(piece);
+                let sent = if in_pieces {
+                    format!("{piece:x}\r\n{text}\r\n")
+                } else {
+                    text
+                };
+                // Nobody reads any more.
+                if peer.write_all(sent.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+            if in_pieces {
+                let _ = peer.write_all(b"0\r\n\r\n").await;
+            }
+        });
+        Url::parse(&format!("http://{addr}/")).expect("url")
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_read_up_to_the_limit() {
+        let config = FetchConfig {
+            allow_private_addresses: true,
+            max_response_bytes: 1_000,
+            ..FetchConfig::default()
+        };
+        let fetcher = HttpFetcher::new(&config, Arc::new(StaticDns::default())).expect("fetcher");
+        for in_pieces in [false, true] {
+            for bytes in [999, 1_000] {
+                let url = answering(bytes, in_pieces).await;
+                let read = fetcher.get(&url, None).await.expect("small enough");
+                assert_eq!(read.body.len(), bytes, "{in_pieces}");
+            }
+            for bytes in [1_001, 1 << 20] {
+                let url = answering(bytes, in_pieces).await;
+                let refused = fetcher.get(&url, None).await;
+                assert!(
+                    matches!(refused, Err(FetchError::TooLarge)),
+                    "{bytes} {in_pieces}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -744,12 +807,57 @@ mod tests {
             "::ffff:127.0.0.1",
             "::ffff:10.0.0.1",
             "64:ff9b::a00:1",
-            "64:ff9b:1::1",
+            "64:ff9b::cb00:7101",
+            // Like the last ones, but with other prefixes, and a public address inside.
+            "64:ff9b:1::808:808",
+            "64:1::808:808",
+            "65:ff9b::808:808",
             "100::1",
             "3fff::1",
             "::127.0.0.1",
         ] {
             assert!(!is_public_ip(ip(private)), "{private}");
+        }
+    }
+
+    /// All that is public, from the first address of each stretch to the last.
+    #[test]
+    fn public_addresses_begin_and_end_where_they_should() {
+        let beside = |address: IpAddr, step: i8| -> IpAddr {
+            match address {
+                IpAddr::V4(v4) => {
+                    Ipv4Addr::from(u32::from(v4).wrapping_add_signed(step.into())).into()
+                }
+                IpAddr::V6(v6) => {
+                    Ipv6Addr::from(u128::from(v6).wrapping_add_signed(step.into())).into()
+                }
+            }
+        };
+        for (first, last) in [
+            ("1.0.0.0", "9.255.255.255"),
+            ("11.0.0.0", "100.63.255.255"),
+            ("100.128.0.0", "126.255.255.255"),
+            ("128.0.0.0", "169.253.255.255"),
+            ("169.255.0.0", "172.15.255.255"),
+            ("172.32.0.0", "191.255.255.255"),
+            ("192.0.1.0", "192.0.1.255"),
+            ("192.0.3.0", "192.88.98.255"),
+            ("192.88.100.0", "192.167.255.255"),
+            ("192.169.0.0", "198.17.255.255"),
+            ("198.20.0.0", "198.51.99.255"),
+            ("198.51.101.0", "203.0.112.255"),
+            ("203.0.114.0", "223.255.255.255"),
+            ("2000::", "2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ("2001:200::", "2001:db7:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ("2001:db9::", "2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ("2003::", "3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+            ("3fff:1000::", "3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+        ] {
+            let (first, last) = (ip(first), ip(last));
+            assert!(!is_public_ip(beside(first, -1)), "before {first}");
+            assert!(is_public_ip(first), "{first}");
+            assert!(is_public_ip(last), "{last}");
+            assert!(!is_public_ip(beside(last, 1)), "after {last}");
         }
     }
 }

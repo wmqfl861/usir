@@ -161,7 +161,10 @@ describe("the communities that are being closed", () => {
       TOLD_TEXT.community.why(reasonLabel("scam")),
       TOLD_TEXT.community.words(TOLD.message),
     ]);
-    expect(page.entries()).toHaveLength(2);
+    expect(page.entries().map((e) => e.querySelector("h3")?.textContent)).toEqual([
+      space(1),
+      space(2),
+    ]);
     expect(reopened).not.toHaveBeenCalled();
   });
 

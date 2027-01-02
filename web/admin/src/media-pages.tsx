@@ -5,20 +5,13 @@
 // undone and is confirmed; only this server's own files can be deleted, the module says
 // so otherwise. Files sent encrypted are ciphertext here: their keys are in the messages.
 
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { FileActions } from "./file-entry.tsx";
 import type { MediaTarget } from "./files.ts";
 import { type Listed, type MediaFile, parseMxc, validRoomId } from "./governance.ts";
-import {
-  COMMON_TEXT as C,
-  COMMUNITY_TEXT,
-  filesNotice,
-  formatSize,
-  formatTime,
-  MEDIA_TEXT as M,
-} from "./strings.ts";
-import { Failure, useFailure } from "./ui.tsx";
+import { Entries, useLongList } from "./long-list.tsx";
+import { COMMUNITY_TEXT, filesNotice, formatSize, formatTime, MEDIA_TEXT as M } from "./strings.ts";
 
 export interface MediaPageProps {
   api: AdminApi;
@@ -96,67 +89,16 @@ function ByAddress({ api, onSessionEnded, about }: PartProps) {
 function OfCommunity({ api, onSessionEnded, about }: PartProps) {
   const [draft, setDraft] = useState(about);
   const [problem, setProblem] = useState<string | null>(null);
-  const [spaceId, setSpaceId] = useState<string | null>(null);
-  const [items, setItems] = useState<MediaFile[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const { failure, fail, clear } = useFailure(onSessionEnded, filesNotice);
-  /** Answers to an earlier request than the last one are dropped. */
-  const latest = useRef(0);
+  /** The community asked about, and how often one was, so that asking again reads again. */
+  const [asked, setAsked] = useState<{ space: string; times: number } | null>(
+    validRoomId(about) ? { space: about, times: 0 } : null,
+  );
 
-  const read = (space: string, from: string | null) => {
-    const query = from === null ? "" : `?${new URLSearchParams({ cursor: from }).toString()}`;
-    return api.call<Listed<MediaFile>>("GET", `/communities/${segment(space)}/media${query}`);
-  };
-
-  const show = async () => {
+  const show = () => {
     const space = draft.trim();
-    const request = ++latest.current;
-    clear();
-    if (!validRoomId(space)) {
-      setProblem(COMMUNITY_TEXT.badSpaceId);
-      setSpaceId(null);
-      return;
-    }
-    setProblem(null);
-    setSpaceId(space);
-    setItems(null);
-    setCursor(null);
-    try {
-      const page = await read(space, null);
-      if (request === latest.current) {
-        setItems(page.items);
-        setCursor(page.next_cursor ?? null);
-      }
-    } catch (error) {
-      if (request === latest.current) {
-        setItems([]);
-        fail(error);
-      }
-    }
-  };
-
-  useEffect(() => {
-    if (about !== "") {
-      void show();
-    }
-  }, []);
-
-  const more = async () => {
-    if (spaceId === null || cursor === null) {
-      return;
-    }
-    const request = latest.current;
-    try {
-      const page = await read(spaceId, cursor);
-      if (request === latest.current) {
-        setItems((current) => [...(current ?? []), ...page.items]);
-        setCursor(page.next_cursor ?? null);
-      }
-    } catch (error) {
-      if (request === latest.current) {
-        fail(error);
-      }
-    }
+    const valid = validRoomId(space);
+    setProblem(valid ? null : COMMUNITY_TEXT.badSpaceId);
+    setAsked(valid ? { space, times: (asked?.times ?? 0) + 1 } : null);
   };
 
   return (
@@ -167,7 +109,7 @@ function OfCommunity({ api, onSessionEnded, about }: PartProps) {
         class="add"
         onSubmit={(event) => {
           event.preventDefault();
-          void show();
+          show();
         }}
       >
         <label>
@@ -187,26 +129,28 @@ function OfCommunity({ api, onSessionEnded, about }: PartProps) {
           {problem}
         </p>
       )}
-      <Failure text={failure} />
-      {spaceId !== null && items === null && <p class="state">{C.loading}</p>}
-      {spaceId !== null && items !== null && items.length === 0 && failure === null && (
-        <p>{C.empty}</p>
-      )}
-      {spaceId !== null && items !== null && items.length > 0 && (
-        <ul class="entries" key={spaceId}>
-          {items.map((file) => (
-            <li key={file.claim_id}>
-              <FileEntry api={api} onSessionEnded={onSessionEnded} file={file} />
-            </li>
-          ))}
-        </ul>
-      )}
-      {spaceId !== null && cursor !== null && (
-        <button type="button" onClick={more}>
-          {C.more}
-        </button>
+      {asked !== null && (
+        <Files key={asked.times} space={asked.space} api={api} onSessionEnded={onSessionEnded} />
       )}
     </section>
+  );
+}
+
+function Files({ space, api, onSessionEnded }: MediaPageProps & { space: string }) {
+  const list = useLongList({
+    read: (from) => {
+      const query = from === null ? "" : `?${new URLSearchParams({ cursor: from }).toString()}`;
+      return api.call<Listed<MediaFile>>("GET", `/communities/${segment(space)}/media${query}`);
+    },
+    of: [api, space],
+    keyOf: (file) => file.claim_id,
+    onSessionEnded,
+    noticeOf: filesNotice,
+  });
+  return (
+    <Entries list={list}>
+      {(file) => <FileEntry api={api} onSessionEnded={onSessionEnded} file={file} />}
+    </Entries>
   );
 }
 
