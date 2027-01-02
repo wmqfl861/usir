@@ -238,6 +238,7 @@ impl World {
         pool.spawner().spawn_local(run).unwrap();
         let spawn = move |task| tasks.unbounded_send(task).expect("the pool runs");
         let server = FakeMatrix::with_clock("hs1.usir.test", Arc::new(clock.clone()));
+        server.have_stores_take_turns();
         Self {
             pool,
             p2p: FakeP2p::with_spawner(Arc::new(clock.clone()), Arc::new(SeededRng::new(0)), spawn),

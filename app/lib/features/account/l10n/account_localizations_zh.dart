@@ -439,7 +439,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountRepairedSettings => '看一眼设置';
 
   @override
-  String get accountRepairedSettingsText => '有些设置可能回到了最初的样子，比如拉黑的人、通知和隐私。';
+  String get accountRepairedSettingsText => '有些设置可能回到了最初的样子，比如通知和隐私。';
 
   @override
   String get accountRepairedLogIn => '登录以后，留下来的聊天记录接着用。';

@@ -394,12 +394,27 @@ describe("the communities the directory knows", () => {
     show("directory/review", server);
     await shows(D.reviewReason("博彩"));
     // A note on an entry under review would approve it, so there is no note alone.
-    expect(buttons()).toEqual([D.approve, D.remove, D.refuse("hs1.usir.test"), D.history]);
+    expect(buttons()).toEqual([
+      D.reload,
+      D.approve,
+      D.remove,
+      D.refuse("hs1.usir.test"),
+      D.history,
+    ]);
 
     click(button(D.approve));
     await note("");
     expect(await called(server, "PATCH", LISTING)).toEqual({ v: 1, listed: true });
     await shows(D.approved);
+
+    // Looked at again, the queue has what came since and not what is done.
+    server.answer("GET", `${A}/review_queue`, 200, {
+      v: 1,
+      items: [entry({ space_id: OTHER, status: "review", review_reason: "赌石" })],
+    });
+    click(button(D.reload));
+    await shows(D.reviewReason("赌石"));
+    expect(root.querySelectorAll("article.entry")).toHaveLength(1);
   });
 
   it("show the directory's text as text", async () => {
@@ -859,6 +874,79 @@ describe("failures", () => {
     click(button(D.remove));
     await note("x");
     await shows(D.notKnown);
+  });
+
+  it("of a decision leave it open with what was written, to try again", async () => {
+    const REPORT = `${A}/reports/${report().id}`;
+    for (const [page, list, item, act, method, path, done] of [
+      ["directory", "/listings", entry(), D.editNote, "PATCH", LISTING, entry({ note: "看过了" })],
+      [
+        "directory/reports",
+        "/reports?state=open",
+        report(),
+        D.resolve,
+        "PUT",
+        REPORT,
+        report({ state: "resolved", note: "看过了" }),
+      ],
+    ] as const) {
+      const server = new FakeServer();
+      server.answer("GET", A + list, 200, { v: 1, items: [item] });
+      server.queue(method, path, { status: 500 }, { status: 200, body: done });
+      show(page, server);
+      await shows("夜跑团");
+      click(button(act));
+      await note("看过了");
+      await shows(D.failed);
+      const form = root.querySelector("form.note-form") as HTMLFormElement;
+      expect(form.querySelector("textarea")?.value).toBe("看过了");
+      const submit = form.querySelector<HTMLButtonElement>("button[type=submit]");
+      expect(submit?.disabled).toBe(false);
+
+      click(submit);
+      await shows(D.note("看过了"));
+      expect(server.callsTo(method, path)).toHaveLength(2);
+      expect(root.textContent).not.toContain(D.failed);
+      render(null, root);
+    }
+  });
+
+  it("of a list leave it as it was, and what was typed", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/keywords`;
+    server.answer("GET", LIST, 200, { v: 1, items: ["博彩"] });
+    server.queue("PUT", LIST, { status: 500 }, { status: 200, body: { v: 1, items: ["赌石"] } });
+    show("directory/keywords", server);
+    await shows("博彩");
+    type(root.querySelector("form.add textarea"), "赌石");
+    click(button(D.add));
+    await shows(D.failed);
+    const items = () => [...root.querySelectorAll(".items li span")].map((i) => i.textContent);
+    expect(items()).toEqual(["博彩"]);
+    expect(root.querySelector<HTMLTextAreaElement>("form.add textarea")?.value).toBe("赌石");
+    expect(root.textContent).not.toContain(D.saved);
+
+    click(button(D.add));
+    await shows(D.saved);
+    expect(items()).toEqual(["赌石"]);
+    expect(root.textContent).not.toContain(D.failed);
+  });
+
+  it("of the categories leave what was changed in them", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/categories`;
+    const games = { key: "games", names: { "zh-Hans": "游戏", en: "Games" } };
+    server.answer("GET", LIST, 200, { v: 1, version: 4, categories: [games] });
+    server.answer("PUT", LIST, 500);
+    show("directory/categories", server);
+    await shows(D.categoriesVersion(4));
+    const name = () => root.querySelector<HTMLInputElement>(`input[aria-label="${D.categoryZh}"]`);
+    type(name(), "电子游戏");
+    click(button(D.save));
+    await shows(D.failed);
+    expect(name()?.value).toBe("电子游戏");
+    expect(root.textContent).toContain(D.categoriesVersion(4));
+    expect(root.textContent).not.toContain(D.saved);
   });
 
   it("leave the page when the backend session has ended", async () => {

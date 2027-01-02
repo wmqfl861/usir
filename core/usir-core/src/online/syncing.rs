@@ -12,11 +12,12 @@ use usir_types::clock::timeout;
 use usir_types::error::codes::CERTIFICATE_DATE;
 use usir_types::matrix::SyncItem;
 use usir_types::matrix::codes::STORES_DAMAGED;
-use usir_types::{DeviceId, ErrorKind, Result, Rng, Timestamp, UsirError};
+use usir_types::{DeviceId, ErrorKind, Result, Rng, UsirError};
 
 use super::announced::Told;
 use super::modules::AtWork;
 use super::new_phone::Lookout;
+use super::pace::Rounds;
 use super::signals::{Session, Stand};
 use super::unstored::Unstored;
 use super::{Connection, Work};
@@ -67,19 +68,24 @@ pub(super) struct Course {
     pub(super) unread: u32,
     /// The files of messages that are to come.
     pub(super) expected: Expected,
+    /// What the modules do now and then. Those that take the place of others
+    /// because the system had suspended the app go on with it. With any other
+    /// reason they begin anew: it may have to do with any of that.
+    pub(super) rounds: Rounds,
 }
 
 impl Course {
-    pub(super) fn new(session: &Session, told: Told, now: Timestamp) -> Self {
+    pub(super) fn new(session: &Session, told: Told) -> Self {
         let matrix = session.login.device.matrix.clone();
         Self {
             up_to_date: false,
             failures: 0,
-            lookout: Lookout::new(now),
+            lookout: Lookout::default(),
             unstored: Arc::new(Unstored::new(matrix, told.clone())),
             told,
             unread: 0,
             expected: Expected::default(),
+            rounds: Rounds::default(),
         }
     }
 }
@@ -96,10 +102,12 @@ impl Work {
             lookout,
             unstored,
             told,
+            rounds,
             ..
         } = course;
         loop {
             if at_work.is_over() {
+                *rounds = Rounds::default();
                 return self.settle(at_work, SETTLED_WITHIN).await;
             }
             let changed = self.signals.take_change();
@@ -124,7 +132,7 @@ impl Work {
             }
             if changed {
                 self.account.wake();
-                lookout.look_at(self.clock.now());
+                lookout.look_soon();
                 at_work.phone_is_back();
             }
             if !*up_to_date && *failures == 0 {
@@ -133,18 +141,18 @@ impl Work {
 
             // The server has these already. More may come while it answers.
             let told_before = told.now().await;
-            let started = self.clock.now();
+            let (sent_at, started) = (self.clock.now(), self.clock.uptime());
             let news_within = if *up_to_date { NEWS_WITHIN } else { Duration::ZERO };
             let synced = self.sync(login, news_within, at_work).await;
             match &synced {
-                Ok(_) => self.account.is_served(device, started).await,
+                Ok(_) => self.account.is_served(device, sent_at).await,
                 Err(e) => self.account.refused(device, e).await,
             }
             let disturbed = self.signals.has_changed() || self.signals.stand(device) == Stand::Over;
             match synced {
                 Ok(items) => {
                     if items.contains(&SyncItem::OwnDevices) {
-                        lookout.look_at(self.clock.now());
+                        lookout.look_soon();
                     }
                     at_work.take(items);
                     if !disturbed {
@@ -183,7 +191,7 @@ impl Work {
                     // A connection that broke while it waited for news is
                     // tried again at once.
                     let since = match *failures {
-                        1 => self.clock.now().saturating_duration_since(started),
+                        1 => self.clock.uptime().saturating_sub(started),
                         _ => Duration::ZERO,
                     };
                     let wait = wait_after(*failures, longest, &*self.rng).saturating_sub(since);
@@ -218,7 +226,7 @@ impl Work {
 
     /// Asks for what is there a last time, before everything rests.
     async fn catch_up(&mut self, login: &Login, at_work: &mut AtWork) {
-        let until = self.clock.now().saturating_add(CATCH_UP);
+        let until = self.clock.uptime().saturating_add(CATCH_UP);
         if self.signals.has_network() {
             let matrix = &login.device.matrix;
             let mut syncing = matrix.sync_once(Duration::ZERO);
@@ -234,7 +242,7 @@ impl Work {
                 at_work.take(items);
             }
         }
-        let left = until.saturating_duration_since(self.clock.now());
+        let left = until.saturating_sub(self.clock.uptime());
         self.settle(at_work, left).await;
     }
 

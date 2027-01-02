@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from two_synapses import HS1, HS2, HS3, servers
+from two_synapses import HS1, HS2, HS3, Server, servers
 from wp2_synapse import User, create, login, module_errors, q, status_of, wait_for
 
 pytestmark = pytest.mark.integration
@@ -43,8 +44,8 @@ def asks_to_chat(user: User, invited: User) -> str:
     return str(answer["room_id"])
 
 
-def comes_in(user: User, room_id: str) -> None:
-    status, answer = user.call("POST", f"{V3}/join/{q(room_id)}?server_name={HS1}", {})
+def comes_in(user: User, room_id: str, through: str = HS1) -> None:
+    status, answer = user.call("POST", f"{V3}/join/{q(room_id)}?server_name={through}", {})
     assert status == 200, answer
     # This is answered once their server has all of the room.
     assert user.call("GET", f"{V3}/rooms/{q(room_id)}/members")[0] == 200
@@ -92,17 +93,34 @@ def scrolls_back_to(user: User, room_id: str, event_id: str) -> bool | None:
 def is_sent(user: User, room_id: str, event_id: str) -> None:
     """Somebody gets this message. They do not scroll back: with that, their server would ask
     for what it misses."""
+    nothing = {"timeline": {"events": []}}
+
+    def has_it(new: dict[str, Any]) -> bool:
+        room = new.get("rooms", {}).get("join", {}).get(room_id, nothing)
+        return any(event["event_id"] == event_id for event in room["timeline"]["events"])
+
+    gets(user, has_it)
+
+
+def is_told(user: User, kind: str) -> None:
+    """A device of theirs gets a message of this kind."""
+    gets(
+        user,
+        lambda new: any(m["type"] == kind for m in new.get("to_device", {}).get("events", [])),
+    )
+
+
+def gets(user: User, it: Callable[[dict[str, Any]], bool]) -> None:
     since = ""
 
-    def has_it() -> bool | None:
+    def is_new() -> bool | None:
         nonlocal since
         status, answer = user.call("GET", f"{V3}/sync?timeout=0{since}")
         assert status == 200, answer
         since = f"&since={q(answer['next_batch'])}"
-        room = answer.get("rooms", {}).get("join", {}).get(room_id, {"timeline": {"events": []}})
-        return any(event["event_id"] == event_id for event in room["timeline"]["events"]) or None
+        return it(answer) or None
 
-    wait_for("a message to arrive", has_it)
+    wait_for("a message to arrive", is_new)
 
 
 @pytest.fixture(scope="module")
@@ -280,6 +298,93 @@ def test_who_declines_as_soon_as_they_are_invited_is_not_invited_any_more(
             assert invited.result()[0] == 200
             now = ann.state(space_id)[MEMBER, guest.user_id]
             assert (now["sender"], now["content"]["membership"]) == (guest.user_id, "leave")
+
+
+def test_a_server_that_was_away_gets_what_was_written_as_soon_as_it_is_back(
+    tmp_path: Path,
+) -> None:
+    """The others wait ten minutes before they try it again, and then longer and longer. It says
+    hello to them (``common.reconnect``), and with that it does not wait for them either.
+    Everybody of bob's server has left ann's community meanwhile (``community.removals``)."""
+    with servers(tmp_path, HS1, HS2) as (one, other):
+        for server in (one, other):  # as Synapse does it by itself, but for the first minutes
+            server.federation = {"max_long_retries": 1, "max_long_retry_delay": "1s"}
+            server.stop()
+            server.start()
+        ann, bob, ben = login(one.api, "ann"), login(other.api, "bob"), login(other.api, "ben")
+        chat, (space_id, _) = asks_to_chat(ann, bob), create(ann)
+        wait_for("the invitation", lambda: joins(bob, chat))
+        is_sent(bob, chat, writes(ann, chat))
+        is_sent(ann, chat, writes(bob, chat))
+        for user in (bob, ben):
+            comes_in(user, space_id)
+        one.stop()
+        from_bob = writes(bob, chat)
+        for user in (ben, bob):
+            assert user.call("POST", f"{V3}/rooms/{q(space_id)}/leave", {})[0] == 200
+        wait_for("bob's server to give up", lambda: waits_for(other, one))
+        other.stop()
+        one.start()
+        from_ann = writes(ann, chat)
+        wait_for("ann's server to give up", lambda: waits_for(one, other))
+        other.start()
+        is_sent(bob, chat, from_ann)
+        is_sent(ann, chat, from_bob)
+        for user in (ben, bob):
+            wait_for("the leave", partial(has_left, ann, space_id, user))
+
+
+def has_left(member: User, room_id: str, user: User) -> bool | None:
+    """According to the server of somebody who is in there."""
+    now = member.state(room_id).get((MEMBER, user.user_id), {"content": {}})
+    return now["content"].get("membership") == "leave" or None
+
+
+def test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back(
+    tmp_path: Path,
+) -> None:
+    """What ann's server had for the two others when it was started again itself it sends them all
+    the same: bob's the first message, cat's what became of her application. cat is in no room
+    that ann is in, and still her server says hello to ann's. Where nobody has said hello yet, a
+    join is tried all the same."""
+    with servers(tmp_path, HS1, HS2, HS3) as (one, bobs, cats):
+        for server in (one, bobs, cats):
+            server.federation = {"max_long_retries": 1, "max_long_retry_delay": "1s"}
+            server.stop()
+            server.start()
+        ann, bob, cat = login(one.api, "ann"), login(bobs.api, "bob"), login(cats.api, "cat")
+        chat, (space_id, _) = asks_to_chat(ann, bob), create(ann, join_mode="approval")
+        club = {"v": 1, "name": "读书会", "join_mode": "open"}
+        status, bobs_club = bob.call("POST", "/_usir/client/v1/communities", club)
+        assert status == 200, bobs_club
+        wait_for("the invitation", lambda: joins(bob, chat))
+        assert cat.call("POST", f"{V3}/knock/{q(space_id)}?server_name={HS1}", {})[0] == 200
+        bobs.stop()
+        cats.stop()
+        first, refused = writes(ann, chat), {"user_id": cat.user_id}
+        assert ann.call("POST", f"{V3}/rooms/{q(space_id)}/kick", refused)[0] == 200
+        for server in (bobs, cats):
+            wait_for("ann's server to give up", partial(waits_for, one, server))
+        one.stop()
+        one.start()
+        bobs.start()
+        comes_in(ann, bobs_club["space_id"], HS2)
+        is_sent(bob, chat, first)
+        cats.start()
+        is_told(cat, "org.usir.community.application_closed")
+
+
+def joins(user: User, room_id: str) -> bool | None:
+    return user.call("POST", f"{V3}/join/{q(room_id)}", {})[0] == 200 or None
+
+
+def waits_for(server: Server, other: Server) -> bool | None:
+    """Whether it leaves the other one alone for ten minutes."""
+    with sqlite3.connect(f"file:{server.api.database}?mode=ro", uri=True) as db:
+        rows = db.execute(
+            "SELECT retry_interval FROM destinations WHERE destination = ?", (other.name,)
+        ).fetchall()
+    return rows == [(600_000,)] or None
 
 
 def declines(user: User, room_id: str) -> None:

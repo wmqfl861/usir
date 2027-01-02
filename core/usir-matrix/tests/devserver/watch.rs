@@ -102,6 +102,18 @@ fn a_phone_hears_what_brings_a_notice() {
         assert_eq!(heard[0].0, other);
         bob.matrix.join(&other).await.expect("join");
         phone.falls_asleep().await;
+
+        // And one from another server, as somebody asks for a private chat.
+        let there = SynapseHarness::on(DevServer::second_from_env());
+        let carol = there.new_account().await;
+        let request = CreateRoom {
+            invite: vec![bob.user_id.clone()],
+            ..CreateRoom::default()
+        };
+        let (heard, from_there) = futures::join!(phone.hears(), carol.matrix.create_room(request));
+        assert_eq!(heard.len(), 1, "one invitation from another server");
+        assert_eq!(heard[0].0, from_there.expect("create the room"));
+        phone.falls_asleep().await;
         let (heard, again) = futures::join!(phone.hears(), send_text(&alice, &room, "again"));
         assert_eq!(heard, [(room.clone(), again.clone())]);
 

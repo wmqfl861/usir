@@ -137,7 +137,7 @@ async fn the_keys_wait_until_the_server_shows_their_identity() {
     assert_eq!(app.stores(), 2);
 
     server.show_identity(&user, &own).unwrap();
-    app.modules().await.keys_have_changed();
+    drop(app.modules().await.keys_may_change());
     app.has_moved_on(&world, SetUp::Ready).await;
     assert_eq!(app.holds().await, held);
 }

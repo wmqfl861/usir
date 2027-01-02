@@ -140,7 +140,7 @@ pub(super) struct Known {
     /// Whether the server takes no large files now.
     is_limited: bool,
     /// The messages whose writer has another phone since, which has none of
-    /// their files.
+    /// their files, or has nothing of them any more.
     left_behind: BTreeSet<MessageId>,
     /// The chat whose files each app follows.
     followed: [Option<(ConversationId, FollowingFiles)>; 3],
@@ -174,6 +174,15 @@ impl Known {
 
     pub fn restarted(&mut self, i: usize) {
         self.followed[i] = None;
+    }
+
+    /// Its writer took `message` back before anything of it had left the
+    /// phone, which has nothing of it any more. When a backup brings it back,
+    /// that is without the files.
+    pub fn is_gone(&mut self, message: &MessageId) {
+        if self.is_attached(message) {
+            self.left_behind.insert(message.clone());
+        }
     }
 
     /// User `i`, who wrote `own`, has another phone, without the files.

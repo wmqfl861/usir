@@ -149,7 +149,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
       'This phone does not know, so check them again when you meet. Some earlier private chats may first ask you to confirm who the other person is.';
 
   @override
-  String get movingRestoreSettings => 'Privacy settings and blocked accounts';
+  String get movingRestoreSettings => 'Privacy settings';
 
   @override
   String get movingRestoreSettingsText =>
@@ -233,7 +233,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
 
   @override
   String get movingRestoredSettingsText =>
-      'If you had turned on “Hide IP” or “Never through the server”, or blocked anyone, do so again in “Private chats and privacy”.';
+      'If you had turned on “Hide IP” or “Never through the server”, do so again in “Private chats and privacy”. Whom you have blocked comes from a list on your server. Look through “Blocked accounts” there too, in case somebody is missing or was added.';
 
   @override
   String get movingRestoredSettingsGo => 'Set them again';

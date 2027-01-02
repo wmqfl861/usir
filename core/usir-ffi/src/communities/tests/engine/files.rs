@@ -450,10 +450,17 @@ async fn the_latest_of_what_is_missing_comes_first() {
     assert_eq!(page.list.now().len(), 40);
     let bob = UserId::new(two.bob.user.clone());
     let pages = two.world.matrix.pages_of(&two.room, &bob).unwrap();
+    let (archive, channel) = (two.bob.modules().await.archive, ConversationId::of_channel(&two.room));
     let mut latest = Vec::new();
-    // The server says that there is no more with an answer that has nothing.
-    for event in pages.iter().filter_map(|page| page.last()) {
-        latest.push(two.bob.gets(&two.room, event).await.timestamp);
+    // Some have none of them: the server says that there is no more with an
+    // answer that has nothing, and members came before the first file.
+    for page in &pages {
+        for event in page.iter().rev() {
+            if let Some(file) = archive.message_of_event(&channel, event).await.unwrap() {
+                latest.push(file.timestamp);
+                break;
+            }
+        }
     }
     assert!(
         latest.len() >= 2 && latest.is_sorted_by(|one, next| one > next),

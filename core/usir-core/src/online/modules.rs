@@ -29,14 +29,14 @@ use usir_types::matrix::{DeviceTarget, SyncItem};
 use usir_types::server_api::ServerInfo;
 use usir_types::signaling::{Signaling, SignalingConfig};
 use usir_types::transport::Connector;
-use usir_types::{Clock, DeviceId, Result, RoomId, Timestamp, UserId};
+use usir_types::{Clock, DeviceId, Result, RoomId, UserId};
 
 use super::channels;
 use super::communities::{self, Communities};
 use super::profile::ProfileKeeper;
 use super::quiet::QuietKeeper;
 use super::security::SecurityKeeper;
-use super::set_up::{AtKeys, Contact, keep_set_up};
+use super::set_up::{AtKeys, Contact, KeysMayChange, keep_set_up};
 use super::signals::Session;
 use super::syncing::Course;
 use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
@@ -114,18 +114,11 @@ pub struct Modules {
 }
 
 impl Modules {
-    /// The user has changed something about the keys of the account, or has
-    /// brought them to this phone: it sets up at once what follows from that,
-    /// and [`Modules::set_up`] tells how far it is.
-    pub fn keys_have_changed(&self) {
-        self.contact.send_modify(|contact| contact.changes += 1);
-    }
-
-    /// The same, and how safe the account is says so at once. Also for when
-    /// changing them failed: some of it may have worked all the same.
-    pub(super) async fn keys_may_have_changed(&self) {
-        self.keys_have_changed();
-        self.security.look().await;
+    /// The user does something that may change the keys of the account: once
+    /// that is over, this phone sets up what follows from it, and
+    /// [`Modules::set_up`] tells how far it is.
+    pub(super) fn keys_may_change(&self) -> KeysMayChange {
+        KeysMayChange::new(&self.contact, &self.security)
     }
 
     /// The user begins to do something with the keys of the account, and waits
@@ -158,7 +151,7 @@ impl Modules {
 pub(super) struct AtWork {
     modules: Modules,
     /// When to read the direct chats again, if that did not work.
-    read_again: Timestamp,
+    read_again: Duration,
     /// What the direct chats go by.
     delivery: DeliveryConfig,
     chats: JoinHandle<()>,
@@ -173,10 +166,6 @@ pub(super) struct AtWork {
     to_channels: Outbox<Arc<[SyncItem]>>,
     /// No sync has ended yet.
     is_first: bool,
-    /// Whether devices of the account have come or gone since the last
-    /// [`Contact`], and whether the user has come back.
-    has_devices: bool,
-    has_returned: bool,
     clock: Arc<dyn Clock>,
 }
 
@@ -300,8 +289,10 @@ impl AtWork {
         let (to_chats, for_chats) = queue(&unstored, Keeper::Chats);
         let (to_communities, for_communities) = queue(&unstored, Keeper::Communities);
         let (to_channels, for_channels) = queue(&unstored, Keeper::Channels);
-        let (contact, not_now) = (watch::Sender::default(), Arc::new(Notify::new()));
-        let (set_up_says, set_up) = watch::channel(None);
+        let not_now = Arc::new(Notify::new());
+        let rounds = course.rounds.clone();
+        let (contact, set_up) = (rounds.contact.clone(), rounds.set_up.subscribe());
+        contact.send_modify(|contact| contact.times = 0);
         let mut others = JoinSet::new();
         others.spawn(keep_identity(identity.clone(), for_identity, clock.clone()));
         others.spawn(wait_for_chats(for_chats));
@@ -336,6 +327,7 @@ impl AtWork {
             archive.clone(),
             server_says,
             contact.subscribe(),
+            rounds.clone(),
             work.account.clone(),
             clock.clone(),
         ));
@@ -343,6 +335,7 @@ impl AtWork {
             login.clone(),
             work.account.clone(),
             contact.subscribe(),
+            rounds.clone(),
             clock.clone(),
         ));
         others.spawn(keep_set_up(
@@ -350,32 +343,29 @@ impl AtWork {
             login.clone(),
             turn.clone(),
             contact.subscribe(),
-            set_up_says,
+            rounds.clone(),
             work.account.clone(),
             clock.clone(),
         ));
-        let security = SecurityKeeper::new(
-            session,
-            identity.clone(),
-            set_up.clone(),
-            contact.subscribe(),
-            turn.clone(),
-            work,
-        );
+        let security = SecurityKeeper::new(session, identity.clone(), &rounds, turn.clone(), work);
         let security = Arc::new(security);
         security.look().await;
         others.spawn(security.clone().keep_looking());
         others.spawn(security.clone().keep_asking());
         let profile = ProfileKeeper::new(user_id.clone(), login.clone(), archive.clone(), clock.clone());
         let profile = Arc::new(profile.await);
-        others.spawn(profile.clone().keep_up(contact.subscribe(), work.account.clone()));
+        others.spawn(
+            profile
+                .clone()
+                .keep_up(contact.subscribe(), rounds, work.account.clone()),
+        );
         let quiet = QuietKeeper::new(login.clone(), archive.clone(), clock.clone(), contact.subscribe());
         let quiet = Arc::new(quiet.await);
         others.spawn(quiet.clone().follow(turn.clone(), communities.clone()));
         others.spawn(quiet.clone().keep_telling(turn.clone(), work.account.clone()));
         let read_again = READ_AGAIN.saturating_mul(1 << course.unread.min(16));
         let mut at_work = Self {
-            read_again: clock.now().saturating_add(read_again.min(LONGEST_READ_AGAIN)),
+            read_again: clock.uptime().saturating_add(read_again.min(LONGEST_READ_AGAIN)),
             delivery,
             chats: tokio::spawn(run_chats(runner, turn.clone(), not_now.clone())),
             not_now,
@@ -387,8 +377,6 @@ impl AtWork {
             to_communities,
             to_channels,
             is_first: true,
-            has_devices: false,
-            has_returned: false,
             clock: clock.clone(),
             modules: Modules {
                 user_id,
@@ -439,7 +427,9 @@ impl AtWork {
 
     /// A sync is over and has brought `items`.
     pub(super) fn take(&mut self, items: Vec<SyncItem>) {
-        self.has_devices |= items.contains(&SyncItem::OwnDevices);
+        if items.contains(&SyncItem::OwnDevices) {
+            self.note(|contact| contact.changes += 1);
+        }
         if items.contains(&SyncItem::PushRules) {
             self.modules.quiet.has_other_rules();
         }
@@ -459,27 +449,31 @@ impl AtWork {
     }
 
     /// The user has come back to the app, or the phone has another network.
-    pub(super) fn phone_is_back(&mut self) {
-        self.has_returned = true;
+    pub(super) fn phone_is_back(&self) {
+        self.note(|contact| contact.returns += 1);
+    }
+
+    /// Notes something for those that wait for the server. They look at it
+    /// once that is there ([`Self::connected`]), these or the ones that take
+    /// their place.
+    fn note(&self, something: impl FnOnce(&mut Contact)) {
+        self.modules.contact.send_if_modified(|contact| {
+            something(contact);
+            false
+        });
     }
 
     /// The server is there, and everything up to now is here: what waits for
     /// that can go on.
-    pub(super) fn connected(&mut self) {
-        let has_devices = std::mem::take(&mut self.has_devices);
-        let has_returned = std::mem::take(&mut self.has_returned);
-        self.modules.contact.send_modify(|contact| {
-            contact.times += 1;
-            contact.changes += u64::from(has_devices);
-            contact.returns += u64::from(has_returned);
-        });
+    pub(super) fn connected(&self) {
+        self.modules.contact.send_modify(|contact| contact.times += 1);
         self.modules.quiet.has_synced();
     }
 
     /// Whether they have to be made anew: the direct chats could not be read,
     /// or go by what the server has changed since, or its operator.
     pub(super) fn is_over(&self) -> bool {
-        let is_unread = self.chats_are_unread() && self.clock.now() >= self.read_again;
+        let is_unread = self.chats_are_unread() && self.clock.uptime() >= self.read_again;
         let has_changed = delivery(self.modules.server_info.borrow().as_ref()) != self.delivery;
         is_unread || has_changed || self.turn.is_suspended() != self.modules.suspended
     }

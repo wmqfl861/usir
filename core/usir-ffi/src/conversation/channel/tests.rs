@@ -873,6 +873,7 @@ async fn the_server_is_asked_until_it_answers() {
     let phone = Phone {
         clock: Arc::new(clock.clone()),
         connection,
+        runtime: Handle::current(),
     };
     let answers = Mutex::new(vec![Ok(1), Err(ErrorKind::RateLimited), Err(ErrorKind::Network)]);
     let asks = || {

@@ -465,7 +465,10 @@ async fn a_backup_goes_into_the_account() {
     assert_eq!(waits.wait().await.unwrap_err().kind, ErrorKind::Cancelled);
     new.core.set_foreground(true);
     let task = file.import_into_account(false).await.unwrap();
-    assert_eq!(task.wait().await.unwrap(), exported);
+    // By now it may be connected to Bob's phone. Then it says that it goes, and
+    // waits a moment until that has heard it.
+    let done = world.meanwhile(Duration::from_millis(100), task.wait()).await;
+    assert_eq!(done.unwrap(), exported);
     let list = new.list().shows(|list| !list.is_empty()).await;
     let names: Vec<_> = list.iter().map(|chat| chat.peer_name.as_deref()).collect();
     assert_eq!((names, list[0].state), (vec![Some("Bob")], ChatState::Active));

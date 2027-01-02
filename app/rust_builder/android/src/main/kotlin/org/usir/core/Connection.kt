@@ -69,6 +69,9 @@ class Connection(
     /** The alarm has gone off. */
     fun alarm() = alarm(number)
 
+    /** The user has left the app. */
+    fun left() = left(number)
+
     /** Ends [stay], for good. */
     fun close() = close(number)
 
@@ -93,6 +96,9 @@ class Connection(
 
         @JvmStatic
         external fun alarm(number: Int)
+
+        @JvmStatic
+        external fun left(number: Int)
 
         @JvmStatic
         external fun close(number: Int)

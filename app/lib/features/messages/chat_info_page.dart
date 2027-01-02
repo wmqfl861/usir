@@ -59,7 +59,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
   Future<void> _onDelete(ChatSummary chat) async {
     final deleted = await deleteChat(context, _chat, chat);
     // The chat's own page is gone with it.
-    if (deleted && mounted) backToTabs(context);
+    if (deleted && mounted) backToTabsFrom(context);
   }
 
   /// Lets the user choose a setting of this chat: on, off, or as the default

@@ -34,6 +34,7 @@ use usir_types::media::MediaUse;
 use usir_types::{Archive, Clock, DeviceId, ErrorKind, MediaUri, Result, UserId, UsirError};
 
 use super::Online;
+use super::pace::Rounds;
 use super::present::{Kept, Present, changes_only, values};
 use super::set_up::Contact;
 use crate::account::{Account, Login};
@@ -54,6 +55,9 @@ const LIMIT: Duration = Duration::from_secs(10);
 
 /// How long to wait when it could not do it, although it was there.
 const PAUSE: Duration = Duration::from_secs(60);
+
+/// Not before something changes.
+const NEVER: Duration = Duration::MAX;
 
 /// The profile of the account on this phone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +99,11 @@ struct File {
 type Files = BTreeMap<String, File>;
 
 impl Look {
+    /// Whether the server may not have all of it.
+    fn is_to_be_told(&self) -> bool {
+        self.named_by.is_some() || self.pictured_by.is_some()
+    }
+
     fn of(self, user_id: UserId) -> OwnProfile {
         let Self { name, avatar, .. } = self;
         OwnProfile { user_id, name, avatar }
@@ -222,8 +231,17 @@ impl ProfileKeeper {
     /// Settles with the server: at once when the user has given the account
     /// another name or picture, else when the server turns out to be `there`,
     /// until that has worked once.
-    pub(super) async fn keep_up(self: Arc<Self>, mut there: watch::Receiver<Contact>, account: Account) {
-        let mut due = Some(self.clock.now());
+    pub(super) async fn keep_up(
+        self: Arc<Self>,
+        mut there: watch::Receiver<Contact>,
+        rounds: Rounds,
+        account: Account,
+    ) {
+        let mut due = rounds.profile.lock().await;
+        // Whoever saw to it before this may not have heard of that any more.
+        if self.look.borrow().is_to_be_told() {
+            *due = Duration::ZERO;
+        }
         loop {
             let is_there = select! {
                 still_open = there.changed() => match still_open {
@@ -231,21 +249,21 @@ impl ProfileKeeper {
                     Err(_) => return,
                 },
                 () = self.changed.notified() => {
-                    due = Some(self.clock.now());
+                    *due = Duration::ZERO;
                     false
                 }
             };
-            if due.is_none_or(|due| self.clock.now() < due) {
+            if self.clock.uptime() < *due {
                 continue;
             }
             let settled = timeout(&*self.clock, LIMIT, self.settle(&account)).await;
             if let Ok(Err(e)) = &settled {
                 account.refused(&self.login.device_id, e).await;
             }
-            due = match settled {
-                Ok(Ok(())) => None,
-                _ if is_there => Some(self.clock.now().saturating_add(PAUSE)),
-                _ => Some(self.clock.now()),
+            *due = match settled {
+                Ok(Ok(())) => NEVER,
+                _ if is_there => self.clock.uptime().saturating_add(PAUSE),
+                _ => Duration::ZERO,
             };
         }
     }

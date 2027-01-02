@@ -6,6 +6,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -172,6 +173,18 @@ fn message_from(sender: &str) -> Value {
     json!({ "type": "m.room.message", "sender": sender, "content": { "msgtype": "m.text", "body": "hi" } })
 }
 
+fn with_an_unknown_key() -> Value {
+    json!({
+        "type": "m.room.encrypted",
+        "sender": BOB,
+        "content": {
+            "algorithm": "m.megolm.v1.aes-sha2",
+            "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+            "session_id": "unknown",
+        },
+    })
+}
+
 /// The app changes its stores to the form of a new version, not the reader,
 /// and the reader never makes new keys for a device that has none.
 #[test]
@@ -203,6 +216,35 @@ fn opens_only_what_the_app_left() {
         let left = std::fs::read_dir(nothing.path()).expect("the directory").count();
         assert_eq!(left, 0, "the reader made a store");
         assert_eq!(server.requests(), [""; 0], "opening asks the server for nothing");
+    });
+}
+
+/// The app takes its stores away when they are damaged, to have new ones, and
+/// its note with them. It may do so while a message is on its way to the
+/// reader, which then makes no empty one in their place.
+#[test]
+fn makes_no_store_in_place_of_the_app() {
+    usir_testkit::block_on(async {
+        let server = Server::start();
+        let (dir, config) = phone(&server).await;
+        server.has(with_an_unknown_key());
+        let reader = MatrixReader::open(&config, &KEY, &session("PHONE")).await;
+        let reader = reader.expect("open the reader");
+        let others = || {
+            let files = std::fs::read_dir(dir.path()).expect("the directory");
+            let paths = files.map(|file| file.expect("a file").path());
+            let is_other = |path: &PathBuf| !path.to_string_lossy().contains("crypto");
+            paths.filter(is_other).collect::<Vec<_>>()
+        };
+        for file in others() {
+            std::fs::remove_file(file).expect("delete");
+        }
+        let found = reader
+            .event(&RoomId::new(ROOM), &EventId::new(EVENT), &community())
+            .await;
+        assert_eq!(found.err().map(|error| error.kind), Some(ErrorKind::Conflict));
+        assert!(others().is_empty(), "the reader made a store");
+        assert_eq!(server.requests().len(), 1, "it has asked for the message only");
     });
 }
 
@@ -254,15 +296,7 @@ fn asks_for_waiting_keys_and_sends_nothing() {
     usir_testkit::block_on(async {
         let server = Server::start();
         let (_dir, config) = phone(&server).await;
-        server.has(json!({
-            "type": "m.room.encrypted",
-            "sender": BOB,
-            "content": {
-                "algorithm": "m.megolm.v1.aes-sha2",
-                "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
-                "session_id": "unknown",
-            },
-        }));
+        server.has(with_an_unknown_key());
         let event = read(&config, &community()).await.expect("the event");
         assert_eq!(event.encryption, EventEncryption::UnableToDecrypt);
         assert_eq!(event.event_type, "m.room.encrypted");

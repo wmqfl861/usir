@@ -159,8 +159,10 @@ services:
       # Load the modules straight from the source tree.
       PYTHONPATH: /modules
     volumes:
-      - ./synapse:/config:ro
-      - ../../synapse-modules:/modules:ro
+      # USIR_DEV_HS1_FROM, as USIR_DEV_HS2_FROM below: another checkout, for a server that is
+      # some versions behind (tests/e2e/wp0/older_server.sh).
+      - ${USIR_DEV_HS1_FROM:-../../..}/server/deploy/dev/synapse:/config:ro
+      - ${USIR_DEV_HS1_FROM:-../../..}/server/synapse-modules:/modules:ro
       - hs1-data:/data
       - ingress-data:/ingress:ro
       - admin-ui:/usir/admin-ui:ro
@@ -227,8 +229,8 @@ services:
       USIR_TURN_PORT: "3479"
       PYTHONPATH: /modules
     volumes:
-      - ./synapse:/config:ro
-      - ../../synapse-modules:/modules:ro
+      - ${USIR_DEV_HS2_FROM:-../../..}/server/deploy/dev/synapse:/config:ro
+      - ${USIR_DEV_HS2_FROM:-../../..}/server/synapse-modules:/modules:ro
       - hs2-data:/data
       - admin-ui:/usir/admin-ui:ro
       - ingress-data:/ingress:ro

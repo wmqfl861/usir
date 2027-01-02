@@ -137,7 +137,7 @@ class MovingLocalizationsZh extends MovingLocalizations {
       '这台手机不知道，要再见面核对一次。以前的私聊里，也可能有几段先请你确认对方是谁。';
 
   @override
-  String get movingRestoreSettings => '隐私设置和拉黑名单';
+  String get movingRestoreSettings => '隐私设置';
 
   @override
   String get movingRestoreSettingsText => '它们只存在手机里，恢复以后要重新设一次。';
@@ -217,7 +217,7 @@ class MovingLocalizationsZh extends MovingLocalizations {
 
   @override
   String get movingRestoredSettingsText =>
-      '以前开过“隐藏 IP”或者“绝不使用服务器”的，拉黑过人的，到“私聊和隐私”里重新设一次。';
+      '以前开过“隐藏 IP”或者“绝不使用服务器”的，到“私聊和隐私”里重新设一次。拉黑了谁，是照服务器上的名单来的，也在那里看一眼“拉黑名单”，少了谁、多了谁都改过来。';
 
   @override
   String get movingRestoredSettingsGo => '去设置';

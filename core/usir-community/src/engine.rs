@@ -3240,9 +3240,18 @@ impl Engine {
                 }
             }
         };
-        match select(self.matrix.room_state(space), pin!(brought)).await {
-            Either::Left((answer, _)) => self.take_answer(space, answer).await,
-            Either::Right((read, _)) => {
+        // The other one ends here: nobody polls it any more, and it can have
+        // the turn at the stores that `take_answer` waits for.
+        let first = {
+            let brought = pin!(brought);
+            match select(self.matrix.room_state(space), brought).await {
+                Either::Left((answer, _)) => Either::Left(answer),
+                Either::Right((read, _)) => Either::Right(read),
+            }
+        };
+        match first {
+            Either::Left(answer) => self.take_answer(space, answer).await,
+            Either::Right(read) => {
                 self.take_space(space, read, Known::Device);
                 Ok(())
             }

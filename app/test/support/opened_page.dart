@@ -2,6 +2,8 @@
 
 // Opens a page as the app does, for the tests that use it.
 
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,6 +50,25 @@ Future<void> pumpPage(WidgetTester tester, UsirApp core, Widget page) =>
 /// The page below the one that [pumpPage] shows: it is there once that one
 /// is closed.
 final belowPage = find.text('below');
+
+/// Has [answer] come only after the user has opened something else on top of
+/// the page that waits for it, by a notification or a link in another app.
+/// That is there until they go back.
+Future<void> goOnMeanwhile(WidgetTester tester, Completer<void> answer) async {
+  final another = find.text('another');
+  openPage<void>(
+    tester.element(find.byType(Navigator)),
+    const Scaffold(body: Text('another')),
+  ).ignore();
+  await settle(tester);
+  expect(another, findsOneWidget);
+  answer.complete();
+  await settle(tester);
+  expect(another, findsOneWidget);
+  await tester.binding.handlePopRoute();
+  await settle(tester);
+  expect(another, findsNothing);
+}
 
 /// Finds widgets by how the text of their key starts, where the mock core
 /// numbers the rest as it likes.

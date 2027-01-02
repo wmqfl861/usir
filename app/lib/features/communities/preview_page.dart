@@ -109,7 +109,7 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
       context,
       joins ? texts.communitiesJoinedNow : texts.communitiesAppliedNow,
     );
-    await openOverFirstPage<void>(context, CommunityPage(communityId: id));
+    replacePageOf(context, CommunityPage(communityId: id), overFirst: true);
   }
 
   @override

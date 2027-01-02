@@ -147,7 +147,7 @@ class MeasureLocalizationsEn extends MeasureLocalizations {
 
   @override
   String get measureArchiveHow =>
-      'The app writes made-up messages, then opens and scrolls them as you would. In between you close the app and open it again. It neither reads nor changes your own messages.';
+      'The app writes made-up messages, then opens and scrolls them as you would. In between you restart your phone. It neither reads nor changes your own messages.';
 
   @override
   String get measureArchiveSize => 'How many messages';

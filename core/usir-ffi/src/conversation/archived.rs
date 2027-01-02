@@ -73,8 +73,7 @@ pub(crate) async fn open(
                     id,
                 },
             };
-            let connection = core.online.connection();
-            let messages = channel::Messages::of(present, place, Phone { clock, connection }).await;
+            let messages = channel::Messages::of(present, place, Phone::of(core)).await;
             Archived::open(core, contents, messages)
         }
     }

@@ -48,6 +48,8 @@ sudo bash install.sh --domain chat.example.org
 
 脚本会检查系统、内存、磁盘、时间同步、域名解析和端口；没有 Docker 时从 Docker 官方的软件源安装；生成密钥；构建本机的镜像；写好配置，启动服务，最后自检。证书由入口代理自动向 Let's Encrypt 申请和续期，第一次通常不到一分钟。
 
+启动服务以前，脚本还让这台机器发数据改用 BBR：用户的线路丢包时，图片和文件也传得快。这台机器上别的程序也跟着用它；你自己选过别的做法的，脚本不动。想用回原来的，把 `/etc/sysctl.d/60-usir.conf` 里的 `bbr` 改成 `cubic`，再重启机器，以后升级不会改回去。
+
 全新的服务器上一共约 2 分钟，看网速。
 
 第一次装好以后，脚本最后打印后台的登录链接和 5 个邀请码，都只打印这一次。链接 15 分钟内有效，只能用一次，马上在浏览器里打开就登录了[网页后台](#console)。邀请码每个能用 1 次，30 天内有效，请记下来。
@@ -527,10 +529,10 @@ sudo bash install.sh --restore <备份的文件> --backup-key <备份的密钥>
 ## 卸载 {#uninstall}
 
 ```sh
-cd /opt/usir && docker compose down
+cd /opt/usir && docker compose down -v
 ```
 
-设过每天自动备份的，再运行 `sudo systemctl disable --now usir-backup.timer && sudo rm /etc/systemd/system/usir-backup.*`。然后删除 `/opt/usir` 和 `/usr/local/bin/usir-admin`。镜像还占着约 2 GB，这台机器上没有别的东西用 Docker 的话，用 `docker system prune -a` 清掉。删除前先[备份](#backup)，把备份和备份的密钥都存到别处；没有备份，删除以后，这台服务器上的账号和社群都无法恢复。
+设过每天自动备份的，再运行 `sudo systemctl disable --now usir-backup.timer && sudo rm /etc/systemd/system/usir-backup.*`。然后删除 `/opt/usir`、`/usr/local/bin/usir-admin` 和 `/etc/sysctl.d/60-usir.conf`（重启以后，这台机器发数据回到系统原来的做法）。镜像还占着约 2 GB，这台机器上没有别的东西用 Docker 的话，用 `docker system prune -a` 清掉。删除前先[备份](#backup)，把备份和备份的密钥都存到别处；没有备份，删除以后，这台服务器上的账号和社群都无法恢复。
 
 ## 不保留 IP {#ip}
 

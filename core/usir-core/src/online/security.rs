@@ -24,7 +24,7 @@ use usir_security::provider::{Concern, DeviceIdentity, Recovery, Replacement, Se
 use usir_types::{Clock, DeviceId, Result};
 
 use super::modules::Turn;
-use super::pace::Pace;
+use super::pace::{Pace, Rounds};
 use super::present::{changes_only, together, values};
 use super::set_up::Contact;
 use super::signals::Session;
@@ -117,8 +117,9 @@ impl Online {
     /// [`Self::with`].
     pub async fn set_recovery(&self, secret: &str) -> Result<()> {
         self.with(|modules| async move {
+            let changing = modules.keys_may_change();
             let done = modules.identity.set_recovery(secret).await;
-            modules.keys_may_have_changed().await;
+            changing.end().await;
             done
         })
         .await
@@ -146,6 +147,15 @@ impl Online {
     }
 }
 
+/// What the server was asked about it.
+#[derive(Default)]
+pub(super) struct Asked {
+    /// When to ask it again.
+    pace: Pace,
+    /// This phone held the identity of the account the last time.
+    was_held: bool,
+}
+
 /// Knows how safe the account is while that is logged in.
 pub(super) struct SecurityKeeper {
     login: Login,
@@ -159,17 +169,16 @@ pub(super) struct SecurityKeeper {
     says: watch::Sender<Found>,
     /// Something may be different, says somebody who cannot wait.
     differs: Notify,
-    /// Whether the account has an identity that this phone does not hold, as
-    /// far as the server was asked. Held while this looks.
-    is_elsewhere: Mutex<Option<bool>>,
+    asked: Arc<Mutex<Asked>>,
+    /// See [`Rounds::is_elsewhere`]. Held while this looks.
+    is_elsewhere: Arc<Mutex<Option<bool>>>,
 }
 
 impl SecurityKeeper {
     pub(super) fn new(
         session: &Session,
         identity: Arc<DeviceIdentity>,
-        set_up: watch::Receiver<Option<SetUp>>,
-        contact: watch::Receiver<Contact>,
+        rounds: &Rounds,
         turn: Turn,
         work: &Work,
     ) -> Self {
@@ -177,14 +186,15 @@ impl SecurityKeeper {
             login: session.login.clone(),
             is_key_identity: is_key_identity(&session.user_id),
             identity,
-            set_up,
-            contact,
+            set_up: rounds.set_up.subscribe(),
+            contact: rounds.contact.subscribe(),
             turn,
             account: work.account.clone(),
             clock: work.clock.clone(),
             says: work.found.clone(),
             differs: Notify::new(),
-            is_elsewhere: Mutex::default(),
+            asked: rounds.security.clone(),
+            is_elsewhere: rounds.is_elsewhere.clone(),
         }
     }
 
@@ -211,8 +221,7 @@ impl SecurityKeeper {
     /// to be there and it is time to.
     pub(super) async fn keep_asking(self: Arc<Self>) {
         let (mut contact, mut set_up) = (self.contact.clone(), self.set_up.clone());
-        let mut pace = Pace::new(self.clock.now(), *contact.borrow());
-        let mut was_held = false;
+        let mut asked = self.asked.lock().await;
         loop {
             tokio::select! {
                 Ok(()) = contact.changed() => {}
@@ -224,16 +233,16 @@ impl SecurityKeeper {
             // this phone gets while it holds the identity.
             let is_held = self.login.device.crypto.held_master_key().await;
             let is_held = is_held.is_ok_and(|held| held.is_some());
-            let is_new = is_held && !was_held;
-            if now.times == 0 || !is_new && !pace.is_due(self.clock.now(), now) {
+            let is_new = is_held && !asked.was_held;
+            if now.times == 0 || !is_new && !asked.pace.is_due(self.clock.uptime(), now) {
                 continue;
             }
-            was_held = is_held;
-            let asked = self.ask().await;
-            if let Err(refusal) = &asked {
+            let answer = self.ask().await;
+            asked.was_held = is_held;
+            asked.pace.done(&answer, self.clock.uptime(), now);
+            if let Err(refusal) = &answer {
                 self.account.refused(&self.login.device_id, refusal).await;
             }
-            pace.done(&asked, self.clock.now(), now);
             self.look().await;
         }
     }

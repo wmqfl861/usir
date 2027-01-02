@@ -235,18 +235,42 @@ mod tests {
             ("name", json!("a\0b"), CardError::Shape("name")),
             ("description", json!(1), CardError::Shape("description")),
             ("description", json!("a\0"), CardError::Shape("description")),
+            (
+                "description",
+                json!("长".repeat(MAX_DESCRIPTION_CHARS + 1)),
+                CardError::Shape("description"),
+            ),
             ("avatar", json!("https://x/y"), CardError::Shape("avatar")),
             ("avatar", json!("mxc://x\0/y"), CardError::Shape("avatar")),
+            ("avatar", json!("mxc:///y"), CardError::Shape("avatar")),
+            ("avatar", json!("mxc://x/"), CardError::Shape("avatar")),
+            ("avatar", json!("mxc://x/y?z"), CardError::Shape("avatar")),
+            (
+                "avatar",
+                json!(format!("mxc://x/{}", "y".repeat(248))),
+                CardError::Shape("avatar"),
+            ),
             ("category", json!("Games"), CardError::Shape("category")),
             ("tags", json!([]), CardError::Shape("tags")),
             ("tags", json!(["a", "a"]), CardError::Shape("tags")),
             ("tags", json!(["a", "b\0"]), CardError::Shape("tags")),
+            ("tags", json!(["a", " "]), CardError::Shape("tags")),
+            (
+                "tags",
+                json!(["长".repeat(MAX_TAG_CHARS + 1)]),
+                CardError::Shape("tags"),
+            ),
             (
                 "tags",
                 json!(["a", "b", "c", "d", "e", "f"]),
                 CardError::Shape("tags"),
             ),
             ("lang", json!("chinese!"), CardError::Shape("lang")),
+            (
+                "lang",
+                json!(format!("zh{}", "-variants".repeat(4))),
+                CardError::Shape("lang"),
+            ),
             ("join_mode", json!("invite"), CardError::InviteOnly),
             ("join_mode", json!("knock"), CardError::Shape("join_mode")),
             ("member_count", json!(-1), CardError::Shape("member_count")),
@@ -261,6 +285,19 @@ mod tests {
                 "{field}"
             );
         }
+    }
+
+    #[test]
+    fn takes_the_longest_that_may_be() {
+        let mut c = card();
+        c["name"] = json!("长".repeat(MAX_NAME_CHARS));
+        c["description"] = json!("长".repeat(MAX_DESCRIPTION_CHARS));
+        c["avatar"] = json!(format!("mxc://x/{}", "y".repeat(247)));
+        c["tags"] = json!(["一", "二", "三", "四", "五"].map(|t| t.repeat(MAX_TAG_CHARS)));
+        c["lang"] = json!(format!("zh{}-abcde", "-variants".repeat(3)));
+        let read = Card::from_listing(&c, "hs1.usir.test", SPACE).expect("valid");
+        assert_eq!(read.tags.len(), MAX_TAGS);
+        assert_eq!(read.lang.len(), 35);
     }
 
     #[test]

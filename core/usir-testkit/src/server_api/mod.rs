@@ -450,6 +450,12 @@ impl FakeServer {
         self.matrix.set_reachable(reachable);
     }
 
+    /// Test control: how many requests there were so far, of those that
+    /// [`Self::set_reachable`] names.
+    pub fn requests(&self) -> u64 {
+        self.matrix.requests()
+    }
+
     /// Test control: the date of the phones is far off, so that the
     /// certificate of the server is not good for them: the requests that
     /// [`Self::set_reachable`] names fail because of that.

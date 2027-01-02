@@ -491,13 +491,15 @@ jobs:
   # WP0, with the same phones (tests/e2e/wp0/older_app.sh): they begin with an older version
   # of the core library and update one after the other, while things wait to be sent. All
   # that they showed is still there, what waited arrives, and old and new versions get on.
+  # Then one of the two servers is an older version, and is upgraded while they write
+  # (tests/e2e/wp0/older_server.sh).
   #
-  # About 45 minutes, 20 of them the walks at random; on a runner of its own, as nothing else
+  # About an hour, 20 minutes of it the walks at random; on a runner of its own, as nothing else
   # can work with servers that go away all the time.
   three-phones:
     name: three phones at random
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
@@ -560,16 +562,32 @@ jobs:
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
+      # As above each release has its turn, and until there is one it is version 19, which may
+      # give way to a later one: afterwards the newest app and the newest server have to get on
+      # with every release. The script empties the environment and prints its logs itself.
+      - name: a server that is behind (WP0)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          mapfile -t older < <(git ls-remote --refs --tags origin 'server-v*' | cut -f1)
+          [ ${#older[@]} -gt 0 ] || older=(28ac7a08be3ee4e33d0cfcc237b1ad0f28d69c27)
+          commit=${older[GITHUB_RUN_NUMBER / 2 % ${#older[@]}]}
+          git fetch --quiet --depth 1 origin "$commit"
+          tests/e2e/wp0/older_server.sh "$commit" "hs$((1 + GITHUB_RUN_NUMBER % 2))"
 
   # WP8, with hs1 and hs2 (tests/e2e/wp8/android_app.sh): two people, each with an app of
   # their own on this one emulator, sign up on the two servers, meet in communities and come
   # to a private chat.
   #
-  # About 18 minutes; on a runner of its own, as an emulator needs its processors.
+  # WP9, with hs1 and hs2 (tests/e2e/wp9/android_friend.sh): the app as users have it, which
+  # its user closes after signing up. A friend on the other server writes, and the phone tells
+  # of it.
+  #
+  # About 30 minutes; on a runner of its own, as an emulator needs its processors.
   app:
     name: the app on a real server
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
@@ -583,7 +601,17 @@ jobs:
           (cd core && rustup toolchain install && rustc -vV)
           tools/ci/install-flutter.sh
           java -version
-      # Both caches are those of mobile-build.yml, which fills them.
+      # The library for this machine is the friend's in the last test. Its cache is that of the
+      # test job of core.yml, whose build has the same features and profile. The other two are
+      # those of mobile-build.yml.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
       - uses: actions/cache/restore@v6
         with:
           path: |
@@ -608,8 +636,13 @@ jobs:
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
         run: tools/dev/ci-docker-mirror.sh
-      - name: start the dev environment
-        run: tools/dev/env.sh up
+      - name: build the core library for this machine, and start the dev environment meanwhile
+        run: |
+          tools/dev/env.sh up > "$RUNNER_TEMP/up.log" 2>&1 &
+          (cd core && cargo build --profile test --workspace --locked --features usir-matrix/devserver --lib) || built=$?
+          wait $! || started=$?
+          cat "$RUNNER_TEMP/up.log"
+          exit $(( ${built:-0} | ${started:-0} ))
       - name: start the emulator
         id: emulator
         timeout-minutes: 20
@@ -622,6 +655,10 @@ jobs:
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
         timeout-minutes: 30
         run: tests/e2e/wp8/android_app.sh emulator-5554 "$RUNNER_TEMP/two-people.log"
+      - name: a friend writes while the app is closed (WP9)
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        timeout-minutes: 30
+        run: tests/e2e/wp9/android_friend.sh emulator-5554
       # As at the end of integration.yml, where the app runs without a phone.
       - name: what the app never tells a server
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
@@ -768,7 +805,7 @@ jobs:
       # `cargo random` is all of them, and each step says by --test, --lib and the name what it
       # runs. For one crate alone cargo chooses other features of the third-party crates, and
       # compiles the Matrix SDK again.
-      CARGO_ALIAS_RANDOM: test --locked -p usir-dm -p usir-community -p usir-store -p usir-security -p usir-core
+      CARGO_ALIAS_RANDOM: test --locked -p usir-dm -p usir-community -p usir-store -p usir-security -p usir-testkit -p usir-core
     steps:
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
@@ -827,6 +864,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: core
         run: WALK_FROM=$((GITHUB_RUN_NUMBER * 100000)) WALKS=8000 cargo random --lib provider::tests::walking
+      - name: after a key is replaced (WP4)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: core
+        run: WALK_FROM=$((GITHUB_RUN_NUMBER * 100000)) WALKS=60000 cargo random --lib nothing_from_before_a_rotation_is_used
       - name: two people who change their phones (WP4)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: core

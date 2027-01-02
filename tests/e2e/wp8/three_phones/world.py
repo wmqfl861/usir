@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from lines import Line
 from phones import CoreError, Phone, eventually
 
 #: The mail of both servers ends up here (Mailpit).
@@ -40,6 +41,11 @@ class Place:
     def is_chat(self) -> bool:
         return self.community is None
 
+    @property
+    def is_for_admins(self) -> bool:
+        """Whether only those who run the community may write there."""
+        return not self.is_chat and self.writers == ("ada",)
+
 
 class World:
     """Ada and Cleo have their accounts on the same server, Ben on the other one.
@@ -49,13 +55,20 @@ class World:
     `home`, for as many walks as there are.
     """
 
-    def __init__(self, program: Path, library: Path, home: Path) -> None:
+    def __init__(
+        self, program: Path, library: Path, home: Path, *, has_lines: bool = False
+    ) -> None:
         servers = {"ada": "hs1.usir.test", "ben": "hs2.usir.test", "cleo": "hs1.usir.test"}
         self.home = home
         self.phones = {
-            name: Phone(program, library, home, name, server) for name, server in servers.items()
+            name: Phone(program, library, home, name, server, Line() if has_lines else None)
+            for name, server in servers.items()
         }
         self.places: dict[str, Place] = {}
+        #: The accounts, by who has them.
+        self.users: dict[str, str] = {}
+        #: The communities, by their kind.
+        self.communities: dict[str, str] = {}
 
     def open(self) -> None:
         kept = self.home / "world.json"
@@ -65,8 +78,10 @@ class World:
             kept.write_text(json.dumps(self._make(), indent=1))
         made = json.loads(kept.read_text())
         self.places = {place.name: place for place in self._places(made)}
+        self.communities = made["communities"]
         for phone in self.phones.values():
             eventually(f"{phone.name} is connected", lambda it=phone: is_connected(it))
+            self.users[phone.name] = phone.call("state")["user"]
 
     def close(self) -> None:
         for phone in self.phones.values():
@@ -91,16 +106,15 @@ class World:
     # Everything here is what the user does in the app, too.
 
     def _make(self) -> dict[str, Any]:
-        users = {phone.name: self._sign_up(phone) for phone in self.phones.values()}
+        users = {phone.name: sign_up(phone) for phone in self.phones.values()}
         ada, *others = self.phones.values()
         communities = {}
         for kind, mode in (("open", "open"), ("closed", "approval")):
             made = ada.call("create", name=f"three phones, {kind}", mode=mode)
             communities[kind] = made
-            link = eventually("its link", lambda it=made: _community(ada, it).get("link"))
+            link = eventually("its link", lambda it=made: community_of(ada, it).get("link"))
             for phone in others:
-                phone.call("preview", link=link)
-                phone.call("join" if mode == "open" else "apply", community=made)
+                phone.call("join" if mode == "open" else "apply", link=link)
             if mode == "approval":
                 for phone in others:
                     user = users[phone.name]
@@ -108,7 +122,7 @@ class World:
             for phone in self.phones.values():
                 eventually(
                     f"{phone.name} is in all channels of the {kind} community",
-                    lambda it=made, who=phone: len(_community(who, it).get("channels", ())) == 3,
+                    lambda it=made, who=phone: is_in(who, it),
                 )
         chats = []
         names = list(self.phones)
@@ -127,13 +141,14 @@ class World:
             )
         return {"communities": communities, "chats": chats}
 
-    @staticmethod
-    def _sign_up(phone: Phone) -> str:
-        address = f"{phone.name}-{time.time_ns()}@example.org"
-        phone.call("code", server=phone.server, address=address)
-        phone.call("log in", code=eventually("the mail with the code", lambda: _code(address)))
-        eventually("the login", lambda: is_connected(phone))
-        return phone.call("state")["user"]
+
+def sign_up(phone: Phone) -> str:
+    """Somebody new gets an account on the server of their phone. Gives their user ID."""
+    address = f"{phone.name}-{time.time_ns()}@example.org"
+    phone.call("code", server=phone.server, address=address)
+    phone.call("log in", code=eventually("the mail with the code", lambda: _code(address)))
+    eventually("the login", lambda: is_connected(phone))
+    return phone.call("state")["user"]
 
 
 def is_connected(phone: Phone) -> bool:
@@ -150,12 +165,16 @@ def _code(address: str) -> str | None:
         return re.search(r"\b\d{6}\b", json.load(answer)["Text"]).group()
 
 
-def _community(phone: Phone, community: str) -> dict[str, Any]:
-    """What `phone` shows of it, once it is a member."""
-    for one in phone.call("lists")["communities"]:
-        if one["id"] == community and one["isMember"]:
-            return one
-    return {}
+def community_of(phone: Phone, community: str) -> dict[str, Any]:
+    """What `phone` shows of it."""
+    all_of_them = phone.call("lists")["communities"]
+    return next((one for one in all_of_them if one["id"] == community), {})
+
+
+def is_in(phone: Phone, community: str) -> bool:
+    """Whether its owner is a member, and in all three channels."""
+    now = community_of(phone, community)
+    return now.get("state") == "member" and len(now["channels"]) == 3
 
 
 def _chat_with(phone: Phone, user: str) -> str | None:
