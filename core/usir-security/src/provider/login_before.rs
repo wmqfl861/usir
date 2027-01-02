@@ -10,15 +10,14 @@
 
 use futures::StreamExt as _;
 use usir_types::crypto::PrivateKeys;
-use usir_types::matrix::Device;
+use usir_types::matrix::{Device, codes as matrix_codes};
 use usir_types::{Result, UsirError};
 
 use super::DeviceIdentity;
 use super::set_up::may_work_later;
-use crate::contacts;
 
 /// How many room keys are taken at once.
-const ROOM_KEYS: usize = 256;
+pub(super) const ROOM_KEYS: usize = 256;
 
 impl DeviceIdentity {
     /// Takes the private keys of the account from `before`, with which this
@@ -32,17 +31,21 @@ impl DeviceIdentity {
     /// it has private keys that cannot be taken, such as when the server shows
     /// another identity for now.
     ///
-    /// A key identity has no need of it: its seed is on this phone and brings
-    /// all of that ([`Self::set_up`]).
+    /// The seed of a key identity brings them back as well ([`Self::set_up`]),
+    /// but only from a server that has them: `before` may not have got to
+    /// storing them there, or the server has lost them since.
     ///
     /// Fails only when it may work later.
     pub async fn take_private_keys_of(&self, before: &Device) -> Result<bool> {
         let _one = self.setting_up.lock().await;
-        if contacts::root_id(&self.session_user()?).is_some() {
-            return Ok(true);
-        }
         if self.crypto.held_master_key().await?.is_none() {
-            let Some(keys) = unless_lost(before.crypto.export_private_keys().await)? else {
+            let keys = match before.crypto.export_private_keys().await {
+                // It paused to replace the key. Nobody goes on with that there,
+                // and these are the private keys that were about to go.
+                Err(error) if error.code == matrix_codes::KEY_ROTATION_UNDER_WAY => None,
+                keys => unless_lost(keys)?,
+            };
+            let Some(keys) = keys else {
                 return Ok(true);
             };
             let has_identity = keys.cross_signing.is_some();

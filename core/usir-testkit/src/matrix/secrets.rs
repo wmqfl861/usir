@@ -1232,9 +1232,7 @@ impl Server {
 
     /// Also for a device whose login is over: it has what it had then.
     pub(super) fn export_private_keys(&self, user: &UserId, device: &DeviceId) -> Result<PrivateKeys> {
-        let account = self.accounts.get(user).ok_or_else(unknown_token)?;
-        let there = account.devices.get(device);
-        let stored = there.or_else(|| account.earlier_devices.get(device));
+        let stored = self.accounts.get(user).and_then(|account| account.stored(device));
         let stored = stored.ok_or_else(unknown_token)?;
         if stored.pause.is_some() {
             return Err(under_way());

@@ -1017,6 +1017,11 @@ impl Gap {
 }
 
 impl Account {
+    /// What the phone that is `device`, or was it, has in its stores.
+    fn stored(&self, device: &DeviceId) -> Option<&Device> {
+        self.devices.get(device).or_else(|| self.earlier_devices.get(device))
+    }
+
     /// The server shows `master_key` as the account's identity from now on.
     /// It has signed no device yet, and the devices that hold the private
     /// keys of another one drop them, as matrix-sdk does once it sees that.
@@ -4725,9 +4730,9 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
+        let (user, device) = self.stored_me()?;
         let server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        let device = server.account(&me)?.devices.get(&device);
+        let device = server.accounts.get(&user).and_then(|account| account.stored(&device));
         Ok(device.and_then(|device| device.held_identities.last().cloned()))
     }
 
