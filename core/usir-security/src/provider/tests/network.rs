@@ -27,6 +27,7 @@ use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::platform::MemorySecretStore;
 use usir_testkit::server_api::FakeServerApi;
+use usir_types::archive::codes as archive_codes;
 use usir_types::archive::{
     ArchiveChange, ArchiveRow, ConversationRecord, FileReader, FileRecord, FileSpace, FileWriter, Imported,
     MessageRecord, Mutation, Window,
@@ -99,6 +100,8 @@ struct Inner {
     /// The request whose next answer gets lost, and whether the server does
     /// what it asks for.
     breaks_at: Option<(&'static str, bool)>,
+    /// The request for whose next answer the phone has no space.
+    full_at: Option<&'static str>,
     /// No request gets an answer, and the server hears of none.
     is_offline: bool,
     /// How many more times a phone writes something down before it cannot, and
@@ -249,6 +252,11 @@ impl Network {
         self.lock().breaks_at = Some((request, heard));
     }
 
+    /// The phone has no space for what the next `request` brings.
+    pub(super) fn fill_at(&self, request: &'static str) {
+        self.lock().full_at = Some(request);
+    }
+
     /// Whether the connection still is to break.
     pub(super) fn is_whole(&self) -> bool {
         self.lock().breaks.is_some()
@@ -285,6 +293,10 @@ impl Network {
         let broken = {
             let mut inner = self.lock();
             inner.requests.push(name);
+            if inner.full_at.take_if(|request| *request == name).is_some() {
+                let (kind, code) = (ErrorKind::Conflict, archive_codes::STORAGE_FULL);
+                return Err(UsirError::new(kind, code, "no space for the answer"));
+            }
             let broken = fails_now(&mut inner.breaks);
             let broken_here = inner.breaks_at.take_if(|(request, _)| *request == name);
             let broken = broken.or(broken_here.map(|(_, heard)| heard));
