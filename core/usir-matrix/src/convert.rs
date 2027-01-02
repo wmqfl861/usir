@@ -5,6 +5,8 @@
 //! Events are passed on as JSON. A sync gives the latest few events of each
 //! room as its timeline; the state changes older than those are in the state
 //! section, and are passed on as [`SyncItem::State`] ahead of the timeline.
+//! That section also says which changes of the timeline are in effect
+//! ([`what_is_in_effect`]).
 //! To-device messages of Matrix's own types (`m.*`: room keys, key requests,
 //! verification, secrets) are the SDK's business and never passed on.
 //! Unencrypted ones are passed on only for the types in
@@ -12,7 +14,7 @@
 //!
 //! [`PLAIN_TO_DEVICE_TYPES`]: usir_types::matrix::PLAIN_TO_DEVICE_TYPES
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use matrix_sdk::deserialized_responses::{
     AlgorithmInfo, EncryptionInfo, ProcessedToDeviceEvent, TimelineEvent, TimelineEventKind,
@@ -86,10 +88,10 @@ pub(crate) fn sync_items(
         let all_members = followed.contains(room_id);
         let to = since.filter(|_| all_members);
         items.extend(gap_item(room_id, &joined.timeline, to, &response.next_batch));
-        let timeline = &joined.timeline.events;
-        let (before, after) = state_items(own_user, room_id, &joined.state, timeline, all_members);
+        let timeline = what_is_in_effect(&joined.timeline.events, &joined.state);
+        let (before, after) = state_items(own_user, room_id, &joined.state, &timeline, all_members);
         items.extend(before);
-        items.extend(timeline_items(room_id, timeline, senders));
+        items.extend(timeline_items(room_id, &timeline, senders));
         items.extend(after);
         for raw in &joined.account_data {
             let Ok(event) = raw.deserialize_as_unchecked::<Value>() else {
@@ -110,10 +112,10 @@ pub(crate) fn sync_items(
         let all_members = followed.contains(room_id);
         let to = since.filter(|_| all_members);
         items.extend(gap_item(room_id, &left.timeline, to, &response.next_batch));
-        let timeline = &left.timeline.events;
-        let (before, after) = state_items(own_user, room_id, &left.state, timeline, all_members);
+        let timeline = what_is_in_effect(&left.timeline.events, &left.state);
+        let (before, after) = state_items(own_user, room_id, &left.state, &timeline, all_members);
         items.extend(before);
-        items.extend(timeline_items(room_id, timeline, senders));
+        items.extend(timeline_items(room_id, &timeline, senders));
         items.extend(after);
     }
 
@@ -166,26 +168,73 @@ fn gap_item(room_id: &OwnedRoomId, timeline: &Timeline, to: Option<&str>, end: &
     })
 }
 
+/// The events of `timeline` but for changes of the state that are not in effect
+/// at its end, as far as `state` tells, and that none follows there which is
+/// ([`SyncItem::Timeline`]). While nobody of a server is in a room, it hears of
+/// nothing there. Once somebody joins it gets the state, and it may get what
+/// was changed on the way to that only then, one change after the other.
+///
+/// Member events all stay: of those the section has only some.
+fn what_is_in_effect<'a>(timeline: &'a [TimelineEvent], state: &State) -> Vec<&'a TimelineEvent> {
+    let State::After(state) = state else {
+        return timeline.iter().collect();
+    };
+    let in_effect: HashSet<Change> = state.iter().filter_map(Change::of).collect();
+    // Of these the one in effect is there, or comes later.
+    let mut settled = HashSet::new();
+    let mut events: Vec<_> = timeline.iter().rev().collect();
+    events.retain(|event| match Change::of(event.raw()) {
+        Some(change) if change.event_type != MEMBER => {
+            let is_in_effect = in_effect.contains(&change);
+            let of = (change.event_type, change.state_key);
+            settled.contains(&of) || (is_in_effect && settled.insert(of))
+        }
+        _ => true,
+    });
+    events.reverse();
+    events
+}
+
+/// The type of the events that say who is in a room.
+const MEMBER: &str = "m.room.member";
+
+/// Which state event it is, and of what.
+#[derive(PartialEq, Eq, Hash)]
+struct Change {
+    event_type: String,
+    state_key: String,
+    event_id: Option<String>,
+}
+
+impl Change {
+    /// `None` when `event` is no state event.
+    fn of<T>(event: &Raw<T>) -> Option<Self> {
+        let field = |name| event.get_field::<String>(name).ok().flatten();
+        Some(Self {
+            event_type: field("type")?,
+            state_key: field("state_key")?,
+            event_id: field("event_id"),
+        })
+    }
+}
+
 /// The state section of a room, unless `all_members` without the member
-/// events of other accounts: what the timeline has no event of, to go before
-/// it, and what is the state although the timeline ends with another event of
-/// the same type and state key, to go after it. Of two changes at the same
-/// time the servers keep one, and the other can be the later one in the
-/// timeline.
+/// events of other accounts: what `timeline` has no event of, to go before
+/// it, and what is the state although it ends with another event of the same
+/// type and state key, to go after it. That can be so with members
+/// ([`what_is_in_effect`]).
 fn state_items(
     own_user: &str,
     room_id: &OwnedRoomId,
     state: &State,
-    timeline: &[TimelineEvent],
+    timeline: &[&TimelineEvent],
     all_members: bool,
 ) -> (Vec<SyncItem>, Vec<SyncItem>) {
     // The last event of each type and state key.
     let in_timeline: HashMap<(String, String), Option<String>> = timeline
         .iter()
-        .filter_map(|event| {
-            let field = |name| event.raw().get_field::<String>(name).ok().flatten();
-            Some(((field("type")?, field("state_key")?), field("event_id")))
-        })
+        .filter_map(|event| Change::of(event.raw()))
+        .map(|change| ((change.event_type, change.state_key), change.event_id))
         .collect();
     let room = RoomId::new(room_id.as_str());
     let (events, at_the_end) = match state {
@@ -201,7 +250,7 @@ fn state_items(
         let Some((event, state_key)) = event.and_then(|event| event.state_key.clone().map(|key| (event, key))) else {
             continue;
         };
-        if !all_members && event.event_type == "m.room.member" && state_key != own_user {
+        if !all_members && event.event_type == MEMBER && state_key != own_user {
             continue;
         }
         match in_timeline.get(&(event.event_type.clone(), state_key)) {
@@ -217,7 +266,7 @@ fn state_items(
 
 fn timeline_items(
     room_id: &OwnedRoomId,
-    events: &[TimelineEvent],
+    events: &[&TimelineEvent],
     senders: &Senders,
 ) -> impl Iterator<Item = SyncItem> {
     let events = events.iter().filter(|event| !is_deleted(event));
@@ -716,54 +765,98 @@ mod tests {
         );
     }
 
+    /// What is left of a timeline, and of the state that comes with it, in a
+    /// room that the account is in or has left.
+    fn of_room(joined: bool, timeline_events: &[Value], state: State) -> Vec<String> {
+        let room = owned_room_id!("!a:hs1.usir.test");
+        let timeline = timeline(timeline_events.to_vec());
+        let mut response = SyncResponse::default();
+        if joined {
+            let update = JoinedRoomUpdate {
+                timeline,
+                state,
+                ..Default::default()
+            };
+            response.rooms.joined.insert(room.clone(), update);
+        } else {
+            let update = LeftRoomUpdate {
+                timeline,
+                state,
+                ..Default::default()
+            };
+            response.rooms.left.insert(room.clone(), update);
+        }
+        labels(&sync_items(
+            OWN,
+            &response,
+            &BTreeSet::from([room]),
+            None,
+            &Senders::default(),
+        ))
+    }
+
     /// Two people changed the topic at the same time: the servers kept the
-    /// one of $1, and the other arrived later.
+    /// one of $2, and the other arrived later. Before that it was $1.
     #[test]
     fn the_state_at_the_end_of_the_timeline_is_the_last_word() {
-        let room = owned_room_id!("!a:hs1.usir.test");
-        let of_sync = |joined: bool, state: State| {
-            let timeline = timeline(vec![
-                sent("$1", "m.room.topic", Some("")),
-                sent("$2", "m.room.topic", Some("")),
-                sent("$3", "m.room.name", Some("")),
-            ]);
-            let mut response = SyncResponse::default();
-            if joined {
-                let update = JoinedRoomUpdate {
-                    timeline,
-                    state,
-                    ..Default::default()
-                };
-                response.rooms.joined.insert(room.clone(), update);
-            } else {
-                let update = LeftRoomUpdate {
-                    timeline,
-                    state,
-                    ..Default::default()
-                };
-                response.rooms.left.insert(room.clone(), update);
-            }
-            let followed = BTreeSet::from([room.clone()]);
-            labels(&sync_items(OWN, &response, &followed, None, &Senders::default()))
-        };
+        let carol = Some("@carol:hs1.usir.test");
+        let timeline = [
+            sent("$1", "m.room.topic", Some("")),
+            sent("$2", "m.room.topic", Some("")),
+            sent("$3", "m.room.topic", Some("")),
+            sent("$4", "m.room.member", carol),
+            sent("$5", "m.room.member", carol),
+            sent("$6", "m.room.name", Some("")),
+        ];
         let section = || {
             let events = [
-                sent("$1", "m.room.topic", Some("")),
-                sent("$3", "m.room.name", Some("")),
-                sent("$4", "m.room.avatar", Some("")),
+                sent("$2", "m.room.topic", Some("")),
+                sent("$4", "m.room.member", carol),
+                sent("$6", "m.room.name", Some("")),
+                sent("$7", "m.room.avatar", Some("")),
             ];
             events.into_iter().map(raw).collect()
         };
-        let timeline = ["timeline $1", "timeline $2", "timeline $3"];
         for joined in [true, false] {
-            let at_the_end = of_sync(joined, State::After(section()));
-            assert_eq!(at_the_end[0], "state $4");
-            assert_eq!(at_the_end[1..4], timeline);
-            assert_eq!(at_the_end[4..], ["state $1"]);
+            let at_the_end = of_room(joined, &timeline, State::After(section()));
+            let members = ["timeline $4", "timeline $5"];
+            assert_eq!(at_the_end[..3], ["state $7", "timeline $1", "timeline $2"]);
+            assert_eq!(at_the_end[3..5], members);
+            assert_eq!(
+                at_the_end[5..],
+                ["timeline $6", "state $4"],
+                "of members the last word comes at the end"
+            );
             // What was the state before the timeline is out of date.
-            let at_the_start = of_sync(joined, State::Before(section()));
-            assert_eq!(at_the_start[0], "state $4");
-            assert_eq!(at_the_start[1..], timeline);
+            let at_the_start = of_room(joined, &timeline, State::Before(section()));
+            assert_eq!(at_the_start[0], "state $7");
+            assert_eq!(at_the_start[1..], [1, 2, 3, 4, 5, 6].map(|n| format!("timeline ${n}")));
+        }
+    }
+
+    /// The account came into the room, and its server got what was changed
+    /// while none of its accounts was there only after that, one by one. What
+    /// is in effect had come with the join, or comes now.
+    #[test]
+    fn what_was_changed_long_ago_is_no_change() {
+        let timeline = [
+            sent("$1", "m.room.topic", Some("")),
+            sent("$2", "m.room.message", None),
+            sent("$3", "m.room.topic", Some("of something else")),
+            sent("$4", "m.room.topic", Some("")),
+            sent("$5", "m.room.member", Some("@carol:hs1.usir.test")),
+            sent("$6", "m.room.member", Some(OWN)),
+        ];
+        let others = ["timeline $2", "timeline $5", "timeline $6"];
+        for joined in [true, false] {
+            let all = of_room(joined, &timeline, State::Before(Vec::new()));
+            assert_eq!(all, [1, 2, 3, 4, 5, 6].map(|n| format!("timeline ${n}")));
+            let known = of_room(joined, &timeline, State::After(Vec::new()));
+            assert_eq!(known, others);
+            let now = State::After(vec![raw(sent("$7", "m.room.topic", Some("")))]);
+            let new = of_room(joined, &timeline, now);
+            assert_eq!(new[0], "state $7");
+            assert_eq!(new[1..], others);
         }
     }
 

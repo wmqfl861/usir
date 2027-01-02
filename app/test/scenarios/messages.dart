@@ -263,6 +263,8 @@ Future<void> pickPicture(WidgetTester tester) async {
 }
 
 Future<void> _pick(WidgetTester tester, Finder bubble) async {
+  // Its page may still be on its way: on an iPhone it comes in from the side.
+  await tester.pumpAndSettle();
   // All of its row takes the tap there.
   await tester.tapAt(tester.getCenter(bubble));
   await tester.pumpAndSettle();
