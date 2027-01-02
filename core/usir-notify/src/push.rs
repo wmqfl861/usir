@@ -28,9 +28,7 @@ use tokio::sync::watch;
 use usir_core::account::{Account, Login, Phase, State};
 use usir_types::constants::{APP_ID, PUSH_GATEWAY_URL, PUSH_SERVICES};
 use usir_types::push::{Pusher, codes};
-use usir_types::{
-    Clock, Connectivity, DeviceId, ErrorKind, NetworkState, Pushers, Result, SecretStore, Timestamp, UsirError,
-};
+use usir_types::{Clock, Connectivity, DeviceId, ErrorKind, NetworkState, Pushers, Result, SecretStore, UsirError};
 
 use crate::webpush::PushKeys;
 
@@ -372,7 +370,7 @@ impl Work {
                 self.shared.show_registered(false);
             }
             let wait = self.tell(&state).await;
-            let due = wait.map(|wait| self.clock.now().saturating_add(wait));
+            let due = wait.map(|wait| self.clock.uptime().saturating_add(wait));
             loop {
                 let mut wait = pin!(wait_until(&*self.clock, due).fuse());
                 select_biased! {
@@ -456,10 +454,11 @@ fn changes(states: watch::Receiver<State>) -> impl Stream<Item = ()> {
     })
 }
 
-/// Waits until `due`, for ever without one.
-async fn wait_until(clock: &dyn Clock, due: Option<Timestamp>) {
+/// Waits until the phone has been running for `due`, for ever without one. The
+/// time of day is nothing to go by: the user can set it meanwhile.
+async fn wait_until(clock: &dyn Clock, due: Option<Duration>) {
     match due {
-        Some(due) => clock.sleep(due.saturating_duration_since(clock.now())).await,
+        Some(due) => clock.sleep(due.saturating_sub(clock.uptime())).await,
         None => pending().await,
     }
 }

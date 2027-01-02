@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::slice;
 
 use usir_community::Change;
+use usir_testkit::clock::PhoneClock;
 use usir_types::matrix::StateEvent;
 use usir_types::push::PushRuleKind;
 use usir_types::{Archive, CommunityRef, ConversationId, ErrorKind, JoinMode, MatrixGateway, RoomId, error};
@@ -176,6 +177,28 @@ async fn the_server_hears_of_it_when_it_is_there() {
     let ((), _) = takes(&world, SECOND, world.clock.sleep(Duration::from_secs(120))).await;
     quiet.is(Some(Quiet::All)).await;
     assert_eq!(server.push_rule_changes_of(&user), changes);
+}
+
+/// The user has set the clock a day ahead, and sets it right, as the app
+/// tells them to, while the server does not know yet.
+#[tokio::test]
+async fn a_clock_that_is_set_right_does_not_keep_it_from_the_server() {
+    let world = World::new();
+    let clock = PhoneClock::new(Arc::new(world.clock.clone()));
+    clock.set_ahead(24 * 60);
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up_with(Arc::new(clock.clone()), &world, BOB).await;
+    let chat = start_chat(&alice, &bob).await;
+    world.server.set_reachable(false);
+    bob.host.set_network(NetworkState::Cellular);
+    bob.shows(Connection::ServerUnreachable).await;
+    bob.online.mute_chat(&chat, true).await.unwrap();
+    takes(&world, SECOND, world.clock.sleep(Duration::from_secs(30))).await;
+
+    clock.set_ahead(0);
+    world.server.set_reachable(true);
+    bob.host.set_network(NetworkState::Wifi);
+    bob.has_told(&world, &[room_of(&chat)], Quiet::All).await;
 }
 
 /// All channels are as quiet as their community, whenever they come.

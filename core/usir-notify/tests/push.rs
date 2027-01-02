@@ -18,7 +18,7 @@ use tokio::sync::watch;
 use usir_core::account::{Account, LoginIdentity, Parts, Phase};
 use usir_notify::push::{Gateway, PushState, PushTarget, PushWay, Registration, keep, pusher};
 use usir_notify::webpush::PushKeys;
-use usir_testkit::clock::ManualClock;
+use usir_testkit::clock::{ManualClock, PhoneClock};
 use usir_testkit::matrix::conformance::{MatrixHarness, TestAccount};
 use usir_testkit::matrix::{FakeDevices, FakeMatrix, FakeMatrixHarness};
 use usir_testkit::platform::{ManualConnectivity, MemorySecretStore, SeededRng};
@@ -251,6 +251,8 @@ struct App {
     matrix: FakeMatrix,
     server: FakeServer,
     clock: ManualClock,
+    /// What the phone shows, for the registration.
+    shown: PhoneClock,
     network: ManualConnectivity,
     connection: Arc<Connection>,
     secrets: Arc<MemorySecretStore>,
@@ -292,11 +294,12 @@ impl App {
         let account = runtime.block_on(Account::open(parts)).unwrap();
 
         let network = ManualConnectivity::default();
+        let shown = PhoneClock::new(Arc::new(clock.clone()));
         let (registration, work) = Registration::new(
             Gateway::default(),
             account.clone(),
             secrets.clone(),
-            Arc::new(clock.clone()),
+            Arc::new(shown.clone()),
             &network,
         );
         let ended = Arc::<Mutex<bool>>::default();
@@ -311,6 +314,7 @@ impl App {
             matrix,
             server,
             clock,
+            shown,
             network,
             connection,
             secrets,
@@ -477,6 +481,17 @@ fn registrations_that_went_missing_come_back() {
     app.pool.run_until_stalled();
     assert_eq!(app.registered().len(), 1);
     assert!(!app.states.has_changed().unwrap(), "it is the same all along");
+
+    // Also when the user sets the clock right meanwhile.
+    app.shown.set_ahead(24 * 60);
+    app.set_target(Some(apple(b"token", false)));
+    app.pool.run_until_stalled();
+    lose(&app);
+    app.shown.set_ahead(0);
+    app.network.set(NetworkState::Cellular);
+    app.pool.run_until_stalled();
+    app.pass(24 * 3600);
+    assert_eq!(app.registered().len(), 1);
 }
 
 #[test]
