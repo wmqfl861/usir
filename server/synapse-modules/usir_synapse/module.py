@@ -42,6 +42,7 @@ from usir_synapse.common.context import ModuleContext, UsirConfig, build_context
 from usir_synapse.common.lost_rooms import LostRooms
 from usir_synapse.common.migrations import migrate, package_migrations
 from usir_synapse.common.older_messages import OlderMessages
+from usir_synapse.common.reconnect import Reconnect
 from usir_synapse.common.remote_files import RemoteFiles
 from usir_synapse.common.service import HttpSender, set_up_service_account
 from usir_synapse.common.state import StateStore
@@ -74,6 +75,8 @@ class UsirModule:
         forget_visits(self.ctx)
         self._wakeups = Wakeups(self.ctx)
         self._wakeups.install()
+        self._reconnect = Reconnect(self.ctx)
+        self._reconnect.install()
         self._older_messages = OlderMessages(self.ctx)
         self._older_messages.install()
         self._remote_files = RemoteFiles(self.ctx)
@@ -117,6 +120,7 @@ class UsirModule:
             ctx.gate.open(failed=True)
             return False
         ctx.gate.open()
+        self._reconnect.start()
         names = ", ".join(name for name, _, _ in self._subpackages) or "common only"
         logger.info("usir_synapse started: %s", names)
         return True
