@@ -194,7 +194,9 @@ tap_below Notifications
 tap_below 'Who wrote, and how the message begins'
 close
 hears 'tell the chat can you read this' "${told[@]}" "Robin||can you read this|$(number 1)"
-hears 'tell the channel and this' "$channel|Robin: and this|$(number 3)" "${told[1]}" \
+# The app has the three from before by now, and counts them all as unread, also the one that
+# mentioned the user.
+hears 'tell the channel and this' "$channel|Robin: and this|$(number 4)" "${told[1]}" \
   "Robin||can you read this|$(number 1)"
 
 echo '== a chat that the user has muted'
@@ -204,7 +206,7 @@ tap_corner
 tap_below Mute
 close
 friend tell the chat nobody hears this >/dev/null
-hears 'tell the channel the last one' "$channel|Robin: the last one|$(number 4)" "${told[1]}"
+hears 'tell the channel the last one' "$channel|Robin: the last one|$(number 5)" "${told[1]}"
 
 [ "$(crashes)" = "$crashed_before" ] || {
   crash_log | tail -n 60 >&2
