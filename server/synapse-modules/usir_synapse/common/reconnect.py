@@ -14,9 +14,11 @@ server takes, to each server that has somebody in a room with somebody of this o
 who is invited to such a room or has applied for it (``common.withdrawals``), or an answer for
 somebody of this one who is invited to a room there or has applied for one
 
-* soon after every start, and
+* soon after every start,
 * once it was cut off from the others and is not any more. To find that out it says hello to one
-  of them every few minutes, and if three do not answer, every minute until one does.
+  of them every few minutes, and if three do not answer, every minute until one does, and
+* once its database was away or could not store what they sent (``common.unstored``), and that
+  is over for a minute. Whoever sent something meanwhile was refused.
 
 What was written here right before it stopped goes out as well. Synapse looks for that only when
 somebody writes something else.
@@ -127,6 +129,10 @@ class _Insistent:
         return await self._client.get_json(*args, **{**options, "ignore_backoff": True})
 
 
+def _say_something(txn: Any) -> None:
+    txn.execute("SELECT 1")
+
+
 def server_that_answers(event: Any) -> str | None:
     """That of whoever invited somebody of this server to a room or, for an application, that of
     whoever created the room, where it went. The second is only what another server says, unsigned
@@ -153,6 +159,8 @@ class Reconnect:
         self._in_turn: deque[str] = deque()
         #: When somebody is asked next.
         self._next_ts = 0
+        #: The database failed since the last look, or at that one.
+        self._failed, self._failing = False, False
 
     def install(self) -> None:
         if not hasattr(self._hs, "should_send_federation"):
@@ -208,8 +216,30 @@ class Reconnect:
             return None
         return rows[0][0] - 1
 
+    def database_failed(self) -> None:
+        """It could not store what another server sent."""
+        self._failed = True
+
+    async def _database_works(self) -> bool:
+        """It did since the last look, and does now."""
+        failed, self._failed = self._failed, False
+        try:
+            await self._ctx.api.run_db_interaction("usir_common_works", _say_something)
+        except Exception as e:  # Synapse's own work will fail as well, and say more
+            logger.info("the database is away: %s", type(e).__name__)
+            return False
+        return not failed
+
     async def look(self) -> None:
-        """Every ``LOOK_MS``: is this server cut off from the others, or not any more?"""
+        """Every ``LOOK_MS``: is this server cut off from the others, or not any more? And did its
+        database fail, and works again?"""
+        if not await self._database_works():
+            self._failing = True
+            return
+        if self._failing:
+            await self.greet_all()
+            self._failing = False
+            return
         now = self._ctx.clock_ms()
         if now < self._next_ts:
             return

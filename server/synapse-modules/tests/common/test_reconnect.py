@@ -202,6 +202,7 @@ class World:
         module = UsirModule(config, self.api, http=FakeAdminApi(self.api))  # type: ignore[arg-type]
         module.ctx.policy.install(self.policy, owner="test")
         resolve(module.started)
+        self.reconnect = module._reconnect
         return module
 
     def goes_on(self, minutes: int) -> None:
@@ -343,6 +344,38 @@ def test_once_it_is_not_cut_off_any_more_all_of_them_are_greeted(world: World) -
     assert len(greeted) <= 5  # first one that answers, then all
     world.goes_on(ASK_MS // LOOK_MS - 1)
     assert world.client.since() == [HS3]  # again, after a minute
+
+
+def test_once_the_database_works_again_all_of_them_are_greeted(world: World) -> None:
+    started(world)
+    world.client.since()
+    for _ in range(3):  # it is full, and now and then somebody sends something
+        world.reconnect.database_failed()
+        world.goes_on(1)
+    assert world.client.since() == []
+    world.goes_on(1)
+    assert world.client.since() == [HS2, HS3, HS4]
+    world.goes_on(4)
+    assert world.client.since() == []
+    world.goes_on(1)
+    assert world.client.since() == [HS2]  # as if nothing had happened
+
+
+def test_while_the_database_is_away_nobody_is_greeted(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started(world)
+    world.client.since()
+
+    async def no_database(name: str, function: Any, *args: Any) -> Any:
+        raise OSError("connection refused")
+
+    with monkeypatch.context() as away:
+        away.setattr(world.api, "run_db_interaction", no_database)
+        world.goes_on(20)
+        assert world.client.since() == []
+    world.goes_on(1)
+    assert world.client.since() == [HS2, HS3, HS4]
 
 
 def test_one_server_that_is_down_does_not_mean_that_this_one_is_cut_off(world: World) -> None:
