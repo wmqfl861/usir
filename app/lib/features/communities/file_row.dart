@@ -131,6 +131,7 @@ String? hiddenFileText(BuildContext context, MessageContent content) {
   return switch (content) {
     MessageContent_Unreadable(:final reason) => switch (reason) {
       UnreadableReason.keyMissing => texts.communitiesFilesKeyMissing,
+      UnreadableReason.notThereYet => texts.communitiesFilesNotThereYet,
       UnreadableReason.damaged => texts.communitiesFilesDamaged,
     },
     MessageContent_Unvouched(:final reason) => switch (reason) {

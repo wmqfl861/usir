@@ -176,6 +176,10 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationKeyMissing => '这条消息的密钥还没有到，到了会自动显示';
 
   @override
+  String get conversationNotThereYet =>
+      '发这条消息时，你还没有进来或者刚进来，或者还没有在这台手机上登录，所以读不出来。一直这样的话，可以请对方再发一次';
+
+  @override
   String get conversationDamaged => '这条消息损坏了，读不出来';
 
   @override

@@ -1284,6 +1284,14 @@ enum UnreadableReason {
   /// opens.
   keyMissing,
 
+  /// Its key is not here, and may never come: this device was not in the
+  /// channel yet when it was sent, as the user had not joined or not logged
+  /// in on it, or had been there for less than a minute, of which the phone
+  /// that sent it may not have heard. They would have to send it again.
+  /// Should the key come nevertheless, such as with the history that an admin
+  /// hands over, the message opens. Only in encrypted channels.
+  notThereYet,
+
   /// It is damaged, or does not follow the format.
   damaged,
 }
