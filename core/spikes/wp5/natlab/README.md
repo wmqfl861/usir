@@ -116,7 +116,7 @@ sudo unshare --mount --net bash -c 'mount --make-rprivate / && mount -t tmpfs tm
 | `tunnel-N` | 断网 N 秒，系统告诉 App |
 | `dead-N` | 断网 N 秒，系统没有察觉 |
 
-结果在 `chats.jsonl`，一条消息一行：`from` 谁写的，`at_ms` 开始以后多久写的，`took_ms` 过了多久显示在对方手机上（没有到是 `null`），`paths` 走了哪些路（`direct`、`relay`、`server`）。发生的事和每台手机的小结也各一行。`summarize.py` 把它们列成表。
+结果在 `chats.jsonl`，一条消息一行：`from` 谁写的，`at_ms` 开始以后多久写的，`took_ms` 过了多久显示在对方手机上（没有到是 `null`），`paths` 走了哪些路（`direct`、`relayed`、`server`）。发生的事和每台手机的小结也各一行。`summarize.py` 把它们列成表。
 
 ## 搭的时候碰到的三件事
 

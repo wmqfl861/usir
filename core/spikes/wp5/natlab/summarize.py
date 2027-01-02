@@ -107,8 +107,9 @@ CHATS: dict[str, Callable[[Records], str]] = {
     "最慢": lambda records: slowest(took(records)),
     "超过 3 秒": lambda records: str(sum(t > 3000 for t in took(records))),
     "只经直连": lambda records: came(records, "direct"),
-    "只经中继": lambda records: came(records, "relay"),
+    "只经中继": lambda records: came(records, "relayed"),
     "只经服务器": lambda records: came(records, "server"),
+    "不止一条路": lambda records: str(sum(len(r["paths"]) > 1 for r in records)),
 }
 
 
