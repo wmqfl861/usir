@@ -64,7 +64,8 @@ class DirectoryLocalizationsZh extends DirectoryLocalizations {
   String get directoryGoOn => '继续找';
 
   @override
-  String get directoryUnavailable => '社群目录现在连不上，过一会儿再试。';
+  String get directoryUnavailable =>
+      '现在用不了社群目录。可能是暂时连不上，也可能是你的服务器没有连接目录。有社群的链接，可以粘贴到上面打开。';
 
   @override
   String get directoryTags => '标签';

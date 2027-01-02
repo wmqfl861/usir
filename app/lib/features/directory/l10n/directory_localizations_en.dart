@@ -67,7 +67,7 @@ class DirectoryLocalizationsEn extends DirectoryLocalizations {
 
   @override
   String get directoryUnavailable =>
-      'The directory of communities cannot be reached now. Try again later.';
+      'The directory of communities cannot be used now. It may be out of reach for a moment, or your server may not have one. If you have a community’s link, paste it above.';
 
   @override
   String get directoryTags => 'Tags';
