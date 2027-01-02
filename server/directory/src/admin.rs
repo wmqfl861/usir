@@ -558,9 +558,10 @@ fn is_operator_message(text: &str) -> bool {
 
 type ListingPath = Result<Path<(String, String)>, PathRejection>;
 
-/// The server name and the space ID in the path; malformed ones are those of no community.
+/// The server name and the space ID in the path; malformed ones are those of no community,
+/// and so is a path that is not UTF-8.
 fn listing_in(path: ListingPath) -> Result<(String, String), ApiError> {
-    let Path((server_name, space_id)) = path?;
+    let Path((server_name, space_id)) = path.map_err(|_| no_such_community())?;
     if ids::is_server_name(&server_name) && ids::is_hashed_room_id(&space_id) {
         Ok((server_name, space_id))
     } else {

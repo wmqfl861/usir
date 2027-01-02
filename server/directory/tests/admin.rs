@@ -1690,21 +1690,23 @@ async fn paths_and_queries_that_cannot_be_read_get_a_matrix_error() {
         ("GET", "/admin/v1/reports/%FF".into(), None),
         ("PUT", "/admin/v1/reports/%FF".into(), Some(open)),
         ("GET", "/admin/v1/actions?target=a&target=b".into(), None),
-        (
-            "GET",
-            format!("/admin/v1/listings/%ED%A0%BC/{}", listed.id),
-            None,
-        ),
-        (
-            "PATCH",
-            format!("/admin/v1/listings/%ED%A0%BC/{}", listed.id),
-            Some(down),
-        ),
     ] {
         let path: String = path;
         let (status, answer) = dir.admin(method, &path, body).await;
         assert_eq!(status, 400, "{path}");
         assert_eq!(answer["errcode"], "M_INVALID_PARAM", "{path}");
+        assert!(answer["error"].is_string(), "{path}");
+    }
+    // Of a community, what the contract says of a malformed server name or space ID.
+    for (method, path, body) in [
+        ("GET", format!("%ED%A0%BC/{}", listed.id), None),
+        ("GET", format!("{HS1}/%ED%A0%BC"), None),
+        ("PATCH", format!("%ED%A0%BC/{}", listed.id), Some(down)),
+    ] {
+        let path = format!("/admin/v1/listings/{path}");
+        let (status, answer) = dir.admin(method, &path, body).await;
+        assert_eq!(status, 404, "{path}");
+        assert_eq!(answer["errcode"], "USIR_DIRECTORY_NOT_LISTED", "{path}");
         assert!(answer["error"].is_string(), "{path}");
     }
     dir.finish().await;
