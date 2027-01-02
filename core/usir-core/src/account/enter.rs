@@ -42,7 +42,7 @@ impl Pass {
 struct Entered {
     entry: Entry,
     state: State,
-    /// Whether the server said if another phone has the account.
+    /// Whether another phone has the account, as far as the server has said.
     knows_others: bool,
 }
 
@@ -239,11 +239,9 @@ impl Inner {
             false => Some(vec![login.device_id.clone()]),
         };
         let is_alone = listed.as_ref().map(|listed| login.is_alone(listed, &file.devices));
-        match (is_alone, &listed) {
-            (Some(true), Some(listed)) => entry.check_before(listed, &file.devices),
-            (Some(false), _) => entry.before.clear(),
-            // Whoever finds that out sees to it.
-            _ => {}
+        // Otherwise whoever finds that out sees to it.
+        if let (Some(listed), Some(is_alone)) = (&listed, is_alone) {
+            entry.check_before(listed, is_alone, &file.devices);
         }
         if pending && is_alone == Some(true) {
             // The server counts on an earlier login of this phone.
@@ -283,7 +281,7 @@ impl Inner {
         Ok(Entered {
             entry,
             state,
-            knows_others: is_alone.is_some(),
+            knows_others: is_alone == Some(false),
         })
     }
 }

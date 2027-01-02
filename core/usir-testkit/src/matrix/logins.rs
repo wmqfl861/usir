@@ -4,6 +4,7 @@
 //! that the U社 server modules have a say in. For `crate::server_api`,
 //! which decides it as they do.
 
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use usir_types::ErrorParams;
@@ -38,6 +39,8 @@ pub(super) struct Network {
     wrong_date: bool,
     /// How many requests get their answer before one does not.
     lose_answer_after: Option<u32>,
+    /// How many get theirs before the server is gone.
+    down_after: Option<u32>,
     pub(super) slow_to_log_in: bool,
 }
 
@@ -59,6 +62,10 @@ impl Network {
             return Err(UsirError::network("the answer was lost"));
         }
         self.lose_answer_after = left.map(|left| left - 1);
+        self.down_after = self.down_after.map(|left| left - 1);
+        if self.down_after == Some(0) {
+            (self.down, self.down_after) = (true, None);
+        }
         Ok(())
     }
 }
@@ -209,6 +216,11 @@ impl FakeMatrix {
     /// See [`crate::server_api::FakeServer::lose_answer_after`].
     pub(crate) fn lose_answer_after(&self, answered: u32) {
         self.lock().network.lose_answer_after = Some(answered);
+    }
+
+    /// See [`crate::server_api::FakeServer::set_unreachable_after`].
+    pub(crate) fn set_unreachable_after(&self, answered: NonZeroU32) {
+        self.lock().network.down_after = Some(answered.get());
     }
 
     /// The device that `access_token` belongs to.

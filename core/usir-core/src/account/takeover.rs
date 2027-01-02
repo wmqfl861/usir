@@ -175,21 +175,22 @@ impl Inner {
     }
 
     /// Whether another phone has the account that `login` is taking over, and
-    /// writes it down when there is none. `None` when nobody can tell now.
-    async fn is_on_another_phone(&self, login: &Login) -> Option<bool> {
+    /// writes that down for the keys from before. `None` when nobody can tell
+    /// now.
+    async fn is_on_another_phone(self: &Arc<Self>, login: &Login) -> Option<bool> {
         let listed = self.listed(login).await.ok()?;
         let mut held = self.hold().await.ok()?;
         let mut file = held.clone()?;
-        if !login.is_alone(&listed, &file.devices) {
-            return Some(true);
-        }
+        let is_alone = login.is_alone(&listed, &file.devices);
         let is_taking_over = self.state.borrow().is_taking_over_as(&login.device_id);
         if is_taking_over && file.may_be_alone() {
-            file.note_alone(&listed);
-            // When this fails, the keys from before stay where they are.
-            let _ = self.commit(&mut held, file).await;
+            file.note_listed(&listed, is_alone);
+            // When this fails, they are not taken.
+            if self.commit(&mut held, file).await.is_ok() {
+                self.sweep_soon();
+            }
         }
-        Some(false)
+        Some(!is_alone)
     }
 
     /// The account is on this phone, and on no other. Answers `false` when

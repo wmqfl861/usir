@@ -278,6 +278,28 @@ fn a_login_that_has_no_keys_is_of_no_use() {
     });
 }
 
+/// The login before had seen that the account has another identity, and threw
+/// away what it had. There is nothing to wait for, whatever the server shows.
+#[test]
+fn a_login_that_has_lost_its_identity_is_of_no_use() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let phone = with_everything(&setup, false, 2304).await.phone;
+        let user = phone.user_id();
+        setup.server.replace_identity(&user).unwrap();
+        phone.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(phone.client.held_master_key().await.unwrap(), None);
+        setup.server.expire_logins(&user);
+        let left = left_by(&phone);
+        let keys = left.crypto.export_private_keys().await.unwrap();
+        assert!(keys.cross_signing.is_none() && keys.key_backup.is_some());
+        let again = logged_in_again(&setup, &phone).await;
+        let done = takes_over(&again, &left).await.unwrap();
+        assert_eq!(done, (true, SetUp::NotHeld));
+    });
+}
+
 /// The stores of a login that fail each time.
 struct Failing(UsirError);
 
@@ -462,4 +484,35 @@ fn starting_over_goes_on_after_the_next_login() {
             }
         });
     }
+}
+
+/// That a login had begun to start over is the business of the next one only
+/// when that gets the new identity from it. Here the user has given what brings
+/// it back, and it stays what does, however often they log in again after that.
+#[test]
+fn starting_over_is_over_once_the_user_has_recovered_the_account() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, false, 2320).await;
+        let verified = verified(&setup, &before.phone, given(false)).await.unwrap();
+        breaks_after(&harness, &before.phone, &verified, "store_cross_signing_keys").await;
+        harness.network.mend();
+        let second = logged_in_again(&setup, &before.phone).await;
+        second.identity.restore_keys(Some(NEXT)).await.unwrap();
+        assert_eq!(second.identity.set_up().await.unwrap(), SetUp::Ready);
+        let (master_key, recovery) = (second.master_key().await, known(&second).await);
+        let recovery = recovery.filter(|known| known.has == Recovery::Password).unwrap();
+        let backup_of = |phone: &Real<'_>| backup(&setup, phone);
+        let key_backup = backup_of(&second);
+        setup.server.expire_logins(&second.user_id());
+        let third = logged_in_again(&setup, &second).await;
+        let done = takes_over(&third, &left_by(&second)).await.unwrap();
+        assert_eq!(done, (true, SetUp::Ready));
+        assert_eq!(third.master_key().await, master_key);
+        assert_ne!(master_key, before.master_key);
+        assert_eq!(backup_of(&third), key_backup);
+        third.identity.look_at_recovery().await.unwrap();
+        assert_eq!(known(&third).await, Some(recovery));
+    });
 }

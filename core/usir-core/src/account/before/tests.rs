@@ -3,6 +3,8 @@
 //! Phones on which the user logs in again, and what they still have of the
 //! login before.
 
+use std::num::NonZeroU32;
+use std::pin::pin;
 use std::time::Duration;
 
 use serde_json::json;
@@ -57,8 +59,18 @@ fn goes_silent_after_the_login(world: &World, phone: &Phone) {
 /// `like` that.
 async fn comes_to(world: &World, account: &Account, like: (Phase, Option<Reason>)) {
     let mut states = account.states();
-    let comes = states.wait_for(|state| (state.phase, state.reason) == like);
-    in_time(world, comes).await.unwrap();
+    let mut comes = pin!(states.wait_for(|state| (state.phase, state.reason) == like));
+    // It asks again every few minutes.
+    for _ in 0..50 {
+        tokio::select! {
+            biased;
+            come = &mut comes => return drop(come.unwrap()),
+            () = eventually(|| world.clock.pending_sleeps() > 0) => {
+                world.clock.advance_to_next();
+            }
+        }
+    }
+    panic!("it still stands like {:?}", stands(account));
 }
 
 #[tokio::test]
@@ -194,6 +206,8 @@ async fn nothing_is_taken_over_when_another_phone_had_the_account_since() {
                 world.server.set_reachable(true);
             }
             if other == Other::HasIt {
+                // Its stores are of no more use, however this goes on.
+                in_time(&world, eventually(|| phone.places() == (1, 1, 2))).await;
                 assert_eq!(stands(&account), PENDING, "{what}");
                 assert_eq!(before(&account).await, NONE, "{what}");
                 account.complete_takeover().await.unwrap();
@@ -205,6 +219,27 @@ async fn nothing_is_taken_over_when_another_phone_had_the_account_since() {
             eventually(|| phone.places() == (1, stores, 1 + stores)).await;
         }
     }
+}
+
+/// Another phone has the account when the user logs in on this one, and logs
+/// out before this one has heard of it.
+#[tokio::test]
+async fn nothing_is_taken_over_when_another_phone_has_just_gone() {
+    let world = World::new();
+    let (phone, account, _) = to_log_in_again(&world).await;
+    let (_, other) = Other::HasIt.comes(&world).await;
+    let devices = other.state().login.unwrap().device.matrix;
+    goes_silent_after_the_login(&world, &phone);
+    world.log_in(&account, ALICE).await.unwrap();
+    phone.drop_hook();
+    assert_eq!(stands(&account), PENDING);
+    // It asks again after a while.
+    eventually(|| world.clock.pending_sleeps() > 0).await;
+    world.server.set_reachable(true);
+    devices.log_out().await.unwrap();
+    comes_to(&world, &account, SIGNED_IN).await;
+    assert_eq!(before(&account).await, NONE);
+    eventually(|| phone.places() == (1, 1, 2)).await;
 }
 
 /// The user does not wait until the phone has found out by itself that there is
@@ -233,31 +268,37 @@ async fn a_takeover_from_nobody_loses_nothing() {
     }
 }
 
-/// The server says that there is no other phone, and then nothing more.
+/// The server says that there is no other phone, and then nothing more, whether
+/// or not it still hears that this one has the account. The user need not do
+/// anything about that.
 #[tokio::test]
 async fn who_is_alone_need_not_wait_for_the_end_of_the_takeover() {
-    for is_closed in [false, true] {
+    for (is_heard, is_closed) in [(true, false), (true, true), (false, false), (false, true)] {
+        let what = format!("{is_heard}, {is_closed}");
         let world = World::new();
         let (phone, mut account, old) = to_log_in_again(&world).await;
         let server = world.server.clone();
         phone.set_hook(move |step| {
-            if step == "have logged in" {
-                // It does what the second request asks for.
-                server.lose_answer_after(1);
+            // The first answer is the list of the devices.
+            match step {
+                "have logged in" if is_heard => server.lose_answer_after(1),
+                "have logged in" => server.set_unreachable_after(NonZeroU32::MIN),
+                _ => {}
             }
             Then::GoOn
         });
         world.log_in(&account, ALICE).await.unwrap();
         phone.drop_hook();
-        assert_eq!(stands(&account), PENDING);
-        assert_eq!(before(&account).await, [old.clone()]);
+        assert_eq!(stands(&account), PENDING, "{what}");
+        assert_eq!(before(&account).await, [old.clone()], "{what}");
+        world.server.set_reachable(true);
         if is_closed {
             phone.close(account).await;
             account = phone.open().await;
         }
         comes_to(&world, &account, SIGNED_IN).await;
-        assert_eq!(before(&account).await, [old]);
-        assert_eq!(devices_of(&account.state().login.unwrap()).await.len(), 1);
+        assert_eq!(before(&account).await, [old], "{what}");
+        assert_eq!(devices_of(&account.state().login.unwrap()).await.len(), 1, "{what}");
     }
 }
 

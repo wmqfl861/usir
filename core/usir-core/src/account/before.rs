@@ -58,25 +58,28 @@ impl AccountFile {
         has_before && self.takeover().is_some_and(|takeover| !takeover.is_alone)
     }
 
-    /// There is none: the server has the devices `listed`.
-    pub(super) fn note_alone(&mut self, listed: &[DeviceId]) {
+    /// Now it does: the server has the devices `listed`. `is_alone`: none of
+    /// them is another phone's.
+    pub(super) fn note_listed(&mut self, listed: &[DeviceId], is_alone: bool) {
         if let Some(entry) = &mut self.account {
-            entry.check_before(listed, &self.devices);
+            entry.check_before(listed, is_alone, &self.devices);
         }
         if let Some(takeover) = self.device_mut().and_then(|device| device.takeover.as_mut()) {
-            takeover.is_alone = true;
+            takeover.is_alone = is_alone;
         }
     }
 }
 
 impl Entry {
-    /// The server has the devices `listed` and no other one. Unless it still
-    /// has the one that this phone was before, somebody has removed that since,
-    /// and nothing is taken over. `own` are those of this phone that it may
-    /// have: one that this phone itself has logged out is not among them.
-    pub(super) fn check_before(&mut self, listed: &[DeviceId], own: &[DeviceId]) {
+    /// The server has the devices `listed`. `is_alone`: none of them is another
+    /// phone's. Nothing is taken over when there is one, nor when the server
+    /// does not have the device any more that this phone was before: then
+    /// somebody has removed it. `own` are those of this phone that it may have;
+    /// one that this phone itself has logged out is not among them.
+    pub(super) fn check_before(&mut self, listed: &[DeviceId], is_alone: bool, own: &[DeviceId]) {
         let last = self.before.first().map(|device| &device.id);
-        if last.is_some_and(|last| own.contains(last) && !listed.contains(last)) {
+        let is_removed = last.is_some_and(|last| own.contains(last) && !listed.contains(last));
+        if is_removed || !is_alone {
             self.before.clear();
         }
     }
