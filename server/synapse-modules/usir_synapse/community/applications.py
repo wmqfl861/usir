@@ -22,6 +22,9 @@ of this server get it too, so that the app has one signal for every applicant.
   and yet it never holds: nobody can see it, and no event ends it. ``member_event`` has every
   new application looked at again ``AGAIN_MS`` later, and the message names the ban, or else
   the application itself.
+- Invited in the same moment: the invitation holds. But the applicant's own server, when it
+  has nobody in the space, goes by whichever of the two it stored last, and can show for ever
+  that they still wait. So the service account invites them once more.
 
 Best effort: Synapse keeps a message for another server until that server takes it,
 but a restart between the event and the send loses it, and a device the applicant
@@ -59,29 +62,35 @@ class ApplicationNotices:
         *,
         service_user_id: str,
         server_allowed: Callable[[str], bool],
+        joining: Callable[[str, str], int],
         later: Later,
     ) -> None:
         self._rooms = rooms
         self._lookup = lookup
         self._service = service_user_id
         self._server_allowed = server_allowed
+        #: How long a join that is under way may still take (``crossings.JoinsUnderWay``).
+        self._joining = joining
         self._later = later
-        #: The applications of the last moments that no other event has replaced.
-        self._new: set[str] = set()
+        #: The applications of the last moments, by space and applicant, that neither they nor
+        #: somebody who had seen them have done anything about.
+        self._new: dict[tuple[str, str], str] = {}
 
     def member_event(self, event: Any) -> None:
         """A member event of a local space, once stored (``on_new_event``)."""
         target = event.get_state_key() or ""
         membership = event.content.get("membership")
         replaced = event.unsigned.get("replaces_state")
-        self._new.discard(replaced)
+        place = (event.room_id, target)
+        if event.sender == target or replaced == self._new.get(place):
+            self._new.pop(place, None)
         if membership == "knock":
             applied = state_event(event)
 
             async def look_again() -> None:
                 await self._look_again(event.room_id, applied)
 
-            self._new.add(event.event_id)
+            self._new[place] = event.event_id
             self._later(f"community_application_{event.event_id}", AGAIN_MS, look_again)
             return
         if membership not in ("leave", "ban") or event.sender in (target, self._service):
@@ -107,18 +116,30 @@ class ApplicationNotices:
         self._later(f"community_application_{event.event_id}", 0, after_a_knock)
 
     async def _look_again(self, space_id: str, applied: StateEvent) -> None:
-        """Whether an application holds that nothing has replaced since it came."""
-        if applied.event_id not in self._new:
-            return
-        self._new.discard(applied.event_id)
+        """Whether an application holds about which nobody has done anything since it came."""
         user_id, marker = applied.state_key, (ev.DISSOLVED, "")
+        if self._new.get((space_id, user_id)) != applied.event_id:
+            return
+        del self._new[(space_id, user_id)]
         state = await self._rooms.state(space_id, [(MEMBER, user_id), marker])
         now = state.get((MEMBER, user_id))
         if now is not None and now.membership == "ban":
             await self._tell(space_id, user_id, "banned", now, now.content.get("reason"))
+        elif now is not None and now.membership == "invite":
+            await self._invite_again(space_id, user_id, now)
         elif now is None or now.membership == "leave":
             outcome = "dissolved" if marker in state else "refused"
             await self._tell(space_id, user_id, outcome, applied)
+
+    async def _invite_again(self, space_id: str, user_id: str, invitation: StateEvent) -> None:
+        if self._rooms.is_mine(user_id) or self._joining(space_id, user_id) > 0:
+            return
+        content = {key: invitation.content.get(key) for key in ("displayname", "avatar_url")}
+        content[ev.CAUSE_FIELD] = ev.cause(invitation.event_id)
+        try:
+            await self._rooms.set_membership(self._service, user_id, space_id, "invite", content)
+        except ActionFailed as e:
+            logger.warning("could not invite an applicant again: %s", e)
 
     async def dissolved(self, space_id: str, user_id: str, removal: StateEvent) -> None:
         """The reconciler removed a waiting applicant from a dissolved community."""

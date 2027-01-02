@@ -11,8 +11,9 @@
 
 - 问题：服务器收下了申请、答了成功，和拉黑合并以后它却从来不算数。审核的人看不到，也没有哪个事件会结束它，申请人那边一直显示在等。社群同一刻不再接受申请，或者同一刻解散了，也是这样。随机操作的程序找到的。
 - 现在社群的服务器收到申请 5 秒以后再看一眼（`usir_synapse/community/applications.py`）。它不算数，就照第 5.3 节告诉申请人：被拉黑了、没有通过，或者社群解散了。没有通过的可以再申请。
+- 申请的同一刻被邀请，邀请算数，可是申请人自己的服务器要是后存下申请，也一直显示在等。两台真的服务器上，差 50 毫秒以内的 40 次里有 19 次这样。现在 5 秒以后服务账号再邀请他一次，都变成被邀请。
 - 接口约定里 `application_closed` 的说明跟着改，App 不用改。
-- 测试：`tests/community/test_applications.py` 多四条；真的 Synapse 上一条，`test_synapse_merges.py::test_who_applies_just_as_they_are_banned_is_told`。
+- 测试：`tests/community/test_applications.py` 多七条；真的 Synapse 上一条，`test_synapse_merges.py::test_who_applies_just_as_they_are_banned_is_told`。
 
 第四十二批（第四阶段）：从备份恢复以后，有新人从第三台服务器进来，备份之后来的人也不再被移出频道（验证报告 04 的发现 32）。
 
