@@ -319,13 +319,13 @@ impl Driver {
     /// Has it do what is due, while the app is in front and has a network.
     async fn keep_up(&self) {
         let (mut lifecycle, mut network) = (self.host.lifecycle(), self.host.network());
-        let mut not_before = self.clock.now();
+        let mut not_before = self.clock.uptime();
         loop {
             lifecycle.mark_unchanged();
             network.mark_unchanged();
             let due = self.engine().next_deadline().filter(|_| is_in_use(&self.host));
             tokio::select! {
-                () = self.wait_until(due.map(|due| due.max(not_before))) => {}
+                () = self.wait_until(due, not_before) => {}
                 () = self.communities.inner.touched.notified() => continue,
                 Ok(()) = lifecycle.changed() => continue,
                 Ok(()) = network.changed() => continue,
@@ -340,16 +340,20 @@ impl Driver {
                     LONG_PAUSE
                 }
             };
-            not_before = self.clock.now().saturating_add(pause);
+            not_before = self.clock.uptime().saturating_add(pause);
         }
     }
 
-    /// For ever without a time.
-    async fn wait_until(&self, time: Option<Timestamp>) {
-        match time.map(|time| time.saturating_duration_since(self.clock.now())) {
-            Some(Duration::ZERO) => {}
-            Some(left) => self.clock.sleep(left).await,
-            None => std::future::pending().await,
+    /// For ever without a time, and not before the phone has been running for
+    /// `not_before`.
+    async fn wait_until(&self, time: Option<Timestamp>, not_before: Duration) {
+        let Some(time) = time else {
+            return std::future::pending().await;
+        };
+        let left = time.saturating_duration_since(self.clock.now());
+        let left = left.max(not_before.saturating_sub(self.clock.uptime()));
+        if !left.is_zero() {
+            self.clock.sleep(left).await;
         }
     }
 

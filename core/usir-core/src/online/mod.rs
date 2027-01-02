@@ -71,6 +71,7 @@ pub use self::modules::Modules;
 pub use self::notices::Place;
 pub use self::own_data::OwnDataCopy;
 pub use self::own_server::OwnServer;
+use self::pace::Rounds;
 pub use self::present::{Kept, Present, changes_only, together};
 pub use self::profile::OwnProfile;
 pub use self::quiet::{Quiet, QuietRooms};
@@ -258,7 +259,7 @@ impl Work {
     /// everything may rest, or be made anew.
     async fn work_for(&mut self, session: &Session) {
         let device = &session.login.device_id;
-        let mut course = Course::new(session, self.told(&session.archive), self.clock.now());
+        let mut course = Course::new(session, self.told(&session.archive));
         loop {
             // Whoever wants everything to rest says so first and then looks
             // at this; here it is the other way round.
@@ -274,8 +275,11 @@ impl Work {
                     _ => None,
                 };
                 self.at_rest.send_replace(Some(stand));
-                if stand == Stand::Over {
-                    return;
+                match stand {
+                    Stand::Over => return,
+                    // What comes in while everything rests can change any of it.
+                    Stand::Resting => course.rounds = Rounds::default(),
+                    _ => {}
                 }
                 while self.signals.stand(device) == stand {
                     self.signals.change(device).await;

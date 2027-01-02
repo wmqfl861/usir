@@ -19,6 +19,7 @@ use usir_types::server_api::{Announcement, ServerInfo};
 use usir_types::{Archive, Clock, Result, UsirError};
 
 use super::Online;
+use super::pace::Rounds;
 use super::present::{Present, changes_only, together, values};
 use super::set_up::Contact;
 use super::settings::{Seen, all_seen};
@@ -86,12 +87,13 @@ pub(super) async fn keep_up(
     archive: Arc<SqlArchive>,
     says: watch::Sender<Option<ServerInfo>>,
     mut contact: watch::Receiver<Contact>,
+    rounds: Rounds,
     account: Account,
     clock: Arc<dyn Clock>,
 ) {
-    let mut due = clock.uptime();
+    let mut due = rounds.own_server.lock().await;
     while contact.changed().await.is_ok() {
-        if clock.uptime() < due {
+        if clock.uptime() < *due {
             continue;
         }
         match timeout(&*clock, LIMIT, login.server.server_info()).await {
@@ -106,7 +108,7 @@ pub(super) async fn keep_up(
             Ok(Err(e)) => account.refused(&login.device_id, &e).await,
             Err(_) => {}
         }
-        due = clock.uptime().saturating_add(PAUSE);
+        *due = clock.uptime().saturating_add(PAUSE);
     }
 }
 

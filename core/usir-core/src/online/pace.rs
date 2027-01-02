@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! When to do what is done once a day, sooner again after a failure, and at
-//! once when there is a reason to.
+//! When to do what is done now and then, such as once a day, sooner again
+//! after a failure, and at once when there is a reason to. All of it goes by
+//! [`Clock::uptime`](usir_types::Clock::uptime): the user can set the time of
+//! day back by a year, and it would not be time for as long.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::{Mutex, watch};
+use usir_security::provider::SetUp;
 use usir_types::archive::codes::STORAGE_FULL;
-use usir_types::{Result, Timestamp, UsirError};
+use usir_types::{Result, UsirError};
 
+use super::security::Asked;
 use super::set_up::Contact;
+use super::standing::Questions;
 
 /// How long until the next time.
 const AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
@@ -19,9 +26,39 @@ const FIRST_WAIT: Duration = Duration::from_secs(60);
 /// The longest of these waits.
 const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
 
-/// When it is time.
+/// What a login remembers of what it does now and then, for whatever works for
+/// it next. Each time that the user puts the phone away for more than a
+/// moment, iOS suspends the app, and when they are back all of that is made
+/// anew: no reason to ask the server once more for what it has just said.
+///
+/// Each part belongs to one task, which keeps it for as long as it goes on.
+/// The next one waits for that.
+#[derive(Clone, Default)]
+pub(super) struct Rounds {
+    /// The contact with the server so far.
+    pub(super) contact: watch::Sender<Contact>,
+    /// When to ask the server about itself.
+    pub(super) own_server: Arc<Mutex<Duration>>,
+    /// What it was asked about the standing of the account.
+    pub(super) standing: Arc<Mutex<Questions>>,
+    /// When to settle the profile of the account with it.
+    pub(super) profile: Arc<Mutex<Duration>>,
+    /// When to look whether there is something to set up, and how far that was
+    /// the last time.
+    pub(super) setting_up: Arc<Mutex<Pace>>,
+    pub(super) set_up: watch::Sender<Option<SetUp>>,
+    /// What it was asked about the safety of the account.
+    pub(super) security: Arc<Mutex<Asked>>,
+    /// Whether the account has an identity that this phone does not hold, as
+    /// far as the server was asked.
+    pub(super) is_elsewhere: Arc<Mutex<Option<bool>>>,
+}
+
+/// When it is time: at first it is, and by [`Self::done`] not before a day is
+/// over.
+#[derive(Default)]
 pub(super) struct Pace {
-    due: Timestamp,
+    due: Duration,
     /// How many failed in a row.
     failures: u32,
     /// The last one failed, and that may be over once the user is back.
@@ -31,24 +68,14 @@ pub(super) struct Pace {
 }
 
 impl Pace {
-    /// It is time `now`, for the first time. `last` is the contact so far.
-    pub(super) fn new(now: Timestamp, last: Contact) -> Self {
-        Self {
-            due: now,
-            failures: 0,
-            is_waiting: false,
-            last,
-        }
-    }
-
     /// Whether it is time at `contact`, and it is `now`.
-    pub(super) fn is_due(&self, now: Timestamp, contact: Contact) -> bool {
+    pub(super) fn is_due(&self, now: Duration, contact: Contact) -> bool {
         let is_back = self.is_waiting && contact.returns != self.last.returns;
         self.due <= now || is_back || contact.changes != self.last.changes
     }
 
     /// It was done at `contact`, or has failed, and it is `now`.
-    pub(super) fn done<T>(&mut self, outcome: &Result<T>, now: Timestamp, contact: Contact) {
+    pub(super) fn done<T>(&mut self, outcome: &Result<T>, now: Duration, contact: Contact) {
         let pause = match outcome {
             // A user who makes space on the phone comes back from elsewhere.
             Err(e) if e.is_retryable() || e.code == STORAGE_FULL => {
@@ -73,7 +100,7 @@ impl Pace {
     /// Until what has just failed with `error` is done, something does not
     /// work: it is time again soon, however often it has failed. A server that
     /// asks for more time gets it.
-    pub(super) fn hurry(&mut self, error: &UsirError, now: Timestamp) {
+    pub(super) fn hurry(&mut self, error: &UsirError, now: Duration) {
         if error.retry_after_ms.is_none() {
             self.due = self.due.min(now.saturating_add(FIRST_WAIT));
         }
@@ -89,17 +116,17 @@ mod tests {
     const MINUTE: u64 = 60;
     const DAY: u64 = 24 * 60 * MINUTE;
 
-    const NOW: Timestamp = Timestamp::from_millis(1_000);
+    const NOW: Duration = Duration::from_secs(1);
 
     /// How many seconds it waits after each of `outcomes`.
     fn waits(outcomes: impl IntoIterator<Item = Result<()>>) -> Vec<u64> {
         let here = Contact::default();
-        let mut pace = Pace::new(NOW, here);
+        let mut pace = Pace::default();
         assert!(pace.is_due(NOW, here));
         let wait = |outcome| {
             pace.done(&outcome, NOW, here);
-            let wait = pace.due.saturating_duration_since(NOW);
-            let just_before = NOW.saturating_add(wait - Duration::from_millis(1));
+            let wait = pace.due - NOW;
+            let just_before = pace.due - Duration::from_millis(1);
             assert!(!pace.is_due(just_before, here) && pace.is_due(pace.due, here));
             wait.as_secs()
         };
@@ -140,7 +167,7 @@ mod tests {
     #[test]
     fn what_is_urgent_does_not_wait_long() {
         let here = Contact::default();
-        let mut pace = Pace::new(NOW, here);
+        let mut pace = Pace::default();
         let mut wait = |kind, retry_after_ms| {
             let error = UsirError {
                 retry_after_ms,
@@ -148,7 +175,7 @@ mod tests {
             };
             pace.done::<()>(&Err(error.clone()), NOW, here);
             pace.hurry(&error, NOW);
-            pace.due.saturating_duration_since(NOW).as_secs()
+            (pace.due - NOW).as_secs()
         };
         for kind in [ErrorKind::Network, ErrorKind::Network, ErrorKind::Internal] {
             assert_eq!(wait(kind, None), MINUTE);
@@ -165,7 +192,7 @@ mod tests {
             returns: 1,
             at_keys: 0,
         };
-        let mut pace = Pace::new(NOW, Contact::default());
+        let mut pace = Pace::default();
         pace.done(&outcome, NOW, here);
         assert!(!pace.is_due(NOW, Contact { times: 4, ..here }));
         let is_reason = |contact| pace.is_due(NOW, contact);

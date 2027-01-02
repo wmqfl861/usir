@@ -12,17 +12,19 @@
 use std::sync::Arc;
 
 use tokio::sync::watch;
-use usir_security::provider::{DeviceIdentity, Replacement, SetUp};
+use usir_security::provider::{DeviceIdentity, Replacement};
 use usir_types::Clock;
 
 use super::modules::Turn;
-use super::pace::Pace;
+use super::pace::Rounds;
+use super::security::SecurityKeeper;
 use crate::account::{Account, Login};
 
 /// What those who wait for the server go by.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Contact {
-    /// How many times the server was there, and everything up to then here.
+    /// How many times the server was there, and everything up to then here,
+    /// since there is what works for the login now.
     pub(super) times: u64,
     /// How many times devices of the account had come or gone by then, or the
     /// user had changed something about its keys.
@@ -56,6 +58,47 @@ impl Drop for AtKeys {
     }
 }
 
+/// While this is there, something goes on for the user that may change the
+/// keys of the account. Once that is over this phone sets up what follows from
+/// it. That it has failed says nothing, for some of it may have worked, and
+/// neither does it that nobody knows how it ended: when the system suspends the
+/// app, it is cut off in the middle.
+pub(super) struct KeysMayChange {
+    contact: watch::Sender<Contact>,
+    security: Arc<SecurityKeeper>,
+    may_have: bool,
+}
+
+impl KeysMayChange {
+    pub(super) fn new(contact: &watch::Sender<Contact>, security: &Arc<SecurityKeeper>) -> Self {
+        Self {
+            contact: contact.clone(),
+            security: security.clone(),
+            may_have: true,
+        }
+    }
+
+    /// It is over, and how safe the account is says so at once.
+    pub(super) async fn end(self) {
+        let security = self.security.clone();
+        drop(self);
+        security.look().await;
+    }
+
+    /// It has not changed any.
+    pub(super) fn did_not(mut self) {
+        self.may_have = false;
+    }
+}
+
+impl Drop for KeysMayChange {
+    fn drop(&mut self) {
+        if self.may_have {
+            self.contact.send_modify(|contact| contact.changes += 1);
+        }
+    }
+}
+
 /// Has `identity` set up what it can, once this phone has the account and the
 /// server is there: then, once a day, and after a change of the account's
 /// devices or keys. After a failure it tries again soon, and at once when the
@@ -63,24 +106,24 @@ impl Drop for AtKeys {
 /// [`AtKeys`], for which it stops at once, nor while another phone is taking the
 /// account over, for that one does it then. But as long as it
 /// [is shutting somebody out](is_shutting_out) it goes on, for they may be on
-/// that phone, and does not wait long after any failure. Tells `says` how far
-/// it is.
+/// that phone, and does not wait long after any failure. Tells `rounds` how
+/// far it is.
 pub(super) async fn keep_set_up(
     identity: Arc<DeviceIdentity>,
     login: Login,
     turn: Turn,
     mut contact: watch::Receiver<Contact>,
-    says: watch::Sender<Option<SetUp>>,
+    rounds: Rounds,
     account: Account,
     clock: Arc<dyn Clock>,
 ) {
     if !turn.clone().comes().await {
         return;
     }
-    let mut pace = Pace::new(clock.now(), *contact.borrow());
+    let mut pace = rounds.setting_up.lock().await;
     while contact.changed().await.is_ok() {
         let now = *contact.borrow_and_update();
-        if now.times == 0 || now.at_keys > 0 || !pace.is_due(clock.now(), now) {
+        if now.times == 0 || now.at_keys > 0 || !pace.is_due(clock.uptime(), now) {
             continue;
         }
         if turn.ends() && !is_shutting_out(&identity).await {
@@ -92,15 +135,15 @@ pub(super) async fn keep_set_up(
             _ = user.wait_for(|contact| contact.at_keys > 0) => continue,
             done = identity.set_up_with(&*login.server, &|_| {}) => done,
         };
-        pace.done(&done, clock.now(), now);
+        pace.done(&done, clock.uptime(), now);
         match &done {
             Ok(set_up) => {
-                says.send_replace(Some(*set_up));
+                rounds.set_up.send_replace(Some(*set_up));
             }
             Err(e) => {
                 account.refused(&login.device_id, e).await;
                 if is_shutting_out(&identity).await {
-                    pace.hurry(e, clock.now());
+                    pace.hurry(e, clock.uptime());
                 }
             }
         }

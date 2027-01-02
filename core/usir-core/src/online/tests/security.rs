@@ -211,7 +211,7 @@ async fn a_new_phone_lacks_the_keys() {
 
     let recovery = RecoverySecret::Key(key);
     new.login().device.crypto.recover(&recovery).await.unwrap();
-    new.modules().await.keys_have_changed();
+    drop(new.modules().await.keys_may_change());
     heard.is(|now| now.encryption == Encryption::Ready).await;
     assert!(heard.last().link.is_some() && heard.last().shows_qr_code);
 }

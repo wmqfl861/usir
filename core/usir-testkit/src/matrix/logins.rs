@@ -4,6 +4,7 @@
 //! that the U社 server modules have a say in. For `crate::server_api`,
 //! which decides it as they do.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use usir_types::ErrorParams;
@@ -39,11 +40,19 @@ pub(super) struct Network {
     /// How many requests get their answer before one does not.
     lose_answer_after: Option<u32>,
     pub(super) slow_to_log_in: bool,
+    /// How many requests have gone to the server, whether it was there or not.
+    asked: AtomicU64,
 }
 
 impl Network {
     /// A request goes to the server.
     pub(super) fn reach(&self) -> Result<()> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        self.is_there()
+    }
+
+    /// Whether one that is under way still gets an answer.
+    pub(super) fn is_there(&self) -> Result<()> {
         match (self.down, self.wrong_date) {
             (true, _) => Err(UsirError::network("the server cannot be reached")),
             (_, true) => Err(UsirError::certificate_date("the certificate is not good at this time")),
@@ -53,7 +62,7 @@ impl Network {
 
     /// The server's answer comes back, if the way is still there.
     pub(super) fn bring_answer(&mut self) -> Result<()> {
-        self.reach()?;
+        self.is_there()?;
         let left = self.lose_answer_after.take();
         if left == Some(0) {
             return Err(UsirError::network("the answer was lost"));
@@ -191,6 +200,11 @@ impl FakeMatrix {
     /// See [`crate::server_api::FakeServer::set_reachable`].
     pub(crate) fn set_reachable(&self, reachable: bool) {
         self.lock().network.down = !reachable;
+    }
+
+    /// See [`crate::server_api::FakeServer::requests`].
+    pub(crate) fn requests(&self) -> u64 {
+        self.lock().network.asked.load(Ordering::Relaxed)
     }
 
     /// See [`crate::server_api::FakeServer::set_wrong_date`].
