@@ -174,6 +174,13 @@ class LateChats extends MockChatsApi {
   }
 
   @override
+  Future<String> startChat({required NewChat chat}) async {
+    late String id;
+    await _late(() async => id = await super.startChat(chat: chat));
+    return id;
+  }
+
+  @override
   Future<void> acceptRequest({required String chatId, required bool hideIp}) =>
       _late(() => super.acceptRequest(chatId: chatId, hideIp: hideIp));
 

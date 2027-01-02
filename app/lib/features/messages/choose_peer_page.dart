@@ -82,7 +82,7 @@ class _ChoosePeerPageState extends State<ChoosePeerPage> {
     );
     if (!chosen || !mounted) return;
     toast(context, texts.messagesChosen);
-    closePage(context);
+    closePageOf<void>(context);
   }
 
   /// Finds out whose account is on the phone in front of the user, which can

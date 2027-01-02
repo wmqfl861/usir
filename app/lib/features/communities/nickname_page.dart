@@ -88,7 +88,7 @@ class _NicknamePageState extends State<NicknamePage> {
     );
     if (!saved || !mounted) return;
     toast(context, texts.communitiesNicknameSaved);
-    closePage(context);
+    closePageOf<void>(context);
   }
 
   @override

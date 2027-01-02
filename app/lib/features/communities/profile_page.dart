@@ -67,7 +67,7 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
     if (!left || !mounted) return;
     toast(context, texts.communitiesLeftNow);
     // The page below says what there is outside.
-    closePage(context);
+    closePageOf<void>(context);
   }
 
   /// The page below says what is left.
