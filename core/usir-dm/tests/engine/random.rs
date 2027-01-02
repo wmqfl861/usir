@@ -97,7 +97,7 @@ use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_testkit::transport::{FakeP2pConfig, FakeRoute};
-use usir_types::archive::{ArchiveRow, Doubt, ImportSource, MessageRecord, TimelineNote};
+use usir_types::archive::{ArchiveRow, ImportSource, MessageRecord, TimelineNote};
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::{EventEncryption, KeyRule, MatrixGateway, Membership, RoomEvent, SyncItem};
 use usir_types::signaling::{SignalBody, SignalingConfig};
