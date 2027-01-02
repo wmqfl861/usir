@@ -30,8 +30,8 @@ space() { rm -f "$disk"/filler-*; say "又有地方了：$(left) 字节"; }
 # The log of the database grows, as on a server in use.
 press() {
   for _ in $(seq "$1"); do
-    timeout 20 docker exec -i "$(docker ps -q --filter name=db-1 | head -1)" psql -U synapse -d synapse -qAtc \
-      "CREATE TABLE IF NOT EXISTS try_full (x text); INSERT INTO try_full SELECT repeat(md5(g::text), 30) FROM generate_series(1, 2000) g; SELECT pg_switch_wal()" </dev/null 2>&1 | grep -v "^[0-9A-F]*/" | cut -c1-160 | head -2
+    timeout 30 docker exec -i "$(docker ps -q --filter name=db-1 | head -1)" psql -U synapse -d synapse -qAtc \
+      "SELECT pg_logical_emit_message(false, 'try', repeat('x', 16000000))" </dev/null 2>&1 | grep -v "^[0-9A-F]*/" | cut -c1-160 | head -2
   done
 }
 comes_back() {
@@ -46,6 +46,22 @@ comes_back() {
   done
   say "过了 $patience 秒还没有恢复"
   return 1
+}
+# What an operator sees, and what brings back a container that Docker no longer starts.
+helps() {
+  local c s
+  say "$(states)"
+  echo "---- 自检说："; timeout 100 "$home/bin/selfcheck" 2>&1 | grep -v "^通过" | head -12 | cut -c1-300
+  for c in $(docker ps -aq); do
+    s=$(docker inspect --format '{{.Name}} {{.State.Status}} {{.State.Error}}' "$c" | cut -c1-200)
+    case $s in
+      *" exited "?*) say "手工再开： $s"; docker start "$c" >/dev/null ;;
+      *) ;;
+    esac
+  done
+  comes_back 100 && return 0
+  say "docker compose up -d"; compose up -d 2>&1 | tail -5
+  comes_back 200
 }
 grep -q " $domain\$" /etc/hosts || echo "127.0.0.1 $domain" >>/etc/hosts
 echo '{}' >"$work/clients.json"
@@ -63,13 +79,9 @@ trial() { # name, who fills, seconds, how often the log is switched
   press "$4"
   for _ in $(seq $(($3 / 15))); do sleep 15; say "$(states)"; done
   space
-  if ! comes_back 420; then
+  if ! comes_back 150; then
     bad=1
-    say "$(states)"
-    docker ps -aq | xargs docker inspect --format '{{.Name}} {{.State.Status}} code={{.State.ExitCode}} restarts={{.RestartCount}} error={{.State.Error}}' | cut -c1-300
-    say "现在像管理员那样：docker compose up -d"
-    compose up -d 2>&1 | tail -5
-    comes_back 300 || bad=2
+    helps || bad=2
   fi
   say "$(states)"
 }
@@ -82,11 +94,17 @@ fill root
 timeout 60 docker restart "$(docker ps -aq --filter name=db-1 | head -1)" 2>&1 | cut -c1-300
 for _ in 1 2 3 4; do sleep 15; say "$(states)"; done
 space
-if ! comes_back 420; then
-  bad=1; say "$(states)"
-  docker ps -aq | xargs docker inspect --format '{{.Name}} {{.State.Status}} code={{.State.ExitCode}} restarts={{.RestartCount}} error={{.State.Error}}' | cut -c1-300
-  compose up -d 2>&1 | tail -5
-  comes_back 300 || bad=2
+if ! comes_back 150; then bad=1; helps || bad=2; fi
+say "== 满的时候 Docker 自己重启，就像机器重启了一次"
+fill root
+timeout 100 systemctl restart docker 2>&1 | cut -c1-200
+for _ in 1 2 3 4; do sleep 15; say "docker: $(systemctl is-active docker) $(states)"; done
+space
+if ! comes_back 150; then
+  bad=1; say "docker: $(systemctl is-active docker)"
+  journalctl -u docker --since -6min --no-pager 2>/dev/null | cut -c1-220 | grep -i "error\|fail\|no space" | tail -8
+  systemctl reset-failed docker; systemctl start docker; say "手工开 docker： $(systemctl is-active docker)"
+  comes_back 150 || { helps || bad=2; }
 fi
 touch "$work/stop"; wait $writer; echo "写消息的人说："; cat "$work/writer.log"
 "$home/bin/selfcheck" 2>&1 | grep -v "^通过" | head -20
