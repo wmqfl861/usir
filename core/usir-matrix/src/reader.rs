@@ -37,11 +37,13 @@
 //! # Only stores of its own version
 //!
 //! The SDK changes its stores to the form of its own version when it opens
-//! them. That is the app's to do, not that of a process with little time and
-//! memory, so the reader first looks at [`crate::store_version`].
+//! them, and makes those that are missing. That is the app's to do, not that
+//! of a process with little time and memory, so the reader looks at
+//! [`crate::store_version`] before it opens one.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -393,8 +395,22 @@ pub struct MatrixReader {
     access_token: String,
     user_id: OwnedUserId,
     device_id: OwnedDeviceId,
+    store_dir: PathBuf,
     stores: SqliteStoreConfig,
     crypto: Arc<DynCryptoStore>,
+}
+
+/// Fails with `Conflict` while it is the app's turn to open the stores in
+/// `dir`.
+fn after_the_app(dir: &Path) -> UsirResult<()> {
+    if store_version::is_ours(dir) {
+        return Ok(());
+    }
+    Err(UsirError::new(
+        ErrorKind::Conflict,
+        codes::INVALID_INPUT,
+        "the app has not opened its stores with this version yet",
+    ))
 }
 
 impl MatrixReader {
@@ -405,13 +421,7 @@ impl MatrixReader {
     /// an update for example, and with `Unauthorized` when they are not those
     /// of this device.
     pub async fn open(config: &MatrixConfig, store_key: &[u8; 32], session: &AccountSession) -> UsirResult<Self> {
-        if !store_version::is_ours(&config.store_dir) {
-            return Err(UsirError::new(
-                ErrorKind::Conflict,
-                codes::INVALID_INPUT,
-                "the app has not opened its stores with this version yet",
-            ));
-        }
+        after_the_app(&config.store_dir)?;
         let user_id = parse_user(&session.user_id)?;
         let device_id: OwnedDeviceId = session.device_id.as_str().into();
         let stores = SqliteStoreConfig::with_low_memory_config(&config.store_dir)
@@ -441,6 +451,7 @@ impl MatrixReader {
             access_token: session.access_token.clone(),
             user_id,
             device_id,
+            store_dir: config.store_dir.clone(),
             stores,
             crypto,
         })
@@ -467,19 +478,26 @@ impl MatrixReader {
         Ok(session.is_some())
     }
 
-    /// Takes the room keys among the to-device messages that wait for the
-    /// app's next sync, and leaves the messages there.
-    async fn receive_waiting(&self) -> UsirResult<()> {
+    /// Where the app's last sync ended.
+    async fn since(&self) -> UsirResult<Option<String>> {
+        // While the message was on its way, the app may have taken the store
+        // away, to have a new one.
+        after_the_app(&self.store_dir)?;
         let state = SqliteStateStore::open_with_config(&self.stores)
             .await
             .map_err(|e| UsirError::internal(format!("open the state store: {e}")))?;
         let since = state
             .get_kv_data(StateStoreDataKey::SyncToken)
             .await
-            .map_err(|e| UsirError::internal(format!("read the sync token: {e}")))?
-            .and_then(StateStoreDataValue::into_sync_token);
+            .map_err(|e| UsirError::internal(format!("read the sync token: {e}")))?;
+        Ok(since.and_then(StateStoreDataValue::into_sync_token))
+    }
+
+    /// Takes the room keys among the to-device messages that wait for the
+    /// app's next sync, and leaves the messages there.
+    async fn receive_waiting(&self) -> UsirResult<()> {
         // The first sync is long, and it is the app's.
-        let Some(since) = since else {
+        let Some(since) = self.since().await? else {
             return Ok(());
         };
         let query = [
