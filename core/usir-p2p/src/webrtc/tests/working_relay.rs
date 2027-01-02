@@ -31,7 +31,8 @@ impl Authenticator for OneUser {
         (username == USER && realm == REALM).then(|| KEY.to_vec())
     }
 
-    /// Also addresses of this machine, which a real one refuses.
+    /// Also the addresses of this machine, which a real one refuses: those of
+    /// its own allocations are among them here.
     fn allow_peer(&self, _: &str, _: SocketAddr) -> bool {
         true
     }
@@ -80,7 +81,12 @@ async fn serve(socket: UdpSocket, local_addr: SocketAddr) {
                 let _ = server.handle_datagram(now(), transport, &packet[..len]);
             }
             Some((allocation, peer, data)) = arrivals.recv() => {
-                let _ = server.handle_peer_data(now(), allocation, peer, &data);
+                // What comes straight from a phone would tell the other one
+                // its address, and there is nothing between them here. A real
+                // server refuses the private addresses of phones.
+                if relays.values().any(|relay| relay.local_addr().is_ok_and(|own| own == peer)) {
+                    let _ = server.handle_peer_data(now(), allocation, peer, &data);
+                }
             }
         }
         while let Some(event) = server.poll_event() {
