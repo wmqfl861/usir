@@ -64,7 +64,7 @@ export interface ReportSummary {
 export interface HandedOver {
   kind: "community_server" | "peer_server" | "directory";
   server_name: string;
-  state: "pending" | "picked_up" | "expired";
+  state: "pending" | "picked_up" | "refused" | "expired";
 }
 
 export interface Resolution {

@@ -508,13 +508,13 @@ async fn report(
         report_id: report_id.to_owned(),
         pickup_token: pickup_token.to_owned(),
     };
-    match state.inbox.announce(announcement, caller).await? {
-        Announced::Queued | Announced::Known => {
-            Ok((StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response())
-        }
-        Announced::ServerRejected => Err(ApiError::rejected(REASON_SERVER_REJECTED)),
-        Announced::Later(retry_after_ms) => Err(ApiError::limit_exceeded(retry_after_ms)),
-    }
+    let known = match state.inbox.announce(announcement, caller).await? {
+        Announced::Known => true,
+        Announced::Queued => false,
+        Announced::ServerRejected => return Err(ApiError::rejected(REASON_SERVER_REJECTED)),
+        Announced::Later(retry_after_ms) => return Err(ApiError::limit_exceeded(retry_after_ms)),
+    };
+    Ok((StatusCode::ACCEPTED, Json(json!({"v": 1, "known": known}))).into_response())
 }
 
 #[cfg(test)]

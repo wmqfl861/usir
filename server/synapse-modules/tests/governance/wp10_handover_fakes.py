@@ -110,16 +110,19 @@ class Slow:
 
 
 class Directory:
-    """The directory's ``POST /v1/reports``: keeps the announcements, answers ``answer``."""
+    """The directory's ``POST /v1/reports``: keeps the announcements, answers ``answer``,
+    and with 202 whether it has the report: those in ``has``."""
 
     def __init__(self) -> None:
         self.announced: list[dict[str, Any]] = []
         self.answer = 202
+        self.has: set[str] = set()
 
-    async def announce(self, body: dict[str, Any]) -> None:
+    async def announce(self, body: dict[str, Any]) -> bytes:
         self.announced.append(dict(body))
         if self.answer not in (200, 202):
             raise PeerError(self.answer)
+        return json.dumps({"v": 1, "known": body["report_id"] in self.has}).encode()
 
 
 def start(world: World) -> None:

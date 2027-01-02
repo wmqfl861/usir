@@ -1243,9 +1243,10 @@ export const HANDED_OVER_KINDS = {
 } as const;
 
 export const HANDED_OVER_STATES = {
-  pending: "not picked up yet",
+  pending: "not picked up yet; it is told again for up to 7 days",
   picked_up: "picked up",
-  expired: "not picked up within an hour",
+  refused: "not handed over: it does not take the report, or this server no longer deals with it",
+  expired: "not picked up within 7 days; it is not told again",
 } as const;
 
 /** Texts that several pages use. */
