@@ -16,9 +16,10 @@ import 'package:path_provider/path_provider.dart';
 
 import 'features/measure/measure_kit.dart';
 import 'features/measure/measure_page.dart';
-import 'main.dart' show openCore, openPush;
+import 'main.dart' show openCore;
 import 'platform/data_directory.dart';
 import 'platform/phone_services.dart';
+import 'platform/push.dart';
 import 'shell/start_up.dart';
 import 'shell/uncaught_errors.dart';
 
@@ -33,7 +34,8 @@ Future<void> main() async {
     StartUp(
       open: () async {
         final core = await openCore();
-        kit.push = openPush(core);
+        // iOS has to wait for it, as openPush() in main.dart says.
+        if (Platform.isAndroid) kit.startPush = () => PhonePush(core);
         return core;
       },
       system: PhoneServices(),
