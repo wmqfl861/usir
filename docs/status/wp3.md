@@ -5,7 +5,7 @@
 
 ## 做到哪一步
 
-存档坏了几页，用户可以修复了（PR #PRNUM，[ADR 0014](../adr/0014-local-archive.md) 第 10 条）。手机的存储会坏，以前坏了一页，轻的是一个会话读不出来，重的是整个存档打不开，只能从头再来。现在 App 读到坏的地方就说，用户点“修复聊天记录”：读得出的抄进一份新文件，抄完整了才换上，说清楚丢了几条消息、设置要不要看一眼。登录照旧；模块自己记的东西丢了时，才要重新登录一次。
+存档坏了几页，用户可以修复了（PR #1633，[ADR 0014](../adr/0014-local-archive.md) 第 10 条）。手机的存储会坏，以前坏了一页，轻的是一个会话读不出来，重的是整个存档打不开，只能从头再来。现在 App 读到坏的地方就说，用户点“修复聊天记录”：读得出的抄进一份新文件，抄完整了才换上，说清楚丢了几条消息、设置要不要看一眼。登录照旧；模块自己记的东西丢了时，才要重新登录一次。
 
 - 存档：`core/usir-store/src/archive/repair.rs`，不经过 SQLite，一页一页自己读。测试把每一页各弄坏一次，也随机弄坏，丢的只是坏页上的：`core/usir-store/tests/repair.rs` 的 `each_damaged_page_loses_only_what_stood_on_it`、`whatever_is_lost_the_rest_is_as_it_was`；中途 App 没了的 `the_app_may_end_at_any_moment`。
 - 账号和整个 App：`core/usir-core/src/account/repair.rs`、`online/repairing.rs`。整理的时候别的都停下，App 看到的会话状态不变。测试：小账号的存档有 20 页，每一页各弄坏一次，账号都接着用（`account/repair/tests.rs` 的 `whatever_page_is_lost_the_account_goes_on`），和另一台手机在私聊和频道里接着说话（`online/tests/repairing.rs` 的 `a_talk_goes_on_after_a_repair`）。
