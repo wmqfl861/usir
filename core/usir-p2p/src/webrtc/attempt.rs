@@ -560,16 +560,26 @@ async fn connect(attempt: Arc<Attempt>, mut running: Running, agreed: Agreed) {
         ConnectionKind::Direct
     };
     let raw = Arc::new(RawChannel::new(running.peer.clone(), assumed));
+    let state_changed = Arc::new(Notify::new());
     let up = {
         let (raw, peer, rng) = (raw.clone(), running.peer.clone(), running.rng.clone());
+        let state_changed = state_changed.clone();
         async move {
             if !raw.opened().await {
                 return Err(connect_failed("the data channel closed before it opened"));
             }
-            if let Some(kind) = peer.connection_kind().await {
-                raw.set_kind(kind);
-            }
-            session::secure(raw, &binding, role, None, rng).await
+            let secure = session::secure(raw.clone(), &binding, role, None, rng).await?;
+            // DTLS and SCTP are up before ICE has chosen a path, when they
+            // went along with its checks, and so can this handshake be, for
+            // the side that says its last word.
+            let kind = loop {
+                match peer.connection_kind().await {
+                    Some(kind) => break kind,
+                    None => state_changed.notified().await,
+                }
+            };
+            raw.set_kind(kind);
+            Ok(secure)
         }
     };
     let mut up = pin!(up);
@@ -638,7 +648,7 @@ async fn connect(attempt: Arc<Attempt>, mut running: Running, agreed: Agreed) {
                 let err = connect_failed("no path between the devices worked");
                 return attempt.fail(err, Some(ByeReason::FAILED), None).await;
             }
-            Step::Event(Some(PeerEvent::State(_))) => {}
+            Step::Event(Some(PeerEvent::State(_))) => state_changed.notify_one(),
             Step::Event(None) => {
                 let err = connect_failed("the peer connection stopped");
                 return attempt.fail(err, Some(ByeReason::FAILED), None).await;

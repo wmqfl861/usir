@@ -27,6 +27,8 @@ use super::peer::{hiding_related_address, kind_of, remote_candidate_allowed, wit
 use super::*;
 use crate::session::Fingerprint;
 
+mod working_relay;
+
 /// Fails the test if `future` takes longer than `seconds` of real time.
 pub(super) async fn within<F: Future>(seconds: u64, future: F) -> F::Output {
     match select(pin!(future), pin!(pause(Duration::from_secs(seconds)))).await {
@@ -816,6 +818,51 @@ async fn when_the_peer_asks_for_relays_only_the_caller_sends_no_direct_candidate
     }
     calling.cancel(ByeReason::CANCELLED).await;
     assert_eq!(error_of(within(10, answering.connected()).await).code, codes::PEER_LEFT);
+}
+
+/// The phones find no other way, and nobody asked for relays only. ICE waits
+/// for a direct path first, and by then the handshakes are long done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_channel_that_had_to_take_a_relay_says_so() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let servers = vec![working_relay::start().await];
+    let phone = |name: &str, seed: u64| {
+        let device = target(name, "PHONE");
+        // The peer hears of no address but that at the relay.
+        let signaling = Tampering(network.device(device.clone()), |body| {
+            if let SignalBody::Candidates(sent) = body {
+                sent.candidates.retain(|line| line.contains(" typ relay"));
+            }
+        });
+        let inbox = signaling.subscribe();
+        let connector = WebRtcConnector::with_settings(
+            device.clone(),
+            Arc::new(signaling),
+            Arc::new(StaticIceServers(servers.clone())),
+            clock.clone(),
+            Arc::new(SeededRng::new(seed)),
+            loopback_settings(),
+        );
+        Phone {
+            device,
+            clock: PhoneClock::new(clock.clone()),
+            connector,
+            inbox,
+        }
+    };
+    let mut pair = Pair {
+        alice: phone("alice", 1),
+        bob: phone("bob", 2),
+        network: network.clone(),
+        clock: clock.clone(),
+    };
+    let (calling, answering) = connected(&mut pair).await;
+    for attempt in [calling, answering] {
+        let channel = within(10, attempt.connected()).await.expect("the channel");
+        assert_eq!(channel.connection_kind(), ConnectionKind::Relayed);
+        assert_eq!(attempt.timings().kind, Some(ConnectionKind::Relayed));
+    }
 }
 
 /// A peer whose app does not keep to "relays only" names an address of its
