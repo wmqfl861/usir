@@ -8,6 +8,7 @@
 #
 #   lab.sh CASE [TRIALS]      e.g. lab.sh cone-cone 30
 #   lab.sh all [TRIALS]       every case below
+#   lab.sh chats CASE         two whole chat engines instead (src/chats.rs)
 #
 # A case is <side a>-<side b>, each one of:
 #   public     no NAT, a public address of its own
@@ -30,6 +31,20 @@
 # trip of 4 x DELAY_MS. The container's kernel has no netem, so a link with
 # delay is a pair of TAP devices with delaylink.py in between. Results go to
 # results/<case>.jsonl, one line per trial; RUN_ID tags them.
+#
+# The cases of `chats`, both phones behind a cone NAT each and writing twice a
+# second for SECONDS (default 60); what happens, happens to the networks of
+# phone a after 15 seconds:
+#   steady      nothing
+#   loss-N      N percent of the packets are lost on both access links, from the
+#               beginning on
+#   slow        300 kbit/s, and up to 100 ms of jitter, from the beginning on
+#   roam        from the Wi-Fi to mobile data; the system tells the app, and the
+#               server can be reached again after a second
+#   address     the router gets another address from its provider, and nobody
+#               tells the app
+#   tunnel-N    no network for N seconds; the system tells the app
+#   dead-N      the same, and the system does not notice
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -87,7 +102,8 @@ link() {
     ip link set "$2" netns "$1"
     ip link set "$peer" netns lab-wan
   else
-    python3 "$HERE/delaylink.py" "$1" "$2" lab-wan "$peer" "$DELAY_MS" >"$WORK/link-$2" &
+    echo "${LINK_STATE:-}" >"$WORK/state-$2"
+    python3 "$HERE/delaylink.py" "$1" "$2" lab-wan "$peer" "$DELAY_MS" "$WORK/state-$2" >"$WORK/link-$2" &
     for _ in $(seq 50); do
       grep -q ready "$WORK/link-$2" 2>/dev/null && break
       sleep 0.1
@@ -280,9 +296,90 @@ run_case() { # run_case <case> <trials>
   wait 2>/dev/null || true
 }
 
+# mobile: the second network of phone a, which it does not use yet: mobile
+# data, behind the NAT of a carrier.
+mobile() {
+  ip netns add lab-nat-m; ns lab-nat-m ip link set lo up
+  link lab-nat-m nm "$NET.111/24"
+  ip link add cell type veth peer name nlm
+  ip link set cell netns lab-phone-a
+  ip link set nlm netns lab-nat-m
+  ns lab-nat-m ip addr add 10.0.3.1/24 dev nlm
+  ns lab-nat-m ip link set nlm up
+  ns lab-phone-a ip addr add 10.0.3.2/24 dev cell
+  nat lab-nat-m nm 10.0.3.2 symmetric
+}
+
+# plan <case> <ice of a> <ice of b>: what `natlab chats` does, as JSON.
+plan() {
+  python3 - "$1" "$2" "$3" "$WORK" "${SECONDS_LONG:-60}" <<'EOF'
+import json, sys
+case, ice_a, ice_b, work, seconds = sys.argv[1:6]
+name, _, number = case.partition("-")
+inside = lambda namespace, command: f"ip netns exec {namespace} {command}"
+phone = lambda command: inside("lab-phone-a", command)
+steps = []
+if name == "roam":
+    steps = [
+        {"at_ms": 15000, "run": phone("ip link set pa down"), "server": False, "tell": "none"},
+        {"at_ms": 15200, "run": phone("ip link set cell up") + "; " + phone("ip route add default via 10.0.3.1")},
+        {"at_ms": 15500, "tell": "cellular"},
+        {"at_ms": 16000, "server": True},
+    ]
+elif name == "address":
+    nat = lambda command: inside("lab-nat-a", command)
+    change = [nat("ip addr del 198.51.100.101/24 dev na"), nat("ip addr add 198.51.100.121/24 dev na")]
+    steps = [{"at_ms": 15000, "run": "; ".join(change)}]
+elif name in ("tunnel", "dead"):
+    down, up = (f"echo '{state}' > {work}/state-na" for state in ("down=1", ""))
+    told = name == "tunnel"
+    steps = [
+        {"at_ms": 15000, "run": down, "server": False, **({"tell": "none"} if told else {})},
+        {"at_ms": 15000 + int(number) * 1000, "run": up, "server": True, **({"tell": "wifi"} if told else {})},
+    ]
+elif name not in ("steady", "loss", "slow"):
+    sys.exit(f"unknown case {case}")
+print(json.dumps({
+    "phones": [
+        {"namespace": "lab-phone-a", "ice": json.loads(ice_a)},
+        {"namespace": "lab-phone-b", "ice": json.loads(ice_b)},
+    ],
+    "seconds": int(seconds), "every_ms": 500, "server_ms": 200, "steps": steps,
+}))
+EOF
+}
+
+run_chats() { # run_chats <case>
+  local case=$1 secret_a secret_b
+  teardown
+  case "$case" in
+    loss-*) LINK_STATE="loss=${case#loss-}" ;;
+    slow) LINK_STATE="rate=300 jitter=100" ;;
+    *) LINK_STATE="" ;;
+  esac
+  internet
+  side a cone
+  side b cone
+  mobile
+  secret_a=$(head -c 24 /dev/urandom | base64)
+  secret_b=$(head -c 24 /dev/urandom | base64)
+  turn "$TURN_A" "$secret_a" 49160
+  turn "$TURN_B" "$secret_b" 50000
+  wait_port lab-wan "$TURN_A" 3478
+  wait_port lab-wan "$TURN_B" 3478
+  mkdir -p "$RESULTS"
+  echo "== chats, $case" >&2
+  "$BIN" chats "${RUN_ID:+$RUN_ID/}$case" "$(plan "$case" "$(ice "$TURN_A" "$secret_a")" "$(ice "$TURN_B" "$secret_b")")" \
+    "$RESULTS/chats.jsonl" 2>"$WORK/chats-$case.log" || { tail -20 "$WORK/chats-$case.log" >&2; return 1; }
+  teardown
+  wait 2>/dev/null || true
+}
+
 main() {
-  local case=${1:?case or all} trials=${2:-20}
-  if [ "$case" = all ]; then
+  local case=${1:?case, all or chats} trials=${2:-20}
+  if [ "$case" = chats ]; then
+    run_chats "${2:?the case}"
+  elif [ "$case" = all ]; then
     for c in $CASES; do run_case "$c" "$trials"; done
   else
     run_case "$case" "$trials"

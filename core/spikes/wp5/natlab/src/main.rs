@@ -9,12 +9,15 @@
 //! natlab relay  LISTEN_ADDR
 //! natlab answer NAME RELAY_ADDR ICE_JSON
 //! natlab offer  NAME PEER RELAY_ADDR ICE_JSON CASE TRIALS OUT_FILE
+//! natlab chats  CASE PLAN_JSON OUT_FILE
 //! ```
 //!
 //! Signaling goes over TCP through the relay as the C4 contents of the
 //! signals, stamped and checked for freshness as `MatrixSignaling` does;
 //! the relay stands in for the two Matrix servers. Every trial is a new
 //! offer from the same connector, as the direct-chat engine makes them.
+
+mod chats;
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -403,6 +406,7 @@ async fn main() {
             let trials = arg(6).parse().expect("TRIALS is a number");
             offer(arg(1), arg(2), arg(3), arg(4), arg(5), trials, arg(7)).await;
         }
+        "chats" => chats::run(arg(1), arg(2), arg(3)).await,
         other => panic!("unknown command {other}"),
     }
 }
