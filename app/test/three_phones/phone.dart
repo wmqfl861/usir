@@ -380,6 +380,12 @@ class _Phone {
           await task.wait();
           task.dispose();
         });
+      case 'invite to the rest':
+        await _inCommunity(text('community'), (community) async {
+          final task = await community.completeInvites(userIds: [text('user')]);
+          await task.wait();
+          task.dispose();
+        });
       case 'group files':
         final patience = command['patience']! as int;
         return _inCommunity(
