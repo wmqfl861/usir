@@ -138,7 +138,7 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
 - 成员名单：`core/usir-testkit/src/matrix/conformance/members.rs`，假的和真的都跑；`core/usir-matrix/tests/requests.rs` 里的小服务器让名单晚到、答错、不答，走了的人不会回来，账号走了又回来时也不会。
 - 新房间的缺口：两台开发服务器上，`core/usir-matrix/tests/devserver.rs` 的 `nothing_is_left_out_that_the_server_fetched_from_another_one`，一台服务器上的第二、第三个人也拿得到全部消息；`core/usir-matrix/tests/requests.rs` 核对问的是哪一段。
 - 第一次同步要多久，用 `core/usir-community/tests/devserver.rs` 的 `what_a_large_community_costs_a_phone` 再量。
-- 系统冻住 App 之前停下：`core/usir-core/src/online/tests/modules.rs` 的 `everything_rests_before_the_system_suspends_the_app`；`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上离开 App 两次，每次半分钟多：一次它要自己停好，在系统催以前告诉系统；一次它什么也不做，等系统催了再马上停好。没有向系统要这段时间的话，App 两秒左右就被冻住；要了而没有人说停好了，系统在第 27 秒左右催，约 50 秒时结束 App。
+- 系统冻住 App 之前停下：`core/usir-core/src/online/tests/modules.rs` 的 `everything_rests_before_the_system_suspends_the_app`；`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上离开 App 两次，每次半分钟多：一次它要自己停好，在系统催以前告诉系统；一次它什么也不做，等系统催了再马上停好。没有向系统要这段时间的话，App 两秒左右就被冻住；要了而没有人说停好了，系统在第 27 秒左右催，约 35 秒时结束 App（iOS 26.5 的模拟器；电脑忙的时候都更晚）。
 - 导入备份文件到一半，系统要冻住 App：正在写的写完了才停下，下一批等 App 回到前台，`core/usir-core/src/online/tests/importing.rs` 的 `an_import_pauses_while_the_system_suspends_the_app`、`the_system_waits_for_a_write` 和 `the_system_waits_for_the_end_of_an_import`。
 - 登录做到一半、存档还开着时又打开一次 App：`core/usir-core/src/account/tests.rs` 的 `an_app_that_opens_waits_for_a_login`、`an_app_that_opens_waits_for_the_one_before_it`。把锁拿掉，前一个测试失败。
 - 页面没有了、进程还在时又打开一次 App：断网时有一张图片在等、登录正在等服务器、前一个一直有人拿着，都打得开，前一个什么也改不了（`core/usir-ffi/src/session/tests/reopen.rs`，`core/usir-core/src/account/tests.rs` 的 `it_closes_for_everybody_who_has_it`、`it_closes_after_what_has_begun` 和 `it_does_not_wait_long_for_a_server_when_it_closes`）。

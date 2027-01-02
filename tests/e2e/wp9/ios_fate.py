@@ -30,7 +30,8 @@ _LINE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+) +\w+ +([^\[]+)\[(\d+)
 def fate(log: Iterable[str], app: str) -> tuple[int, str]:
     """The exit status and the line for the last time that the system has ended the app."""
     told: dict[str, datetime] = {}
-    ends = re.compile(rf"\[app<{re.escape(app)}\b[^\]]*:(\d+)\] Terminating with context: .*Timed-out waiting")
+    name = rf"\[app<{re.escape(app)}(?![\w.-])[^\]]*:(\d+)\]"
+    ends = re.compile(name + " Terminating with context: .*Timed-out waiting")
     status, line = 3, "the system has not ended the app"
     for entry in log:
         if not (match := _LINE.match(entry)):
