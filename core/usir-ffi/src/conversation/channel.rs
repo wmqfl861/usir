@@ -15,6 +15,7 @@ use futures::future::{BoxFuture, try_join};
 use futures::stream::{BoxStream, iter, once, select, select_all};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 use usir_community::view::{Hint, opaque};
 use usir_community::{
@@ -47,7 +48,7 @@ use crate::api::conversation::{
     TimelineItem, TimelineNote, WaitReason, WindowStart,
 };
 use crate::communities;
-use crate::core::Core;
+use crate::core::{Core, Working};
 
 /// The field of a message's content that says which one it answers.
 const RELATES: &str = "m.relates_to";
@@ -98,6 +99,7 @@ impl Place {
 pub(crate) struct Phone {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) connection: watch::Receiver<Connection>,
+    runtime: Handle,
 }
 
 impl Phone {
@@ -105,7 +107,24 @@ impl Phone {
         Self {
             clock: core.clock.clone(),
             connection: core.online.connection(),
+            runtime: core.runtime.clone(),
         }
+    }
+
+    /// What comes of `work`, which asks the server. It goes on by itself, also
+    /// while whoever waits for it is at something else, and ends when this is
+    /// dropped. `None` when it broke down.
+    ///
+    /// For what a stream has going on that waits for other things as well: a
+    /// request that nobody polls for a while can have its turn at the stores
+    /// of matrix-sdk, and then everything else of the account waits for it.
+    pub(crate) async fn has_go_on<T>(&self, work: impl Future<Output = T> + Send + 'static) -> Option<T>
+    where
+        T: Send + 'static,
+    {
+        let work = self.runtime.spawn(work);
+        let _ends_with_this = Working(work.abort_handle());
+        work.await.ok()
     }
 }
 
@@ -946,8 +965,11 @@ impl Timeline for Messages {
         let messages = self.clone();
         let asked = lock(&self.quoted).asked.take();
         let of_quotes = iter(asked).flatten().map(move |event| {
-            let messages = messages.clone();
-            async move { messages.ask_for(event).await }
+            let (messages, phone) = (messages.clone(), messages.phone.clone());
+            async move {
+                let asks = async move { messages.ask_for(event).await };
+                phone.has_go_on(asks).await.flatten()
+            }
         });
         let of_quotes = of_quotes.buffer_unordered(ASKED_AT_ONCE).filter_map(ready);
         let of_files = media.news(&self.place.id).map(Anew::Message);

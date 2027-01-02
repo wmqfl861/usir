@@ -1187,6 +1187,7 @@ impl Run {
         self.held[i].remove(&id);
         let left = self.world.archived(&self.phones[i], &chat.id);
         if !left.iter().any(|message| message.id == id) {
+            self.known.is_gone(&id);
             self.traceless.insert(id);
         }
     }

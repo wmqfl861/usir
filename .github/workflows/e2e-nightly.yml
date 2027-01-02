@@ -491,13 +491,15 @@ jobs:
   # WP0, with the same phones (tests/e2e/wp0/older_app.sh): they begin with an older version
   # of the core library and update one after the other, while things wait to be sent. All
   # that they showed is still there, what waited arrives, and old and new versions get on.
+  # Then one of the two servers is an older version, and is upgraded while they write
+  # (tests/e2e/wp0/older_server.sh).
   #
-  # About 45 minutes, 20 of them the walks at random; on a runner of its own, as nothing else
+  # About an hour, 20 minutes of it the walks at random; on a runner of its own, as nothing else
   # can work with servers that go away all the time.
   three-phones:
     name: three phones at random
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
@@ -560,6 +562,18 @@ jobs:
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
+      # As above each release has its turn, and until there is one it is version 19, which may
+      # give way to a later one: afterwards the newest app and the newest server have to get on
+      # with every release. The script empties the environment and prints its logs itself.
+      - name: a server that is behind (WP0)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          mapfile -t older < <(git ls-remote --refs --tags origin 'server-v*' | cut -f1)
+          [ ${#older[@]} -gt 0 ] || older=(28ac7a08be3ee4e33d0cfcc237b1ad0f28d69c27)
+          commit=${older[GITHUB_RUN_NUMBER / 2 % ${#older[@]}]}
+          git fetch --quiet --depth 1 origin "$commit"
+          tests/e2e/wp0/older_server.sh "$commit" "hs$((1 + GITHUB_RUN_NUMBER % 2))"
 
   # WP8, with hs1 and hs2 (tests/e2e/wp8/android_app.sh): two people, each with an app of
   # their own on this one emulator, sign up on the two servers, meet in communities and come
@@ -791,7 +805,7 @@ jobs:
       # `cargo random` is all of them, and each step says by --test, --lib and the name what it
       # runs. For one crate alone cargo chooses other features of the third-party crates, and
       # compiles the Matrix SDK again.
-      CARGO_ALIAS_RANDOM: test --locked -p usir-dm -p usir-community -p usir-store -p usir-security -p usir-core
+      CARGO_ALIAS_RANDOM: test --locked -p usir-dm -p usir-community -p usir-store -p usir-security -p usir-testkit -p usir-core
     steps:
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
@@ -850,6 +864,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: core
         run: WALK_FROM=$((GITHUB_RUN_NUMBER * 100000)) WALKS=8000 cargo random --lib provider::tests::walking
+      - name: after a key is replaced (WP4)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: core
+        run: WALK_FROM=$((GITHUB_RUN_NUMBER * 100000)) WALKS=60000 cargo random --lib nothing_from_before_a_rotation_is_used
       - name: two people who change their phones (WP4)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: core

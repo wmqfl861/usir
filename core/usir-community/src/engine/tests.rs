@@ -912,6 +912,9 @@ struct Knobs {
     /// The server's answer about the whole state of a room does not come
     /// while set.
     states_unanswered: Arc<AtomicBool>,
+    /// What the server's next answer about the whole state of a room waits
+    /// for.
+    state_waits_for: Arc<std::sync::Mutex<Option<BoxFuture<'static, ()>>>>,
     /// The device does not have the members of any room while set, and the
     /// server's answer about all of them does not come.
     members_unanswered: Arc<AtomicBool>,
@@ -1002,6 +1005,7 @@ impl Default for Knobs {
             history_invites: Arc::new(AtomicU32::new(0)),
             state_unreadable: Arc::new(AtomicBool::new(false)),
             states_unanswered: Arc::default(),
+            state_waits_for: Arc::default(),
             members_unanswered: Arc::default(),
             member_unanswered: Arc::default(),
             states_read: Arc::default(),
@@ -1397,6 +1401,10 @@ impl MatrixGateway for Flaky {
         }
         if self.knobs.states_unanswered.load(Ordering::SeqCst) {
             return std::future::pending().await;
+        }
+        let waits_for = self.knobs.state_waits_for.lock().unwrap().take();
+        if let Some(it) = waits_for {
+            it.await;
         }
         let mut state = self.inner.room_state(room).await?;
         state.iter_mut().for_each(|event| self.knobs.stamp(event));

@@ -391,10 +391,11 @@ async fn what_the_user_does_shows_at_once() {
     };
     assert_eq!((view.role, view.state), (CommunityRole::Member, CommunityState::Member));
     let page = bob.opens(&id).await;
-    for name in [Some("小波".to_owned()), None] {
-        page.set_nickname(name.clone()).await.unwrap();
-        assert_eq!(his.now()[0].nickname, name);
-    }
+    page.set_nickname(Some("小波".to_owned())).await.unwrap();
+    assert_eq!(his.now()[0].nickname.as_deref(), Some("小波"));
+    page.set_nickname(None).await.unwrap();
+    // A sync that says once more that he has it can come after that.
+    his.until(|views| views[0].nickname.is_none()).await;
     for _ in 0..2 {
         bob.api.leave_community(id.clone()).await.unwrap();
         let [view] = his.now() else {

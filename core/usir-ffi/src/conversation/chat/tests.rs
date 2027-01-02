@@ -618,6 +618,10 @@ async fn a_new_phone_shows_what_was_said_before() {
     let recovery = two.protected().await;
     // Each one is away when the other one writes.
     let mut left = Vec::new();
+    let has_left = |view: &MessageView| {
+        let left = matches!(view.sending, Some(SendState::Sent | SendState::Delivered));
+        left && view.path == Some(MessagePath::Server)
+    };
     for (writer, reader) in [(&two.alice, &two.bob), (&two.bob, &two.alice)] {
         reader.core.set_network(NetworkKind::None);
         let mut connection = reader.core.online.connection();
@@ -625,11 +629,14 @@ async fn a_new_phone_shows_what_was_said_before() {
         let page = two.open(writer).await;
         let id = page.send(write("Are you there?")).await.unwrap();
         let mut pane = Pane::of(&page, WindowStart::Latest).await;
-        two.until(pane.shows(&id, is(&SendState::Sent))).await;
+        two.until(pane.shows(&id, has_left)).await;
         drop((page, pane));
         reader.core.set_network(NetworkKind::Wifi);
         let mut pane = Pane::of(&two.open(reader).await, WindowStart::Latest).await;
         two.until(pane.shows(&id, |_| true)).await;
+        // Otherwise it goes once more, to the new phone.
+        let mut pane = Pane::of(&two.open(writer).await, WindowStart::Latest).await;
+        two.until(pane.shows(&id, is(&SendState::Delivered))).await;
         left.push(id);
     }
     let user = UserId::new(two.alice.core.user_id().unwrap());
