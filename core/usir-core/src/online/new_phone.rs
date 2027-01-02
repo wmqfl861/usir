@@ -5,8 +5,8 @@
 
 use std::time::Duration;
 
+use usir_types::Result;
 use usir_types::clock::timeout;
-use usir_types::{Result, Timestamp};
 
 use super::Work;
 use crate::account::{Login, NewPhone, Phase};
@@ -18,21 +18,25 @@ const LIMIT: Duration = Duration::from_secs(10);
 /// server looks for those every thirty seconds.
 const GRACE: Duration = Duration::from_secs(30);
 
-/// When to ask the server.
+/// When to ask the server, by [`Clock::uptime`](usir_types::Clock::uptime).
 pub(super) struct Lookout {
     /// `None` for not before something happens.
-    due: Option<Timestamp>,
+    due: Option<Duration>,
+}
+
+impl Default for Lookout {
+    /// At the next opportunity.
+    fn default() -> Self {
+        Self {
+            due: Some(Duration::ZERO),
+        }
+    }
 }
 
 impl Lookout {
-    /// Asks at `time` for the first time.
-    pub(super) fn new(time: Timestamp) -> Self {
-        Self { due: Some(time) }
-    }
-
-    /// Something may have happened: asks at `time`.
-    pub(super) fn look_at(&mut self, time: Timestamp) {
-        self.due = Some(time);
+    /// Something may have happened: asks at the next opportunity.
+    pub(super) fn look_soon(&mut self) {
+        self.due = Some(Duration::ZERO);
     }
 }
 
@@ -42,7 +46,7 @@ impl Work {
     /// sync when that did not work, or was not finished before a change of
     /// the phone.
     pub(super) async fn look_for_new_phone(&mut self, login: &Login, lookout: &mut Lookout) {
-        let now = self.clock.now();
+        let now = self.clock.uptime();
         let is_due = lookout.due.is_some_and(|due| due <= now);
         // While this phone is the new one there is no other.
         if !is_due || self.account.state().phase != Phase::SignedIn {

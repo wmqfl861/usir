@@ -3614,7 +3614,7 @@ impl FakeMatrixClient {
     /// Whether the server answers a sync now, or would let it wait.
     fn has_news(&self) -> Result<bool> {
         let server = self.server.lock();
-        server.network.reach()?;
+        server.network.is_there()?;
         let me = self.me(&server)?;
         let state = self.lock();
         let asks_for_rooms = state.room_list.is_due(server.clock.now());
@@ -3627,6 +3627,7 @@ impl FakeMatrixClient {
         let clock = self.server.clock();
         let given_up = pin!(self.given_up.notified());
         let mut waited = select(clock.sleep(timeout), given_up);
+        self.server.lock().network.reach()?;
         loop {
             // Counts from before the look at the server.
             let changed = pin!(self.server.changed.notified());

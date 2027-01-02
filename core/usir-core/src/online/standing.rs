@@ -17,6 +17,7 @@ use tokio::sync::watch;
 use usir_types::Clock;
 use usir_types::clock::timeout;
 
+use super::pace::Rounds;
 use super::set_up::Contact;
 use crate::account::{Account, Login};
 
@@ -32,43 +33,61 @@ const PAUSE_IN_DOUBT: Duration = Duration::from_secs(60);
 /// How long the server has to answer.
 const LIMIT: Duration = Duration::from_secs(10);
 
+/// What the server was asked about it.
+#[derive(Default)]
+pub(super) struct Questions {
+    /// When it was last asked at all, and when a refusal last was the reason.
+    asked: Option<Duration>,
+    doubted: Option<Duration>,
+    /// It has answered since the login, or the app was opened.
+    has_answered: bool,
+    /// It has refused something for a suspension, and did not say more yet.
+    in_doubt: bool,
+    /// The refusals up to now.
+    doubts: Option<watch::Receiver<u64>>,
+}
+
 /// Asks the server of `login` when it is time to, each time that it turns out
 /// to be there, and tells `account`.
 pub(super) async fn keep_up(
     login: Login,
     account: Account,
     mut contact: watch::Receiver<Contact>,
+    rounds: Rounds,
     clock: Arc<dyn Clock>,
 ) {
-    let mut doubts = account.doubts();
-    // When it last asked at all, and when a refusal last made it ask.
-    let (mut asked, mut doubted) = (None, None);
-    let (mut has_answered, mut in_doubt) = (false, false);
+    let mut questions = rounds.standing.lock().await;
+    let Questions {
+        asked,
+        doubted,
+        has_answered,
+        in_doubt,
+        doubts,
+    } = &mut *questions;
+    let doubts = doubts.get_or_insert_with(|| account.doubts());
     loop {
         tokio::select! {
             changed = contact.changed() => if changed.is_err() {
                 return;
             },
-            Ok(()) = doubts.changed() => in_doubt = true,
+            Ok(()) = doubts.changed() => *in_doubt = true,
         }
-        let (last, pause) = match (in_doubt, has_answered) {
-            (true, _) => (doubted, PAUSE_IN_DOUBT),
-            (false, false) => (asked, PAUSE_IN_DOUBT),
-            (false, true) => (asked, PAUSE),
+        let (last, pause) = match (*in_doubt, *has_answered) {
+            (true, _) => (*doubted, PAUSE_IN_DOUBT),
+            (false, false) => (*asked, PAUSE_IN_DOUBT),
+            (false, true) => (*asked, PAUSE),
         };
-        // After the clock was set back nobody can tell how long ago it was.
-        let waited = last.and_then(|last| clock.now().checked_duration_since(last));
-        if waited.is_some_and(|waited| waited < pause) {
+        if last.is_some_and(|last| clock.uptime() < last.saturating_add(pause)) {
             continue;
         }
         let answer = timeout(&*clock, LIMIT, login.server.standing()).await;
-        asked = Some(clock.now());
-        if in_doubt {
-            doubted = asked;
+        *asked = Some(clock.uptime());
+        if *in_doubt {
+            *doubted = *asked;
         }
         match answer {
             Ok(Ok(standing)) => {
-                (has_answered, in_doubt) = (true, false);
+                (*has_answered, *in_doubt) = (true, false);
                 account.set_standing(&login.device_id, standing).await;
             }
             Ok(Err(e)) => account.refused(&login.device_id, &e).await,

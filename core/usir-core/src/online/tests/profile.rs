@@ -45,11 +45,21 @@ impl App {
 
     /// Until this phone knows that the server has the name and the picture.
     pub(super) async fn has_settled(&self) {
+        let is_told = |kept: &str| !kept.contains("named_by") && !kept.contains("pictured_by");
+        self.keeps(is_told).await;
+    }
+
+    /// Until this phone has written down `name`.
+    pub(super) async fn has_written(&self, name: &str) {
+        self.keeps(|kept| kept.contains(name)).await;
+    }
+
+    /// Until what it keeps of the profile is `so`.
+    async fn keeps(&self, so: impl Fn(&str) -> bool) {
         let archive = self.its_archive();
         until(async || {
             let kept = archive.record("profile", "own").await.unwrap().unwrap_or_default();
-            let kept = String::from_utf8(kept).unwrap();
-            !kept.contains("named_by") && !kept.contains("pictured_by")
+            so(&String::from_utf8(kept).unwrap())
         })
         .await;
     }
