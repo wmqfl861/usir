@@ -86,6 +86,7 @@ mod community;
 mod deletion;
 mod device_removal;
 mod gaps;
+mod ignoring;
 mod members;
 mod nudges;
 mod push;
@@ -101,6 +102,7 @@ pub use community::*;
 pub use deletion::*;
 pub use device_removal::*;
 pub use gaps::*;
+pub use ignoring::*;
 pub use members::*;
 pub use nudges::*;
 pub use push::*;
@@ -512,6 +514,9 @@ macro_rules! matrix_conformance_tests {
             nudges_go_in_the_clear_into_direct_chats,
             nudges_go_nowhere_else,
             nudges_have_a_limit,
+            ignore_lists_come_with_the_syncs,
+            ignored_accounts_are_not_heard,
+            invitations_of_ignored_accounts_do_not_show,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {

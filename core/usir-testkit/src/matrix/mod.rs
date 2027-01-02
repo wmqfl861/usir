@@ -127,6 +127,7 @@ mod communities;
 pub mod conformance;
 mod cuts;
 mod devices;
+mod ignoring;
 mod lists;
 mod logins;
 mod media;
@@ -511,6 +512,8 @@ struct Device {
     /// real client's store it does not go back when the device is opened
     /// again.
     push_rules: Option<Vec<PushRule>>,
+    /// The same for the ignore list of its account.
+    ignore_list: Option<BTreeSet<UserId>>,
     /// Who hears of the room keys it gets ([`MatrixGateway::room_keys`]).
     room_keys: Subscribers<Vec<(RoomId, RoomKeyId)>>,
 }
@@ -1818,6 +1821,7 @@ impl Server {
         for room_id in &entered {
             self.fill_in(me, room_id, &mut inbox);
         }
+        inbox.retain(|item| !self.keeps_out_of_sync(user, item));
         let mut timelines: BTreeMap<&RoomId, Vec<usize>> = BTreeMap::new();
         let mut holes: BTreeMap<&RoomId, Hole> = BTreeMap::new();
         for item in &inbox {
@@ -2577,7 +2581,11 @@ impl Server {
         let found = known.and_then(|room| Some((room, *room.positions.get(event)?)));
         match found {
             Some((room, position)) if room.visible_to(user, position) && room.is_known_to(user, position) => {
-                Ok(position)
+                let event = &room.timeline[position];
+                match self.keeps_away(user, &event.sender, event.state_key.as_deref()) {
+                    true => Err(not_found("event not found")),
+                    false => Ok(position),
+                }
             }
             _ => Err(not_found("event not found")),
         }
@@ -3686,6 +3694,7 @@ impl MatrixGateway for FakeMatrixClient {
         // Before the first sync of the device counts as one.
         let has_other_push_rules = server.has_other_push_rules(&me);
         server.sync_push_rules(&me);
+        server.sync_ignore_list(&me);
         let (mut items, inbox) = server.take_sync(&me);
         if server.note_other_devices(&me) {
             items.push(SyncItem::OwnDevices);
@@ -4074,9 +4083,12 @@ impl MatrixGateway for FakeMatrixClient {
         let page = asked.latest_of(&gap, &me.0, limit);
         asked.pages.push((me.0.clone(), page.clone()));
         let first = page.first().copied();
-        let seen = page.into_iter().filter(|position| asked.visible_to(&me.0, *position));
-        let (deleted, seen): (Vec<usize>, Vec<usize>) = seen.partition(|position| asked.is_deleted(*position));
         let asked = server.room(room)?;
+        let seen = page.into_iter().filter(|&position| {
+            let event = &asked.timeline[position];
+            asked.visible_to(&me.0, position) && !server.keeps_away(&me.0, &event.sender, event.state_key.as_deref())
+        });
+        let (deleted, seen): (Vec<usize>, Vec<usize>) = seen.partition(|position| asked.is_deleted(*position));
         let deleted = deleted.into_iter();
         let deleted = deleted
             .map(|position| asked.timeline[position].event_id.clone())
@@ -4482,6 +4494,14 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let (me, _) = self.me(&server)?;
         server.set_account_data(&me, room, event_type, content)
+    }
+
+    async fn ignore_list(&self) -> Result<Option<BTreeSet<UserId>>> {
+        self.synced_ignore_list()
+    }
+
+    async fn set_ignore_list(&self, users: &BTreeSet<UserId>) -> Result<()> {
+        self.write_ignore_list(users)
     }
 
     async fn set_global_name(&self, name: Option<&str>) -> Result<()> {
