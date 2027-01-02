@@ -24,6 +24,7 @@ use super::Reply;
 use super::jobs::{Done, InRoom, in_good_standing};
 use super::lost::not_back_yet;
 use super::state::{Core, Kept};
+use super::tasks::Task;
 use crate::chat::wrong_state;
 
 /// How often the user can nudge the same peer within [`NUDGES_WITHIN`]. The
@@ -54,6 +55,20 @@ pub(super) fn nudge_rule() -> PushRule {
 }
 
 impl Core {
+    /// A sync is over. The first one since the start shows whether the
+    /// server's push rule is as the user wants it: another phone, another app
+    /// of the account or a backup may have left it otherwise.
+    pub async fn look_at_nudge_rule(&mut self) {
+        if std::mem::replace(&mut self.saw_nudge_rule, true) {
+            return;
+        }
+        let synced = self.deps.push_rules.synced_push_rules().await.ok().flatten();
+        let is_there = synced.map(|rules| rules.contains(&nudge_rule()));
+        if is_there != Some(self.settings.nudges) {
+            self.tasks.schedule(Task::KeepNudgeRule, self.now());
+        }
+    }
+
     /// Asks the peer of a chat to come online.
     pub fn nudge(&mut self, id: ConversationId, reply: Reply<()>) {
         let now = self.now();

@@ -53,6 +53,9 @@ pub enum Op {
     Connect(Path),
     /// The channel breaks; what is in flight is lost.
     Disconnect,
+    /// Phone `i` has waited for a receipt on the channel for too long, if it
+    /// waits for one. The channel may work all the same.
+    Silence(usize),
     /// Up to `n` frames from phone `i` arrive.
     Deliver(usize, u8),
     /// Phone `i` fetches from the server.
@@ -217,6 +220,12 @@ struct Link {
     path: Path,
     /// Frames in flight from each phone.
     queues: [VecDeque<Body>; 2],
+    /// Whether something of its peer came through the server to each phone
+    /// meanwhile, and no receipt went there since.
+    bypassed: [bool; 2],
+    /// Whether each phone waited for a receipt for too long
+    /// ([`Op::Silence`]), and got none since.
+    silent: [bool; 2],
 }
 
 /// How large the files of a message on this path may be.
@@ -371,6 +380,10 @@ pub struct Events {
     pub uploads_lost: u64,
     /// Posts of which a phone heard from a sync that they went through.
     pub answers_from_syncs: u64,
+    /// Channels on which a phone waited for a receipt for too long.
+    pub silences: u64,
+    /// Receipts through the server while a channel was up.
+    pub receipts_both_ways: u64,
 }
 
 impl Events {
@@ -406,6 +419,8 @@ impl Events {
         self.uploads += other.uploads;
         self.uploads_lost += other.uploads_lost;
         self.answers_from_syncs += other.answers_from_syncs;
+        self.silences += other.silences;
+        self.receipts_both_ways += other.receipts_both_ways;
     }
 }
 
@@ -624,6 +639,13 @@ impl World {
                 self.with(i, Input::Local, |d| d.check_retention(now));
             }
             Op::Retry(i) => self.with(i, Input::Local, Delivery::retry),
+            Op::Silence(i) => {
+                if self.phones[i].delivery.as_ref().is_some_and(Delivery::awaits_receipt) {
+                    self.traffic.events.silences += 1;
+                    self.link.as_mut().expect("a channel is up").silent[i] = true;
+                    self.with(i, Input::Local, Delivery::channel_silent);
+                }
+            }
             Op::Never(i, never) => self.set_never(i, never),
             Op::Limit(i, limit) => {
                 self.phones[i].limit = limit;
@@ -800,7 +822,11 @@ impl World {
                         let id = MessageId::new(recall.message_id.clone());
                         self.note_number(i, recall.epoch, recall.seq, &id, false);
                     }
-                    Body::Ack(_) => self.phones[i].server_brought = false,
+                    // What came beside the channel needs one there too.
+                    Body::Ack(_) => {
+                        let bypassed = self.link.as_ref().is_some_and(|link| link.bypassed[i]);
+                        self.phones[i].server_brought &= bypassed;
+                    }
                     _ => {}
                 }
                 self.link.as_mut().expect("frames only while a channel is up").queues[i].push_back(body);
@@ -827,6 +853,14 @@ impl World {
                 let phone = &mut self.phones[i];
                 let server = phone.server;
                 let through_server = std::mem::take(&mut phone.server_brought);
+                let counts = phone.delivery.as_ref().is_some_and(|d| d.channel().is_some());
+                if let Some(link) = self.link.as_mut().filter(|_| counts) {
+                    self.traffic.events.receipts_both_ways += 1;
+                    if !std::mem::take(&mut link.bypassed[i]) {
+                        self.violations
+                            .push(format!("phone {i} gave the server a receipt beside a channel"));
+                    }
+                }
                 if server < ServerUse::Everything {
                     self.traffic.events.receipts_all_the_same += 1;
                     if server < ServerUse::Receipts || !through_server {
@@ -980,6 +1014,7 @@ impl World {
 
     fn begin(&mut self, i: usize, posted: Posted) {
         self.check_server(i, &posted);
+        self.check_beside(i, &posted);
         if matches!(self.phones[i].crash, Some(Crash::AfterCommit)) {
             // The phone will not know that it never went.
             self.phones[i].left.extend(posted.message().cloned());
@@ -1010,6 +1045,21 @@ impl World {
         if !allowed {
             self.violations
                 .push(format!("phone {i} gave the server {posted:?} ({server:?})"));
+        }
+    }
+
+    /// The server gets nothing that the channel takes, unless nobody knows
+    /// whether that works.
+    fn check_beside(&mut self, i: usize, posted: &Posted) {
+        let counts = self.phones[i].delivery.as_ref().is_some_and(|d| d.channel().is_some());
+        let Some(link) = self.link.as_ref().filter(|_| counts) else {
+            return;
+        };
+        let file = posted.message().and_then(|id| self.traffic.files.get(id).copied());
+        let fits = file.is_none_or(|size| size <= file_limit(link.path));
+        if fits && !link.silent[i] {
+            self.violations
+                .push(format!("phone {i} gave the server {posted:?} beside a channel"));
         }
     }
 
@@ -1163,6 +1213,8 @@ impl World {
         self.link = Some(Link {
             path,
             queues: [VecDeque::new(), VecDeque::new()],
+            bypassed: [false; 2],
+            silent: [false; 2],
         });
         for i in 0..2 {
             self.with(i, Input::PeerShowsUp, |d| d.channel_opened(path));
@@ -1195,6 +1247,7 @@ impl World {
         let Some(body) = link.queues[from].pop_front() else {
             return;
         };
+        link.silent[to] &= !matches!(body, Body::Hello(_) | Body::Summary(_) | Body::Ack(_));
         let now = self.time(to);
         match body {
             Body::Hello(hello) => {
@@ -1262,6 +1315,7 @@ impl World {
                 Note::Recall(content) => {
                     let recall = IncomingRecall::from_content(&self.room_id, &content, &from);
                     self.phones[i].server_brought = true;
+                    self.link.iter_mut().for_each(|link| link.bypassed[i] = true);
                     self.take_recall(i, Input::PeerShowsUp, &recall.expect("a valid recall"), Path::Server);
                 }
             }
@@ -1279,6 +1333,7 @@ impl World {
             let msg = IncomingMsg::from_room_event(&stored.event).expect("a valid event");
             let now = self.time(i);
             self.phones[i].server_brought = true;
+            self.link.iter_mut().for_each(|link| link.bypassed[i] = true);
             let mut known = self.message(i, &msg.id).filter(|known| known.recalled_by().is_none());
             if let Some(place) = place(&stored.event.content) {
                 // It says where the file is, however the message came before.

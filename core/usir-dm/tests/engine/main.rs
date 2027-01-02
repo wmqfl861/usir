@@ -31,6 +31,7 @@ mod requests;
 mod restored;
 mod rotation;
 mod settings;
+mod silence;
 mod suspended;
 mod timeline;
 mod transfers;

@@ -2,6 +2,7 @@
 
 //! The network, the disk and the app fail in the middle.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use usir_dm::engine::ChatState;
@@ -424,6 +425,40 @@ fn what_a_full_disk_kept_from_being_saved_is_saved_later() {
     assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
     world.restart(&mut bob);
     assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+}
+
+/// The phone is full when it has checked a request, so that does not show.
+#[test]
+fn a_block_keeps_a_request_away_that_is_not_saved_yet() {
+    for is_known in [false, true] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        if is_known {
+            let chat = world.request(&alice, &bob);
+            world.decline(&bob, &chat).unwrap();
+            world.sync_all(&[&alice, &bob]);
+        }
+        let answer = bob.network.hold_answer(Call::CheckContact);
+        let chat = world.start(&alice, start(&bob.user)).unwrap();
+        world.sync(&bob);
+        bob.disk.set_full(true);
+        answer.open();
+        world.run();
+        assert_eq!(bob.state(&chat), None);
+        let error = world.block(&bob, &alice.user).unwrap_err();
+        assert_eq!(error.code, client_codes::INTERNAL);
+        bob.disk.set_full(false);
+        bob.network.take_calls();
+        world.pass(5 * SECOND);
+        assert_eq!(world.blocked(&bob), BTreeSet::from([alice.user.clone()]));
+        assert_eq!(bob.state(&chat), None, "{is_known}");
+        assert_eq!(membership(&mut world, &bob, &chat), Some(Membership::Invite));
+        // Nobody hears of it, and nothing is left of it.
+        assert_eq!(bob.network.take_calls(), [Call::WriteIgnoreList]);
+        for prefix in ["request/", "invite/", "leaving/"] {
+            assert_eq!(world.kept(&bob, prefix), Vec::<String>::new());
+        }
+    }
 }
 
 #[test]

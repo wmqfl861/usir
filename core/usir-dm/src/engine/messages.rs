@@ -240,7 +240,9 @@ impl Core {
         let Some(last) = past.and_then(|past| past.read_to.clone()) else {
             return Ok(());
         };
-        // One that came from the server has a mark.
+        // One that came from the server has a mark. When the other phone had it
+        // from there as well, nobody can say whether the backup brought it, and
+        // what comes late in front of it is taken for seen.
         let last = self.message(id, &last.id).await?.filter(|last| !last.is_unproven());
         let past = self.chats.get_mut(id).and_then(|chat| chat.past.as_mut());
         if let (Some(_), Some(past)) = (last, past) {
@@ -562,12 +564,13 @@ impl Core {
     }
 
     /// The same, whether or not there may soon be a channel. Nothing, unless
-    /// both are in the chat and this phone knows whom it sends to; and only
-    /// that the user took a message back, unless nothing stands against the
-    /// peer and this phone knows what both sides want. No messages while the
-    /// account is suspended, or while its server has lost the room.
+    /// the peer may have the chat and this phone knows whom it sends to; and
+    /// only that the user took a message back, unless both are in the chat,
+    /// nothing stands against the peer and this phone knows what both sides
+    /// want. No messages while the account is suspended, or while its server
+    /// has lost the room.
     pub fn server_use_without_channel(&self, id: &ConversationId) -> ServerUse {
-        let Some(chat) = self.chats.get(id).filter(|chat| chat.is_open()) else {
+        let Some(chat) = self.hears_recalls(id) else {
             return ServerUse::Nothing;
         };
         if self.phone(id).is_none() {
@@ -945,13 +948,18 @@ impl Core {
     }
 
     /// The peer's phone sent something that it sends only in a chat. So the
-    /// peer accepted the request, also when the server did not say so yet.
-    /// When the request counts as declined, the chat is over since, unless it
-    /// only seemed so because the server had lost the room.
+    /// peer accepted the request, or saw that the user did, also when the
+    /// server did not say so yet. When the request counts as declined, the chat
+    /// is over since, unless it only seemed so because the server had lost the
+    /// room.
     pub fn take_as_accepted(&mut self, id: &ConversationId) {
         let Some(chat) = self.chats.get(id) else {
             return;
         };
+        if chat.state == ChatState::Incoming && chat.accepted {
+            self.tasks.cancel(&Task::Accept(id.clone()));
+            return self.joined(id);
+        }
         let (state, server_blocked, is_lost) = (chat.state, chat.server_blocked, chat.room_lost.is_some());
         if matches!(state, ChatState::Requested | ChatState::Declined) {
             self.activate(id, self.time());
@@ -963,6 +971,9 @@ impl Core {
             return self.lose(id);
         }
         self.over(id, ChatState::PeerLeft, self.time());
+        if is_lost {
+            self.over_by_loss(id);
+        }
         if server_blocked {
             self.ended_by_server(id, self.time());
         }
@@ -1430,7 +1441,7 @@ impl Core {
         if settings.community_requests && !before.community_requests {
             self.wanted_again();
         }
-        if settings.nudges != before.nudges {
+        if settings.nudges != before.nudges && self.saw_nudge_rule {
             self.tasks.schedule(Task::KeepNudgeRule, self.now());
         }
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {

@@ -68,7 +68,7 @@ sudo ./lab.sh chats roam                                 # 一段私聊
 sudo unshare --mount --net bash -c 'mount --make-rprivate / && mount -t tmpfs tmpfs /run/netns && ip link set lo up && ./lab.sh cone-cone 20'
 ```
 
-结果默认写进 `results/<情形>.jsonl`。报告用的数据：`results/lab1/`（往返 100 毫秒，十种情形各 20 次），`results/rtt200/` 和 `results/rtt300/`（`DELAY_MS=50` 和 `75`，四种情形各 10 次），`results/relay-wait-0/`（把 `usir-p2p` 里经中继的路等直连的 1 秒改成 0 编出的对照，用 `NATLAB_BIN` 指定那个程序），`results/joined-handshakes/`（几次握手一起做以前和以后，不丢包的、丢包的、传文件的），`results/chats/`（一段私聊）。一次测量一行：
+结果默认写进 `results/<情形>.jsonl`。报告用的数据：`results/lab1/`（往返 100 毫秒，十种情形各 20 次），`results/rtt200/` 和 `results/rtt300/`（`DELAY_MS=50` 和 `75`，四种情形各 10 次），`results/relay-wait-0/`（把 `usir-p2p` 里经中继的路等直连的 1 秒改成 0 编出的对照，用 `NATLAB_BIN` 指定那个程序），`results/joined-handshakes/`（几次握手一起做以前和以后，不丢包的、丢包的、传文件的），`results/chats/`（一段私聊：`before/` 是几次握手一起做以前，`after/` 是以后，`server-too/` 又加上了“通道上 2 秒没有回执，就也从服务器走一份”）。一次测量一行：
 
 | 字段 | 含义 |
 | --- | --- |
@@ -116,7 +116,7 @@ sudo unshare --mount --net bash -c 'mount --make-rprivate / && mount -t tmpfs tm
 | `tunnel-N` | 断网 N 秒，系统告诉 App |
 | `dead-N` | 断网 N 秒，系统没有察觉 |
 
-结果在 `chats.jsonl`，一条消息一行：`from` 谁写的，`at_ms` 开始以后多久写的，`took_ms` 过了多久显示在对方手机上（没有到是 `null`），`paths` 走了哪些路（`direct`、`relayed`、`server`）。发生的事和每台手机的小结也各一行。`summarize.py` 把它们列成表。
+结果在 `chats.jsonl`，一条消息一行：`from` 谁写的，`at_ms` 开始以后多久写的，`took_ms` 过了多久显示在对方手机上（没有到是 `null`），`paths` 是写的一方把它交给了哪些路（`direct`、`relayed`、`server`）。发生的事和每台手机的小结也各一行。`summarize.py` 把它们列成表。
 
 ## 搭的时候碰到的三件事
 

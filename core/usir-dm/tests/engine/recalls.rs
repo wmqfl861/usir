@@ -17,7 +17,7 @@ use usir_types::{Clock, ConversationId, ErrorKind, MatrixGateway, MessageId, Usi
 use crate::channels::{apps_open, clear, connected, is_connected, over};
 use crate::network::{Call, Fault};
 use crate::trust::{from_device, from_unknown};
-use crate::world::{Phone, RECALLED, World, room_of, said, start, talking, through_server};
+use crate::world::{Phone, RECALLED, World, room_of, said, start, start_with, talking, through_server};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -795,6 +795,41 @@ fn a_recall_that_is_quicker_than_the_answer_to_the_request_counts() {
     assert_eq!(world.messages(&alice, &chat), said(&[("bob", RECALLED)]));
     assert!(!world.keeps(&alice, "Hello"));
     assert_eq!(world.unread(&alice, &chat), 0);
+}
+
+/// The user has accepted, and the answer of the server has not come yet.
+#[test]
+fn a_recall_that_is_quicker_than_the_answer_to_the_user_counts() {
+    for leaves in [false, true] {
+        let mut world = World::new();
+        let (alice, mut bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = world.start(&alice, start_with(&bob.user, "Hello")).unwrap();
+        world.sync(&bob);
+        let gate = bob.network.hold_answer(Call::Join);
+        let accepting = world.begin(bob.accepting(&chat));
+        world.sync(&alice);
+        let id = world.archived(&alice, &chat)[0].id.clone();
+        world.recall(&alice, &chat, &id).unwrap();
+        assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+        world.sync(&bob);
+        assert_eq!(bob.state(&chat), Some(ChatState::Active));
+        assert_eq!(world.messages(&bob, &chat), said(&[("alice", RECALLED)]));
+        accepting.answer().unwrap().unwrap();
+        if leaves {
+            // Nobody tells him again.
+            world.delete(&alice, &chat).unwrap();
+        }
+        gate.open();
+        world.run();
+        world.restart(&mut bob);
+        world.sync_all(&[&alice, &bob]);
+        world.pass(HOUR);
+        all_is_done(&mut world, &[&alice, &bob]);
+        let state = if leaves { ChatState::PeerLeft } else { ChatState::Active };
+        assert_eq!(bob.state(&chat), Some(state));
+        assert_eq!(world.messages(&bob, &chat), said(&[("alice", RECALLED)]));
+        assert!(!world.keeps(&bob, "Hello"));
+    }
 }
 
 #[test]
