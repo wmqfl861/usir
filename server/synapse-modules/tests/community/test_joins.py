@@ -339,6 +339,17 @@ def test_rows_that_are_out_of_date_do_not_keep_an_account_out() -> None:
     assert rows(server, CAT) == sorted(spaces)
 
 
+def test_a_removal_that_does_not_hold_changes_no_row() -> None:
+    """As when whoever bans them loses that right in the same moment."""
+    server = start_server()
+    space_id = server.create_community("owner")
+    join(server, space_id, "cat")
+    for membership in ("ban", "leave"):
+        server.api.in_vain(CAT, space_id, membership)
+        server.settle()
+        assert rows(server, CAT) == [space_id]
+
+
 def test_a_full_pass_corrects_the_rows_of_its_community() -> None:
     server = start_server()
     space_id = server.create_community("owner")

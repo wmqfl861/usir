@@ -43,7 +43,9 @@ class Server:
         self.signature: defer.Deferred[None] = defer.Deferred()
         self.refusal: Exception | None = None
         self.members = SimpleNamespace(update_membership=self.change)
-        self.federation = SimpleNamespace(on_make_join_request=self.template)
+        self.federation = SimpleNamespace(
+            on_make_join_request=self.template, on_make_leave_request=self.template_to_leave
+        )
         #: The content of every membership change, in order.
         self.contents: list[Any] = []
         #: What other servers say about their users.
@@ -123,6 +125,12 @@ class Server:
         self.done.append(("template", room_id, user_id))
         return f"join of {user_id}"
 
+    async def template_to_leave(self, origin: str, room_id: str, user_id: str) -> str:
+        if self.refusal is not None:
+            raise self.refusal
+        self.done.append(("leave", room_id, user_id))
+        return f"leave of {user_id}"
+
     def invite(
         self,
         user_id: str,
@@ -136,6 +144,9 @@ class Server:
 
     def ask_to_join(self, user_id: str, room_id: str, origin: str = THERE) -> defer.Deferred[str]:
         return started(self.federation.on_make_join_request(origin, room_id, user_id))
+
+    def ask_to_leave(self, user_id: str, room_id: str, origin: str = THERE) -> defer.Deferred[str]:
+        return started(self.federation.on_make_leave_request(origin, room_id, user_id))
 
     async def ask_for_profile(self, user_id: str) -> Any:
         self.done.append(("profile", user_id))
@@ -168,25 +179,65 @@ def test_a_join_follows_the_invitation_that_is_on_its_way() -> None:
     assert server.reactor.getDelayedCalls() == []  # nothing left that would time out
 
 
-def accepted(server: Server, room_id: str = THEIRS, user_id: str = LOCAL) -> defer.Deferred[Any]:
-    """A user of this server joins a room, being invited as far as they were told."""
+def test_who_declines_an_invitation_that_is_on_its_way_leaves_after_it() -> None:
+    """Or who takes an application back. Otherwise they would stay invited here."""
+    server = Server()
+    invited = server.invite(ANN, CHANNEL)
+    leave = server.ask_to_leave(ANN, CHANNEL)
+    server.reactor.advance(crossings.INVITATION_S - 1)
+    assert not leave.called
+    server.signature.callback(None)
+    server.reactor.advance(0)
+    assert (resolve(invited), resolve(leave)) == (("$change", 7), f"leave of {ANN}")
+    assert server.done == [("invite", CHANNEL, ANN), ("leave", CHANNEL, ANN)]
+    assert server.reactor.getDelayedCalls() == []
+    assert server.joins.wait_ms(CHANNEL, ANN) == 0  # only a join keeps invitations back
+
+
+def test_a_leave_waits_for_nothing_else_and_not_for_ever() -> None:
+    server = Server()
+    for user_id, room_id in ((ANN, OTHER), (BOB, CHANNEL), (ANN, PRIVATE), (LOCAL, CHANNEL)):
+        server.invite(user_id, room_id)
+    assert resolve(server.ask_to_leave(ANN, CHANNEL)) == f"leave of {ANN}"
+    assert resolve(server.ask_to_leave(ANN, PRIVATE)) == f"leave of {ANN}"
+    # Synapse refuses what is asked about somebody of another server.
+    assert resolve(server.ask_to_leave(BOB, CHANNEL, HERE)) == f"leave of {BOB}"
+    leave = server.ask_to_leave(ANN, OTHER)
+    server.reactor.advance(crossings.INVITATION_S)
+    assert resolve(leave) == f"leave of {ANN}"
+    server.refusal = SynapseError(403, "You are not invited to this room.")
+    with pytest.raises(SynapseError, match="You are not invited"):
+        resolve(server.ask_to_leave(ANN, CHANNEL))
+
+
+def says(
+    action: str, server: Server, room_id: str = THEIRS, user_id: str = LOCAL
+) -> defer.Deferred[Any]:
+    """A user of this server joins or leaves a room, being invited as far as they were told."""
     server.told[(room_id, user_id)] = ("invite", "$invitation")
     server.signature.callback(None)
     target = UserID.from_string(user_id)
-    return started(server.members.update_membership(None, target, room_id, "join"))
+    return started(server.members.update_membership(None, target, room_id, action))
 
 
-def test_whoever_accepts_an_invitation_waits_until_it_is_part_of_the_room() -> None:
+@pytest.mark.parametrize("action", ["join", "leave"])
+def test_whoever_answers_an_invitation_waits_until_it_is_part_of_the_room(action: str) -> None:
     server = Server()
     server.rooms.add(THEIRS)
     server.state[(THEIRS, LOCAL)] = "$removal"  # they were there before
-    join = accepted(server)
+    answer = says(action, server)
     server.reactor.advance(1)
-    assert not join.called
+    assert not answer.called
     server.state[(THEIRS, LOCAL)] = "$invitation"
     server.reactor.advance(0.1)
-    assert resolve(join) == ("$change", 7)
+    assert resolve(answer) == ("$change", 7)
     assert server.reactor.getDelayedCalls() == []
+
+
+def test_whoever_removes_somebody_invited_does_not_wait() -> None:
+    server = Server()
+    server.rooms.add(THEIRS)
+    assert resolve(says("kick", server)) == ("$change", 7)
 
 
 @pytest.mark.parametrize("why", ["not in the room", "not all of it", "ours", "withdrawn"])
@@ -197,7 +248,7 @@ def test_a_join_does_not_wait_where_that_changes_nothing(why: str) -> None:
         server.rooms.add(room_id)
     if why == "not all of it":
         server.partial.add(room_id)
-    join = accepted(server, room_id)
+    join = says("join", server, room_id)
     if why == "withdrawn":
         assert not join.called
         server.told[(room_id, LOCAL)] = ("leave", "$withdrawal")
@@ -208,8 +259,8 @@ def test_a_join_does_not_wait_where_that_changes_nothing(why: str) -> None:
 def test_an_invitation_that_does_not_arrive_keeps_a_join_waiting_for_seconds_only() -> None:
     server = Server()
     server.rooms.add(THEIRS)
-    join = accepted(server)
-    for _ in range(crossings.ACCEPTED_S * 10 - 1):
+    join = says("join", server)
+    for _ in range(crossings.ANSWERED_S * 10 - 1):
         server.reactor.advance(0.1)
     assert not join.called
     server.reactor.advance(0.1)
