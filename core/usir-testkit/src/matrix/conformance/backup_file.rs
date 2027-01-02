@@ -19,9 +19,9 @@ pub(super) async fn private_keys(account: &TestAccount) -> PrivateKeys {
 }
 
 /// The room keys that `account` has.
-async fn room_keys(account: &TestAccount) -> Vec<Value> {
+pub(super) async fn room_keys(account: &TestAccount) -> Vec<Value> {
     let room_keys = account.crypto.export_room_keys().await.expect("export the room keys");
-    room_keys.collect().await
+    room_keys.try_collect().await.expect("read the room keys")
 }
 
 /// `keys` are refused with `Conflict` `code`, and `account` holds the same
@@ -253,6 +253,33 @@ pub async fn room_keys_go_to_another_phone(harness: &dyn MatrixHarness) {
     let again = next.crypto.import_room_keys(exported.clone()).await;
     assert_eq!(again.expect("take them again"), RoomKeysImported::default());
     assert_eq!(room_keys(&next).await.len(), exported.len());
+}
+
+/// Also those of a room that the account has left, and from there on to the
+/// phone after that, which never was in any of the rooms.
+pub async fn the_room_keys_of_every_room_go_along(harness: &dyn MatrixHarness) {
+    let (alice, bob, left) = shared_encrypted_room(harness).await;
+    let other = encrypted_room(harness, &alice, &[&bob]).await;
+    register_peer(harness, &alice, &bob, &other).await;
+    let mut all = BTreeSet::new();
+    for room in [&left, &other] {
+        let event = send_text(&alice, room, "from alice").await;
+        sees(harness, &bob, &event).await;
+        all.insert(harness.session_of(&bob, room, &event).await);
+    }
+    for room in [&left, &other] {
+        bob.matrix.leave(room).await.expect("leave");
+    }
+
+    let mut phone = bob;
+    for _ in 0..3 {
+        let exported = room_keys(&phone).await;
+        let sessions = exported.iter().map(|key| key["session_id"].as_str().expect("an ID"));
+        assert_eq!(sessions.map(ToOwned::to_owned).collect::<BTreeSet<_>>(), all);
+        phone = harness.new_device(&phone).await;
+        let imported = phone.crypto.import_room_keys(exported).await;
+        assert_eq!(imported.expect("take the room keys").taken, 2);
+    }
 }
 
 /// Room keys from a file count as neither backed up nor seen used: the

@@ -412,7 +412,7 @@ impl Work<'_> {
         } else if let Some((last, mut oldest)) = last.zip(next_place) {
             for event in part.deleted {
                 let message = self.inner.archive.message_of_event(&self.id, event).await?;
-                oldest = has(&message).map_or(oldest, |place| place.min(oldest));
+                oldest = has(&message.filter(is_placed)).map_or(oldest, |place| place.min(oldest));
             }
             // Those up to `first` are not for this gap, and those up to `older`
             // go where they have been all the time.

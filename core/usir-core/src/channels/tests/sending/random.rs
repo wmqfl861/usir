@@ -834,9 +834,12 @@ impl Life {
         for body in self.written.iter().filter(|body| !of_bob.contains(body)) {
             assert_ne!(there.contains(body), taken_back.contains(body), "{body}");
         }
-        // Then the event of it does not come any more, either.
+        // The event of a deleted one does not come any more, either. Where the
+        // word of the server is not enough, it still stands.
         for message in phone.messages().await.iter().filter(|message| message.marks().unplaced) {
-            assert!(self.of_bob.contains_key(message.event_id.as_ref().unwrap()));
+            let by_bob = |event| self.of_bob.contains_key(event);
+            let is_deleted = !stands(message) || message.event_id.as_ref().is_some_and(by_bob);
+            assert!(is_deleted, "{} has no place", says(message));
         }
         let waits = |body: &&String| {
             let is_overtaken = self.failed.contains(*body) || self.files.contains_key(*body);

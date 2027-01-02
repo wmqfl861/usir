@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::StreamExt;
+use futures::TryStreamExt;
 use serde_json::{Value, json};
 use usir_dm::delivery::OutgoingState;
 use usir_dm::engine::{Block, ChatAlert, ChatState, HIDE_IP, NEVER_SERVER, Progress, Registered, WaitsFor};
@@ -32,7 +32,7 @@ const FROM_BACKUP: Progress = Progress::Waits(WaitsFor::FromBackup);
 /// The room keys that a phone has, which a backup brings as well.
 pub fn room_keys(world: &mut World, phone: &Phone) -> Vec<Value> {
     let client = phone.client();
-    world.call(async move { client.export_room_keys().await.unwrap().collect().await })
+    world.call(async move { client.export_room_keys().await.unwrap().try_collect().await.unwrap() })
 }
 
 pub fn take_room_keys(world: &mut World, phone: &Phone, keys: Vec<Value>) {

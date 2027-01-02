@@ -8,7 +8,10 @@
 //! Whoever calls this has made sure that nobody else has had the account since,
 //! and that both are of the same one.
 
-use futures::StreamExt as _;
+use std::future::ready;
+
+use futures::stream::TryChunksError;
+use futures::{StreamExt as _, TryStreamExt as _};
 use usir_types::crypto::PrivateKeys;
 use usir_types::matrix::{Device, codes as matrix_codes};
 use usir_types::{Result, UsirError};
@@ -70,9 +73,14 @@ impl DeviceIdentity {
         let Some(room_keys) = unless_lost(before.crypto.export_room_keys().await)? else {
             return Ok(());
         };
-        let mut room_keys = room_keys.chunks(ROOM_KEYS);
-        while let Some(room_keys) = room_keys.next().await {
-            unless_lost(self.crypto.import_room_keys(room_keys).await)?;
+        // The store is read room by room, and nobody gets past one that is lost.
+        let mut room_keys = room_keys
+            .map(unless_lost)
+            .try_take_while(|room_key| ready(Ok(room_key.is_some())))
+            .try_chunks(ROOM_KEYS);
+        while let Some(some) = room_keys.try_next().await.map_err(|TryChunksError(_, error)| error)? {
+            let some = some.into_iter().flatten().collect();
+            unless_lost(self.crypto.import_room_keys(some).await)?;
         }
         Ok(())
     }

@@ -35,8 +35,8 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
-use futures::StreamExt;
 use futures::future::{Either, select};
+use futures::{StreamExt, TryStreamExt};
 use sha2::{Digest, Sha256};
 use tokio::sync::OwnedMutexGuard;
 use tokio::task::JoinHandle;
@@ -403,7 +403,7 @@ fn what_came_before_an_import_comes_from_the_server_again() {
         alice.delivered(&chat, &id).await;
         let rows = alice.archive.export(None, 1_000).await.expect("the backup");
         let room_keys = alice.phone.matrix.export_room_keys().await.expect("the room keys");
-        let room_keys = room_keys.collect().await;
+        let room_keys = room_keys.try_collect().await.expect("all of them");
 
         let (new, recovery) = alice.moves(&world).await;
         bob.knows(&new).await;

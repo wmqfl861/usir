@@ -46,8 +46,8 @@ impl App {
     /// The sessions whose messages this phone can decrypt.
     async fn sessions(&self) -> BTreeSet<String> {
         let room_keys = self.login().device.crypto.export_room_keys().await.unwrap();
-        let session = |room_key: serde_json::Value| room_key["session_id"].as_str().unwrap().to_owned();
-        room_keys.map(session).collect().await
+        let sessions = room_keys.map(|room_key| room_key.unwrap()["session_id"].as_str().unwrap().to_owned());
+        sessions.collect().await
     }
 
     /// How many devices this phone has the stores of.

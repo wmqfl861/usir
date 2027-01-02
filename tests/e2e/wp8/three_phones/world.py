@@ -21,6 +21,8 @@ from phones import CoreError, Phone, eventually
 
 #: The mail of both servers ends up here (Mailpit).
 INBOX = "http://127.0.0.1:8025/api/v1"
+#: The channels that every community has from the beginning.
+CHANNELS = {"general", "announcements", "files"}
 
 
 @dataclass(frozen=True)
@@ -172,9 +174,9 @@ def community_of(phone: Phone, community: str) -> dict[str, Any]:
 
 
 def is_in(phone: Phone, community: str) -> bool:
-    """Whether its owner is a member, and in all three channels."""
+    """Whether its owner is a member, and in the three channels."""
     now = community_of(phone, community)
-    return now.get("state") == "member" and len(now["channels"]) == 3
+    return now.get("state") == "member" and now["channels"].keys() >= CHANNELS
 
 
 def _chat_with(phone: Phone, user: str) -> str | None:

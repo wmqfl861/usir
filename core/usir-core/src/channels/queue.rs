@@ -514,6 +514,12 @@ impl Queue {
         self.note(room, |row| row.went.clear());
     }
 
+    /// The event of `message` in `room` does not come any more, and so it does
+    /// not go behind what comes now.
+    pub(super) fn stays(&self, room: &RoomId, message: &MessageId) {
+        self.note(room, |row| row.went.retain(|(went, _)| went != message));
+    }
+
     /// Whether an own message that the server has, and whose event has not
     /// come yet, is behind what comes now. One that went earlier may never
     /// come, because it is among what is missing or because somebody has

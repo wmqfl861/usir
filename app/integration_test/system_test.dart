@@ -382,10 +382,17 @@ void main() {
     push.dispose();
   });
 
+  // The script has given the phone one more address, 10.9.8.7, and two in one
+  // local network. None is of the network that the phone uses. So what goes from
+  // the first ends when the network changes, and what stays near does not.
   phoneTest('the network', (tester) async {
+    final old = await OwnConnection.between('10.9.8.7', '127.0.0.1');
+    final near = await OwnConnection.between('10.9.7.7', '10.9.7.8');
+    final own = await OwnConnection.between('127.0.0.1', '127.0.0.1');
     final networks = StreamIterator(phoneNetwork());
     expect(await networks.moveNext(), isTrue);
     expect(networks.current, isNot(NetworkKind.none));
+    expect(old.isOver, isFalse);
     await user('leave-network');
     do {
       expect(await networks.moveNext(), isTrue);
@@ -393,6 +400,9 @@ void main() {
     await user('come-back');
     expect(await networks.moveNext(), isTrue);
     expect(networks.current, isNot(NetworkKind.none));
+    await old.ends();
+    await near.works();
+    await own.works();
     await networks.cancel();
   });
 

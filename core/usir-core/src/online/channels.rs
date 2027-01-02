@@ -9,12 +9,14 @@ use std::time::Duration;
 
 use futures::stream::{BoxStream, StreamExt};
 use tokio::sync::watch;
+use usir_types::clock::timeout;
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::SyncItem;
 use usir_types::{AppLifecycle, Clock, ErrorKind, Result, RoomId, RoomKeyId, UsirError};
 
 use super::Work;
 use super::set_up::Contact;
+use super::syncing::Course;
 use super::unstored::{Inbox, insist};
 use crate::Host;
 use crate::account::{Account, Login};
@@ -27,6 +29,9 @@ const SEND_AGAIN: Duration = Duration::from_secs(1);
 const LONGEST_IN_FRONT: Duration = Duration::from_secs(60);
 const LONGEST_BEHIND: Duration = Duration::from_secs(10 * 60);
 
+/// How long what waits to go out waits for the first sync.
+const HEARS_WITHIN: Duration = Duration::from_secs(10);
+
 /// What keeps them going.
 pub(super) struct Driver {
     channels: Channels,
@@ -34,17 +39,26 @@ pub(super) struct Driver {
     contact: watch::Receiver<Contact>,
     account: Account,
     host: Host,
+    /// Whether the phone had heard everything when there was this.
+    is_up_to_date: bool,
     clock: Arc<dyn Clock>,
 }
 
 impl Driver {
-    pub(super) fn new(channels: Channels, login: &Login, contact: watch::Receiver<Contact>, work: &Work) -> Self {
+    pub(super) fn new(
+        channels: Channels,
+        login: &Login,
+        contact: watch::Receiver<Contact>,
+        work: &Work,
+        course: &Course,
+    ) -> Self {
         Self {
             channels,
             login: login.clone(),
             contact,
             account: work.account.clone(),
             host: work.host.clone(),
+            is_up_to_date: course.is_up_to_date(&work.signals),
             clock: work.clock.clone(),
         }
     }
@@ -52,11 +66,21 @@ impl Driver {
     pub(super) async fn run(self, items: Inbox<Arc<[SyncItem]>>) {
         // From here on none gets lost, also while it looks at what waits.
         let keys = self.login.device.matrix.room_keys();
-        let sending = self.channels.keep_sending(
-            || *self.contact.borrow(),
-            |before, error, failures| self.pause(before, error, failures),
-        );
+        let sending = async {
+            self.first_sync().await;
+            let pause = |before, error, failures| self.pause(before, error, failures);
+            self.channels.keep_sending(|| *self.contact.borrow(), pause).await;
+        };
         tokio::join!(self.hear(items), self.open(keys), sending);
+    }
+
+    /// Waits until the phone has heard what has happened while nothing worked
+    /// for the account. Somebody may have come since, or have a new phone: they
+    /// get the key of a message only when it goes after that, and never later.
+    async fn first_sync(&self) {
+        let mut contact = self.contact.clone();
+        let heard = contact.wait_for(|contact| self.is_up_to_date || contact.times > 0);
+        let _ = timeout(&*self.clock, HEARS_WITHIN, heard).await;
     }
 
     /// Gives them what the syncs bring.

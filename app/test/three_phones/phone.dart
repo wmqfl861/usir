@@ -137,10 +137,10 @@ class _Pane {
     window.dispose();
   }
 
-  /// Everything from the text [mark] on. For [patience] milliseconds it loads
-  /// what is older until the mark is there, then what is newer, and fills the
-  /// gaps. A window has room for 300 messages.
-  Future<Json> since(String mark, int patience) async {
+  /// Everything from the text [mark] on, or all there is. For [patience]
+  /// milliseconds it loads what is older until the mark is there, then what is
+  /// newer, and fills the gaps. A window has room for 300 messages.
+  Future<Json> since(String? mark, int patience) async {
     bool isMark(TimelineItem item) => switch (item) {
       TimelineItem_Message(
         message: MessageView(content: MessageContent_Text(:final text)),
@@ -148,9 +148,15 @@ class _Pane {
         text == mark,
       _ => false,
     };
+    // Without a mark it begins where nothing is older.
+    int begin() => mark != null
+        ? items.lastIndexWhere(isMark)
+        : edges!.older is WindowEdge_End
+        ? 0
+        : -1;
     final watch = Stopwatch()..start();
     while (watch.elapsedMilliseconds < patience) {
-      final at = items.lastIndexWhere(isMark);
+      final at = begin();
       if (at < 0) {
         final older = edges!.older;
         if (older is WindowEdge_End) break;
@@ -170,7 +176,7 @@ class _Pane {
       }
       await _pause(20);
     }
-    final at = items.lastIndexWhere(isMark);
+    final at = begin();
     return {'found': at >= 0, ...shown(at < 0 ? 0 : at)};
   }
 
@@ -410,7 +416,10 @@ class _Phone {
               'unread': state.unread,
               'mentions': state.unreadMentions,
               'firstUnread': place.firstUnread,
-              ...await pane.since(text('mark'), command['patience']! as int),
+              ...await pane.since(
+                command['mark'] as String?,
+                command['patience']! as int,
+              ),
             };
           } finally {
             pane.close();
@@ -554,6 +563,12 @@ CommunityChange _change(Json command) {
     ),
     'unmute' => CommunityChange.unmute(userId: user()),
     'mute all' => CommunityChange.muteAll(muted: command['on']! as bool),
+    'add a channel' => CommunityChange.addChannel(
+      name: command['name']! as String,
+    ),
+    'remove a channel' => CommunityChange.removeChannel(
+      key: command['key']! as String,
+    ),
     'appoint' => CommunityChange.makeAdmin(userId: user()),
     'dismiss' => CommunityChange.revokeAdmin(userId: user()),
     final other => throw ArgumentError.value(other, 'change'),
@@ -607,7 +622,11 @@ Json _community(CommunityView community) => {
   'channels': {
     for (final channel in community.channels)
       if (channel.access is ChannelAccess_Joined)
-        channel.key: {'room': channel.roomId, 'unread': channel.unread},
+        channel.key: {
+          'name': channel.name,
+          'room': channel.roomId,
+          'unread': channel.unread,
+        },
   },
 };
 

@@ -147,6 +147,23 @@ void main() {
     expect(await phoneNetwork().first, isNot(NetworkKind.none));
   });
 
+  // The script has given the computer more addresses, 10.9.8.7 and two in one
+  // local network, and takes the first away again, as a phone loses its address
+  // when it leaves a network.
+  phoneTest('connections from an address that the phone has lost', (
+    tester,
+  ) async {
+    final old = await OwnConnection.between('10.9.8.7', '127.0.0.1');
+    final near = await OwnConnection.between('10.9.7.7', '10.9.7.8');
+    final own = await OwnConnection.between('127.0.0.1', '127.0.0.1');
+    await outside('lose-address');
+    expect(old.isOver, isFalse, reason: 'the system has ended it');
+    await phoneNetwork().first;
+    await old.ends();
+    await near.works();
+    await own.works();
+  });
+
   phoneTest('the settings of the notices', (tester) async {
     final push = PhonePush(MockUsirApp());
     await push.openSettings();

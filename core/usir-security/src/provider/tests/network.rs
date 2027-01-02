@@ -872,7 +872,7 @@ impl CryptoGateway for Keys {
             .await
     }
 
-    async fn export_room_keys(&self) -> Result<BoxStream<'static, Json>> {
+    async fn export_room_keys(&self) -> Result<BoxStream<'static, Result<Json>>> {
         self.device.export_room_keys().await
     }
 

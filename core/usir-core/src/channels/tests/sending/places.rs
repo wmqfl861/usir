@@ -204,6 +204,53 @@ async fn a_message_that_just_went_goes_along_only_until_something_is_missing() {
     assert!(!alice.message(&one).await.marks().unplaced);
 }
 
+/// One that was deleted before the phone heard where it is can stand where that
+/// was deleted, which says nothing about what is missing before it. Nor does it
+/// in a channel where the phone does not take the word of the server for it.
+#[tokio::test]
+async fn a_deleted_message_does_not_hide_what_is_missing() {
+    for is_believed in [true, false] {
+        let community = Community::new(!is_believed).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        bob.says("before").await;
+        alice.sync().await;
+        let one = alice.writes("one").await;
+        assert_eq!(alice.sends_out().await, []);
+        for body in ["b0", "b1", "b2"] {
+            bob.says(body).await;
+        }
+        let event = alice.message(&one).await.event_id.unwrap();
+        community.service.redact(&community.room, &event).await.unwrap();
+        // Those who come are nothing to see in a channel.
+        for n in 0..8 {
+            community.let_in(&format!("newcomer{n}"));
+        }
+        bob.says("b3").await;
+        alice.sync().await;
+        let gone = if is_believed {
+            "recalled by Operator"
+        } else {
+            "one, deleted"
+        };
+        assert_eq!(alice.shows().await, ["before", "…", gone, "b3"]);
+
+        // What the server has before that is in a page without the message
+        // itself.
+        let alice = community.log_in_again(alice).await;
+        alice.sync().await;
+        assert_eq!(alice.shows().await, ["before", "…", gone, "b3", "…"]);
+        alice.fills_page(&alice.gap_after("b3").await, 13).await;
+        // This login does not have the keys of these.
+        let others = if is_believed {
+            ["b0", "b1", "b2"]
+        } else {
+            ["KeyMissing"; 3]
+        };
+        let shown = [&["before", "…"], &others[..], &[gone, "b3"]].concat();
+        assert_eq!(alice.shows().await, shown);
+    }
+}
+
 /// Two of them with nothing in between are one, also when the message that was
 /// there gets another place just now.
 #[tokio::test]

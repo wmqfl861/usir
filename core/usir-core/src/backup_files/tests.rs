@@ -259,7 +259,7 @@ async fn write_all(
         heard.push(progress);
         Ok(())
     };
-    let room_keys = futures::stream::iter((0..3).map(|n| json!({ "session_id": n }))).boxed();
+    let room_keys = futures::stream::iter((0..3).map(|n| Ok(json!({ "session_id": n })))).boxed();
     let rest = |writer| Export::new(writer, Some(room_keys), archive);
     let rng = Arc::new(SeededRng::new(1));
     let written = super::write(path, key_file(), Password::new(PASSWORD), rng, rest, step).await;

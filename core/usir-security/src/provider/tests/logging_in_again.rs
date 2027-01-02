@@ -4,12 +4,14 @@
 //! login before ([`DeviceIdentity::take_private_keys_of`] and
 //! [`DeviceIdentity::take_room_keys_of`]), whatever gets in between.
 
-use futures::stream::BoxStream;
+use futures::StreamExt;
+use futures::stream::{self, BoxStream};
 use usir_types::archive::codes as archive_codes;
 use usir_types::crypto::{OwnCrossSigning, PeerCrossSigning, PrivateKeys};
 use usir_types::matrix::Device;
 
 use super::super::login_before::ROOM_KEYS;
+use super::moving::room_keys;
 use super::recovering::{Message, Real, alices_phone, known};
 use super::resetting::{
     Before, NEXT, asks_again, backup, breaks_after, given, has_started_over, logged_in_again, verified, with_everything,
@@ -301,16 +303,24 @@ fn a_login_that_has_lost_its_identity_is_of_no_use() {
 }
 
 /// The stores of a login that fail each time.
-struct Failing(UsirError);
+struct Failing {
+    error: UsirError,
+    /// The room keys that can be read, if any: it fails after them.
+    room_keys: Option<Vec<Json>>,
+}
 
 #[async_trait]
 impl CryptoGateway for Failing {
     async fn export_private_keys(&self) -> Result<PrivateKeys> {
-        Err(self.0.clone())
+        Err(self.error.clone())
     }
 
-    async fn export_room_keys(&self) -> Result<BoxStream<'static, Json>> {
-        Err(self.0.clone())
+    async fn export_room_keys(&self) -> Result<BoxStream<'static, Result<Json>>> {
+        let Some(room_keys) = self.room_keys.clone() else {
+            return Err(self.error.clone());
+        };
+        let fails = stream::repeat(Err(self.error.clone()));
+        Ok(stream::iter(room_keys).map(Ok).chain(fails).boxed())
     }
 
     // Nobody asks the login before for anything else.
@@ -328,26 +338,32 @@ impl CryptoGateway for Failing {
     }
 }
 
+/// What can be wrong with the stores from before, and whether it may pass.
+const WRONG: [(ErrorKind, &str, bool); 4] = [
+    (ErrorKind::Internal, matrix_codes::STORES_DAMAGED, false),
+    (ErrorKind::Internal, "USIR_ANYTHING", false),
+    (ErrorKind::Unavailable, archive_codes::BUSY, true),
+    (ErrorKind::Conflict, archive_codes::STORAGE_FULL, true),
+];
+
 /// Whatever is wrong with the stores from before, the user is logged in. Only
 /// what may pass is waited for.
 #[test]
 fn stores_that_cannot_be_read_are_waited_for_when_that_helps() {
-    let errors = [
-        (ErrorKind::Internal, matrix_codes::STORES_DAMAGED, false),
-        (ErrorKind::Internal, "USIR_ANYTHING", false),
-        (ErrorKind::Unavailable, archive_codes::BUSY, true),
-        (ErrorKind::Conflict, archive_codes::STORAGE_FULL, true),
-    ];
     for kind in KINDS {
-        for (error_kind, error_code, passes) in errors {
+        for (error_kind, error_code, passes) in WRONG {
             let what = format!("{kind:?}, {error_code}");
             let harness = RealIdentityHarness::new();
             let setup = Setup::new(&harness);
             block_on(async {
                 let before = Expired::of(&setup, kind).await;
                 let again = logged_in_again(&setup, &before.phone).await;
+                let stores = Failing {
+                    error: UsirError::new(error_kind, error_code, "the stores"),
+                    room_keys: None,
+                };
                 let left = Device {
-                    crypto: Arc::new(Failing(UsirError::new(error_kind, error_code, "the stores"))),
+                    crypto: Arc::new(stores),
                     ..left_by(&before.phone)
                 };
                 let private = again.identity.take_private_keys_of(&left).await;
@@ -361,6 +377,43 @@ fn stores_that_cannot_be_read_are_waited_for_when_that_helps() {
                 before.is_all_on(&again, &what).await;
             });
         }
+    }
+}
+
+/// Nobody can read all of them, but nothing of what comes before that is lost.
+#[test]
+fn room_keys_come_along_as_far_as_they_can_be_read() {
+    for (error_kind, error_code, passes) in WRONG {
+        let harness = RealIdentityHarness::new();
+        let setup = Setup::new(&harness);
+        block_on(async {
+            let phone = alices_phone(&setup, 2305).await;
+            let (room, _) = write_message(&phone).await;
+            for _ in 0..3 {
+                write_last(&phone, &room).await;
+            }
+            setup.server.expire_logins(&phone.user_id());
+            let all = room_keys(&phone.identity).await;
+            assert_eq!(all.len(), 4);
+            let again = logged_in_again(&setup, &phone).await;
+            let stores = Failing {
+                error: UsirError::new(error_kind, error_code, "the stores"),
+                room_keys: Some(all[..3].to_vec()),
+            };
+            let left = Device {
+                crypto: Arc::new(stores),
+                ..left_by(&phone)
+            };
+            let done = again.identity.take_room_keys_of(&left).await;
+            if passes {
+                assert_eq!(done.map_err(code), Err((error_kind, error_code.to_owned())));
+                takes_over(&again, &left_by(&phone)).await.unwrap();
+                assert_eq!(room_keys(&again.identity).await.len(), 4, "{error_code}");
+            } else {
+                done.expect(error_code);
+                assert_eq!(room_keys(&again.identity).await.len(), 3, "{error_code}");
+            }
+        });
     }
 }
 
@@ -433,8 +486,7 @@ fn every_room_key_comes_along() {
         setup.server.expire_logins(&phone.user_id());
         let again = logged_in_again(&setup, &phone).await;
         takes_over(&again, &left_by(&phone)).await.unwrap();
-        let taken = again.client.export_room_keys().await.unwrap().count().await;
-        assert_eq!(taken, 2 * ROOM_KEYS + 1);
+        assert_eq!(room_keys(&again.identity).await.len(), 2 * ROOM_KEYS + 1);
     });
 }
 

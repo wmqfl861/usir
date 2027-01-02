@@ -18,7 +18,7 @@ use super::announced::Told;
 use super::modules::AtWork;
 use super::new_phone::Lookout;
 use super::pace::Rounds;
-use super::signals::{Session, Stand};
+use super::signals::{Session, Signals, Stand};
 use super::unstored::Unstored;
 use super::{Connection, Work};
 use crate::account::Login;
@@ -87,6 +87,12 @@ impl Course {
             expected: Expected::default(),
             rounds: Rounds::default(),
         }
+    }
+
+    /// Whether everything is here up to now. Nobody knows that after a change
+    /// of the phone.
+    pub(super) fn is_up_to_date(&self, signals: &Signals) -> bool {
+        self.up_to_date && !signals.has_changed()
     }
 }
 
