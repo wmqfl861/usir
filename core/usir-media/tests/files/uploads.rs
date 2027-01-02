@@ -385,6 +385,25 @@ fn a_phone_without_space_does_not_take_another_address_each_time() {
     );
 }
 
+/// Nor when the one that a file had is too old by now.
+#[test]
+fn a_phone_without_space_takes_one_address_for_one_that_is_too_old() {
+    let mut phone = Phone::new();
+    let file = phone.sends_file(1000);
+    phone.uploads(&file, true);
+    phone.wait(25 * HOUR);
+    phone.requests();
+    for _ in 0..6 {
+        phone.archive.fail_next_commit();
+        phone.try_upload(&file, true).unwrap_err();
+    }
+    let says = phone.uploads(&file, true);
+    assert_eq!(phone.opened(&says["file"]), bytes(1000));
+    let requests = phone.requests();
+    let reserved = requests.iter().filter(|request| matches!(request, Reserve)).count();
+    assert_eq!(reserved, 1, "{requests:?}");
+}
+
 #[test]
 fn what_broke_off_goes_again_to_the_same_place() {
     let mut phone = Phone::new();

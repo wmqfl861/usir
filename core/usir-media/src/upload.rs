@@ -346,7 +346,11 @@ impl Media {
         loop {
             match self.bring_there(&trip, &mut address, old.take()).await {
                 Ok(there) => return Ok(there),
-                Err(Trouble::Address(_)) if !is_second => (is_second, old) = (true, address.take()),
+                Err(Trouble::Address(_)) if !is_second => {
+                    // Those from before may be of no use either.
+                    self.spare().clear();
+                    (is_second, old) = (true, address.take());
+                }
                 Err(Trouble::Address(error) | Trouble::Other(error)) => return Err(error),
             }
         }
@@ -366,8 +370,7 @@ impl Media {
         let at = match noted {
             Some(at) => at,
             None => {
-                // When one was of no use, those from before may not be either.
-                let spare = if old.is_none() { self.spare().pop() } else { None };
+                let spare = self.spare().pop();
                 let uri = match spare {
                     Some(uri) => uri,
                     None => parts.matrix.reserve_media().await?,
