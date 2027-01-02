@@ -13,6 +13,7 @@ use usir_types::MasterKey;
 use super::backups::with_a_key;
 use super::modules::{TENTH, takes};
 use super::repairing::Talk;
+use super::security::Heard;
 use super::*;
 use crate::test_phone::BOB;
 
@@ -76,7 +77,7 @@ async fn a_talk_goes_on_after_everybody_had_to_log_in_again() {
         let (talk, alice) = Talk::begins_with(world, alice).await;
         let (world, both) = (&talk.world, [&alice, &talk.bob]);
         let shown = || both.map(|app| world.server.matrix().shown_identity(&app.user_id()));
-        let before = shown();
+        let (before, heard) = (shown(), both.map(Heard::by));
         for what in ["three", "four"] {
             let mut had = Vec::new();
             for app in both {
@@ -98,6 +99,10 @@ async fn a_talk_goes_on_after_everybody_had_to_log_in_again() {
                 let chat = view::chat(archive, Arc::new(world.clock.clone()), talk.chat.clone());
                 assert_eq!(chat.boxed().next().await.unwrap().alerts, [], "{kind:?}");
             }
+        }
+        for heard in heard {
+            assert_eq!(heard.concerns(), [], "{kind:?}");
+            assert!(!heard.stages().contains(&Encryption::NotHeld), "{:?}", heard.stages());
         }
     }
 }

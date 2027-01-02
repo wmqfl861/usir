@@ -3620,6 +3620,36 @@ impl FakeMatrixClient {
         }
     }
 
+    /// Has this device do `takes`, which takes the private keys of the
+    /// account's identity. Like the real client it notes which identity that is
+    /// a moment before the keys are there: others may look in between, and the
+    /// app may end.
+    async fn take_private_keys<T>(
+        &self,
+        takes: impl FnOnce(&mut Server, &(UserId, DeviceId)) -> Result<T> + Send,
+    ) -> Result<T> {
+        self.use_stores().await;
+        let (me, taken, done) = {
+            let mut server = self.server.lock();
+            let me = self.me(&server)?;
+            self.lock().verifications.give_up(&mut server, &me);
+            let had = server.device_mut(&me).and_then(|device| device.private_keys.clone());
+            let done = takes(&mut server, &me)?;
+            let held = server.device_mut(&me).map(|device| &mut device.private_keys);
+            let taken = held.and_then(|held| held.take_if(|held| Some(&*held) != had.as_ref()));
+            (me, taken, done)
+        };
+        if let Some(taken) = taken {
+            yield_now().await;
+            let mut server = self.server.lock();
+            let is_shown = server.master_key(&me.0).as_ref() == Some(&taken);
+            if let Some(device) = server.device_mut(&me).filter(|_| is_shown) {
+                device.private_keys = Some(taken);
+            }
+        }
+        Ok(done)
+    }
+
     /// The logged-in account and device, checked against the server.
     fn me(&self, server: &Server) -> Result<(UserId, DeviceId)> {
         let session = self.lock().session.clone().ok_or_else(UsirError::no_session)?;
@@ -4904,11 +4934,8 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
-        self.use_stores().await;
-        let mut server = self.server.lock();
-        let me = self.me(&server)?;
-        self.lock().verifications.give_up(&mut server, &me);
-        server.import_private_keys(&me.0, &me.1, keys)
+        self.take_private_keys(|server, me| server.import_private_keys(&me.0, &me.1, keys))
+            .await
     }
 
     async fn export_room_keys(&self) -> Result<BoxStream<'static, Result<Value>>> {
@@ -5023,11 +5050,8 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
-        self.use_stores().await;
-        let mut server = self.server.lock();
-        let me = self.me(&server)?;
-        self.lock().verifications.give_up(&mut server, &me);
-        server.recover(&me.0, &me.1, secret)
+        self.take_private_keys(|server, me| server.recover(&me.0, &me.1, secret))
+            .await
     }
 
     async fn change_recovery_secret(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
