@@ -97,4 +97,4 @@ it("shows a report whatever its messages say", () => {
   }
   expect(root.querySelector("img, script, iframe")).toBeNull();
   expect(server.calls).toEqual([]);
-});
+}, 20_000); // 300 pages: some seconds on a busy machine

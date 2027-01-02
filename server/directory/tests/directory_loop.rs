@@ -5,6 +5,8 @@
 
 mod common;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::*;
 use serde_json::json;
 use usir_directory::store::SubmitResult;
@@ -32,17 +34,16 @@ async fn listing_loop() {
         ),
     );
     let books = space(HS1, 2);
-    hs1.list(
+    let mut in_english = card(
         &books,
-        card(
-            &books,
-            "Reading Circle",
-            "We read science fiction together.",
-            "books",
-            &["sci-fi"],
-            30,
-        ),
+        "Reading Circle",
+        "We read science fiction together.",
+        "books",
+        &["sci-fi"],
+        30,
     );
+    in_english["lang"] = json!("en-GB");
+    hs1.list(&books, in_english);
 
     assert_eq!(dir.submit(HS1, &games.id).await, result("taken"));
     assert_eq!(dir.submit(HS1, &books.id).await, result("taken"));
@@ -71,6 +72,15 @@ async fn listing_loop() {
             .is_empty()
     );
     assert!(dir.search(&[("q", "北京")]).await.is_empty());
+    // A language stands for all its variants, and a variant for itself.
+    for (lang, found) in [
+        ("zh", vec![games.id.clone()]),
+        ("zh-hans", vec![games.id.clone()]),
+        ("zh-Hant", vec![]),
+        ("en", vec![books.id.clone()]),
+    ] {
+        assert_eq!(dir.search(&[("lang", lang)]).await, found, "{lang}");
+    }
     // Without filters: everything, the larger community first.
     assert_eq!(
         dir.search(&[]).await,
@@ -772,6 +782,7 @@ async fn api_details() {
         (json!({"v": 1, "tag": 7}), "M_INVALID_PARAM"),
         (json!({"v": 1, "tag": "长".repeat(33)}), "M_INVALID_PARAM"),
         (json!({"v": 1, "tag": "跑\0步"}), "M_INVALID_PARAM"),
+        (json!({"v": 1, "lang": "chinese!"}), "M_INVALID_PARAM"),
         (json!({"q": "跑步"}), "M_MISSING_PARAM"),
         (json!("跑步"), "M_BAD_JSON"),
     ] {
@@ -855,6 +866,35 @@ async fn api_details() {
     let body = limited.expect("rate limited");
     assert_eq!(body["errcode"], "M_LIMIT_EXCEEDED");
     assert!(body["retry_after_ms"].as_u64().is_some_and(|ms| ms > 0));
+    dir.finish().await;
+}
+
+/// Nobody gets deeper than the pages go, with a cursor of their own making either.
+#[tokio::test]
+async fn pages_end_at_the_limit() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let limits = "[limits]\npage_size = 1\nmax_offset = 1\n";
+    let dir = TestDirectory::with_homeservers(&[&hs1], limits).await;
+    for (seed, tag) in [(1, "跑步"), (2, "跑步"), (3, "跑步"), (4, "爬山")] {
+        let s = space(HS1, seed);
+        hs1.list(&s, card(&s, "户外团", "", "sports", &[tag], 9 - seed));
+        assert_eq!(dir.submit(HS1, &s.id).await.0, 202);
+    }
+    let page = async |tag: &str, cursor: &str| {
+        let body = json!({"v": 1, "tag": tag, "cursor": cursor});
+        let (status, body) = dir.post("/v1/search", body).await;
+        assert_eq!(status, 200);
+        let items = body["items"].as_array().expect("items").len();
+        (items, body["next_cursor"].as_str().map(str::to_owned))
+    };
+    // A page that is just full is the last one all the same.
+    assert_eq!(page("爬山", "").await, (1, None));
+    let (items, next) = page("跑步", "").await;
+    assert_eq!(items, 1);
+    // The third community is there, but on no page.
+    assert_eq!(page("跑步", &next.expect("cursor")).await, (1, None));
+    let past = URL_SAFE_NO_PAD.encode("o2");
+    assert_eq!(page("跑步", &past).await, (0, None));
     dir.finish().await;
 }
 

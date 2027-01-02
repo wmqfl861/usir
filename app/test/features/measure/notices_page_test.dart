@@ -24,13 +24,13 @@ const _google = PushState(way: PushWay.google(), registered: true);
 /// Those of a phone on which Google's service works.
 MeasureKit _kit({FakePhone? phone, String? phoneSettings}) =>
     newKit(phone: phone)
-      ..push = FakePush()
+      ..startPush = FakePush.new
       ..settings = MeasureSettings(
         serverName: _server,
         phoneSettings: phoneSettings,
       );
 
-NoticesPage _page(MeasureKit kit) => NoticesPage(kit: kit, push: kit.push!);
+NoticesPage _page(MeasureKit kit) => NoticesPage(kit: kit, push: kit.push);
 
 /// A test that is over in [left], counted from the time of the pictures.
 NoticeTest _started({Duration left = Duration.zero}) => NoticeTest.started(
@@ -82,7 +82,7 @@ void main() {
     'notices_held_back',
     page: () {
       final kit = _kit();
-      (kit.push! as FakePush)
+      (kit.push as FakePush)
         ..ways.value = const NoticeWays(
           possible: [NoticeWay.ownConnection],
           chosen: NoticeWay.ownConnection,
@@ -168,7 +168,7 @@ void main() {
 
   testWidgets('lets the tester choose the way', (tester) async {
     final kit = _kit(phoneSettings: '出厂');
-    final push = kit.push! as FakePush;
+    final push = kit.push as FakePush;
     push.problem.value = NoticeProblem.noService;
     await pumpPage(
       tester,
@@ -199,7 +199,7 @@ void main() {
 
   testWidgets("leads to what the phone's maker has added", (tester) async {
     final kit = _kit();
-    final push = kit.push! as FakePush;
+    final push = kit.push as FakePush;
     await pumpPage(tester, newCore(const NoticeTest.prepared()), _page(kit));
     await tapOn(tester, key('measure.makersSettings'));
     expect(push.makersSettingsOpened, 1);
@@ -210,7 +210,7 @@ void main() {
 
   testWidgets('does not start without a way', (tester) async {
     final kit = _kit(phoneSettings: '出厂');
-    (kit.push! as FakePush)
+    (kit.push as FakePush)
       ..ways.value = const NoticeWays(
         possible: [NoticeWay.google, NoticeWay.ownConnection],
         chosen: NoticeWay.ownConnection,

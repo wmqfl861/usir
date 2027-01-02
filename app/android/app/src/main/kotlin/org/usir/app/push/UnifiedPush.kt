@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Build
 import java.util.UUID
 
@@ -26,7 +27,10 @@ internal object UnifiedPush {
             .map { it.activityInfo.packageName }
             .distinct()
 
-    /** Asks a distributor for the address of this phone. Whether there is one to ask. */
+    /**
+     * Asks a distributor for the address of this phone. Whether there is one to ask. Blocks while
+     * the distributor has the screen, if it has not had it for this registration.
+     */
     fun register(
         context: Context,
         vapidKey: String,
@@ -47,6 +51,9 @@ internal object UnifiedPush {
             .putString("token", token)
             .putString("vapid", vapidKey)
             .apply()
+        if (kept.getString("visited", null) != distributor && PushChannel.visit(page(distributor))) {
+            kept.edit().putString("visited", distributor).apply()
+        }
         val name = context.applicationInfo.loadLabel(context.packageManager).toString()
         send(context, "REGISTER") {
             // It may have been stopped since the phone was started.
@@ -56,6 +63,17 @@ internal object UnifiedPush {
         }
         return true
     }
+
+    /**
+     * The page that a distributor has for the apps that register with it. It shows nothing and goes
+     * away at once. But the distributor has had the screen then, and without that Android does not let it
+     * begin to stay connected in the background, from version 12 on: it gives out an address,
+     * and delivers nothing until the user opens it.
+     */
+    private fun page(distributor: String) =
+        Intent(Intent.ACTION_VIEW, Uri.parse("unifiedpush://link"))
+            .setPackage(distributor)
+            .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
 
     /**
      * The gateway does not send to the push service of the distributor: gives its address up.
