@@ -11,8 +11,9 @@ use std::thread;
 use std::time::Duration;
 
 use rusqlite::config::DbConfig;
-use rusqlite::ffi::SQLITE_IOERR_SHMSIZE;
+use rusqlite::ffi::{SQLITE_IOERR_CORRUPTFS, SQLITE_IOERR_READ, SQLITE_IOERR_SHMSIZE};
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
+use rustix::io::Errno;
 use usir_types::archive::codes;
 use usir_types::{ErrorKind, Result, Rng, SecretBytes, UsirError};
 use zeroize::Zeroizing;
@@ -22,7 +23,7 @@ use zeroize::Zeroizing;
 /// contents. iOS lets an app in the background keep a database open in a
 /// container shared with an extension only if it recognizes the file as
 /// SQLite. The file has no room for its salt then, so the key brings it.
-const PLAIN_HEADER_BYTES: i64 = 32;
+pub(crate) const PLAIN_HEADER_BYTES: usize = 32;
 
 /// How every archive file starts: SQLite's mark, pages of 4096 bytes, WAL,
 /// the 80 bytes that SQLCipher keeps for itself at the end of a page, and
@@ -70,6 +71,15 @@ impl ArchiveKey {
         self.0.clone()
     }
 
+    /// The key and the salt.
+    pub(crate) fn parts(&self) -> (Zeroizing<[u8; 32]>, [u8; 16]) {
+        let (mut key, mut salt) = (Zeroizing::new([0; 32]), [0; 16]);
+        let (first, second) = self.0.expose().split_at(key.len());
+        key.copy_from_slice(first);
+        salt.copy_from_slice(second);
+        (key, salt)
+    }
+
     /// SQLCipher's notation for a raw key with its salt.
     fn literal(&self) -> Zeroizing<String> {
         let mut literal = Zeroizing::new(String::with_capacity(2 * Self::LEN + 3));
@@ -103,6 +113,7 @@ pub(crate) fn check_header(path: &Path) -> Result<()> {
     let read = File::open(path).and_then(|file| file.take(HEADER.len() as u64).read_to_end(&mut start));
     match read {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if is_bad_storage(&e) => return Err(unreadable("the storage has lost the start of the file")),
         // The path stays out: it can have the account's name in it.
         Err(e) => return Err(UsirError::internal(format!("archive: read the start: {:?}", e.kind()))),
         Ok(_) => {}
@@ -207,7 +218,11 @@ fn configure(conn: &Connection, access: Access) -> rusqlite::Result<()> {
 /// columns but no values.
 pub(crate) fn error(step: &str, err: &rusqlite::Error) -> UsirError {
     let (kind, code) = match err.sqlite_error().map(|err| (err.code, err.extended_code)) {
-        Some((ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt, _)) => (ErrorKind::Internal, codes::UNREADABLE),
+        // The last two are what the storage itself says of a part of the file
+        // that it has lost.
+        Some(
+            (ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt, _) | (_, SQLITE_IOERR_READ | SQLITE_IOERR_CORRUPTFS),
+        ) => (ErrorKind::Internal, codes::UNREADABLE),
         // The second is for the file that the connections share, which is made
         // anew with the first one.
         Some((ErrorCode::DiskFull, _) | (_, SQLITE_IOERR_SHMSIZE)) => (ErrorKind::Conflict, codes::STORAGE_FULL),
@@ -217,8 +232,13 @@ pub(crate) fn error(step: &str, err: &rusqlite::Error) -> UsirError {
     UsirError::new(kind, code, format!("archive: {step}: {err}"))
 }
 
-fn unreadable(why: &str) -> UsirError {
+pub(crate) fn unreadable(why: &str) -> UsirError {
     UsirError::new(ErrorKind::Internal, codes::UNREADABLE, format!("archive: {why}"))
+}
+
+/// Whether the storage says with `error` that it has lost something.
+pub(crate) fn is_bad_storage(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(Errno::IO.raw_os_error())
 }
 
 #[cfg(test)]
@@ -298,6 +318,19 @@ mod tests {
                 (ErrorKind::Conflict, codes::STORAGE_FULL)
             );
         }
+    }
+
+    /// Storage that wears out does not hand out something wrong, it says that it
+    /// cannot read. The archive is damaged then like with any other loss.
+    #[test]
+    fn storage_that_has_lost_something_is_damage() {
+        for code in [SQLITE_IOERR_READ, SQLITE_IOERR_CORRUPTFS] {
+            let said = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+            assert_eq!(error("read", &said).code, codes::UNREADABLE);
+        }
+        let said = io::Error::from(Errno::IO);
+        assert!(is_bad_storage(&said));
+        assert!(!is_bad_storage(&io::ErrorKind::UnexpectedEof.into()));
     }
 
     /// Every process has only one first time, and a thread rarely comes at the

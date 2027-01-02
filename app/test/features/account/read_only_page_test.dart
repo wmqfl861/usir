@@ -83,6 +83,11 @@ MockUsirApp _keyIdentity(SessionReason reason) {
   return MockUsirApp(phone: phone..endSession(reason));
 }
 
+/// The regular account after a repair of its messages that has lost how it
+/// logs in.
+MockUsirApp _forgotten() =>
+    _regular(SessionReason.loggedOut)..phone.loginIdentity = null;
+
 /// Starts the app on [core] and opens the page from the banner.
 Future<void> _open(WidgetTester tester, MockUsirApp core) async {
   await startApp(tester, core);
@@ -117,6 +122,7 @@ void main() {
     ('read_only_key_here', () => _keyIdentity(SessionReason.logInAgain)),
     ('read_only_key_gone', () => _keyIdentity(SessionReason.deviceGone)),
     ('read_only_deleted', () => _regular(SessionReason.accountDeleted)),
+    ('read_only_forgotten', _forgotten),
   ]) {
     pageGolden(name, core: core, page: () => const ReadOnlyPage());
   }
@@ -728,6 +734,17 @@ void main() {
       expect(core.session.value.phase, SessionPhase.signedOut);
       expect(find.byType(WelcomePage), findsOneWidget);
     }
+  });
+
+  testWidgets('without a way to log in again there is still a way on', (
+    tester,
+  ) async {
+    await _open(tester, _forgotten());
+    expect(key('readOnly.forgotten'), findsOneWidget);
+    expect(key('readOnly.logIn'), findsNothing);
+    expect(key('readOnly.export'), findsOneWidget);
+    await tapOn(tester, key('readOnly.remove'));
+    expect(find.byType(RemoveAccountPage), findsOneWidget);
   });
 
   testWidgets('follows what the server says about the account', (tester) async {

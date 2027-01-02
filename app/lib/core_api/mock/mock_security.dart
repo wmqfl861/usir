@@ -485,6 +485,12 @@ class MockPhone {
   /// still on this phone.
   int? keyWithoutArchive;
 
+  /// What [MockAuthApi.archiveState] streams.
+  final archive = MockValue(const ArchiveState(damaged: false));
+
+  /// Brings back the account whose archive is damaged and cannot be opened.
+  void Function()? _bringBack;
+
   /// The recovery key or password of the regular account that is logged in.
   String? recoverySecret;
 
@@ -604,6 +610,7 @@ class MockPhone {
     );
     if (before == null) {
       profile.value = profiles[userId] ??= OwnProfile(userId: userId);
+      _renewArchive();
     }
     final onItsOwn = key != null || isNew;
     final known = key != null && before != null ? security.value : null;
@@ -685,9 +692,15 @@ class MockPhone {
     };
     if (phase != SessionPhase.readOnly) {
       final (left, userId) = (key, session.value.userId);
+      final bringBack = userId == null ? null : _remembered();
       _forgetAccount();
       if (phase == SessionPhase.archiveUnavailable) {
         keyWithoutArchive = left;
+        security.value = _securityOf(_withoutAccount, left);
+        if (reason == SessionReason.archiveDamaged && bringBack != null) {
+          _bringBack = bringBack;
+          archive.value = const ArchiveState(damaged: true);
+        }
       } else if (left != null) {
         waitingKey = MockNewKey(
           phone: this,
@@ -716,7 +729,54 @@ class MockPhone {
     session.value = const SessionState(phase: SessionPhase.signedOut);
   }
 
+  /// What can be read of the archive is saved, and all but what is [lost] is
+  /// back. With [endsLogin] that is something the core library itself kept,
+  /// and the user has to log in again.
+  void repair({ArchiveLosses? lost, bool endsLogin = false}) {
+    _bringBack?.call();
+    archive.value = ArchiveState(damaged: false, lost: lost);
+    if (endsLogin && session.value.isLoggedIn) {
+      endSession(SessionReason.logInAgain);
+    }
+  }
+
+  /// What brings back the account as it is now.
+  void Function() _remembered() {
+    final MockPhone(
+      :session,
+      :key,
+      :recoverySecret,
+      :loginIdentity,
+      :profile,
+      :settings,
+      :security,
+    ) = this;
+    final (sessionNow, profileNow) = (session.value, profile.value);
+    final (settingsNow, securityNow) = (settings.value, security.value);
+    final secrets = {...knownSecrets};
+    return () {
+      _renewArchive();
+      this
+        ..key = key
+        ..keyWithoutArchive = null
+        ..recoverySecret = recoverySecret
+        ..loginIdentity = loginIdentity;
+      knownSecrets.addAll(secrets);
+      profile.value = profileNow;
+      settings.value = settingsNow;
+      security.value = securityNow;
+      session.value = sessionNow;
+    };
+  }
+
+  /// The archive is a new one, or there is none.
+  void _renewArchive() {
+    _bringBack = null;
+    archive.value = const ArchiveState(damaged: false);
+  }
+
   void _forgetAccount() {
+    _renewArchive();
     key = null;
     keyWithoutArchive = null;
     recoverySecret = null;
@@ -724,11 +784,10 @@ class MockPhone {
     loginIdentity = null;
     profile.value = null;
     settings.value = MockSettingsApi.withoutAccount(settings.value);
-    security.value = _securityOf(
-      const SessionState(phase: SessionPhase.signedOut),
-      null,
-    );
+    security.value = _securityOf(_withoutAccount, null);
   }
+
+  static const _withoutAccount = SessionState(phase: SessionPhase.signedOut);
 
   /// Another phone takes the account over from this one right now, or with
   /// `null` does not any more.

@@ -28,7 +28,7 @@ impl App {
     }
 
     /// The channel of the community `space` in which everybody writes.
-    async fn general(&self, world: &World, space: &RoomId) -> RoomId {
+    pub(super) async fn general(&self, world: &World, space: &RoomId) -> RoomId {
         let communities = self.modules().await.communities;
         let find = async || {
             let view = communities.engine().await.view(space)?;
@@ -40,7 +40,7 @@ impl App {
     }
 
     /// Writes in `room`, once this phone knows that it is a channel.
-    async fn writes(&self, world: &World, room: &RoomId, body: &str) {
+    pub(super) async fn writes(&self, world: &World, room: &RoomId, body: &str) {
         let channels = self.modules().await.channels;
         let content = json!({ "msgtype": "m.text", "body": body });
         in_time(world, async || channels.send(room, content.clone()).await.is_ok()).await;
@@ -94,7 +94,7 @@ impl App {
 
     /// Waits until the archive has `messages` of `room`, and `unread` that
     /// the user has not seen.
-    async fn has(&self, world: &World, room: &RoomId, messages: &[&str], unread: u64) {
+    pub(super) async fn has(&self, world: &World, room: &RoomId, messages: &[&str], unread: u64) {
         let archive = self.modules().await.archive;
         let conversation = ConversationId::of_channel(room);
         in_time(world, async || {
@@ -318,7 +318,7 @@ async fn the_archive_has_what_a_notification_needs() {
 }
 
 /// The user of `one` founds a community, whose channel both are in.
-async fn both_in_a_channel(world: &World, one: &App, other: &App, join_mode: JoinMode) -> RoomId {
+pub(super) async fn both_in_a_channel(world: &World, one: &App, other: &App, join_mode: JoinMode) -> RoomId {
     let space = one.create_community_for(join_mode).await.space_id;
     let room = one.general(world, &space).await;
     for room in [&space, &room] {

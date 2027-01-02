@@ -2,7 +2,8 @@
 
 // The mock of AuthApi for the account on this phone, as
 // core/usir-ffi/src/api/auth.rs documents: logging out, deleting the
-// account, the login passphrase, and the second verification before them.
+// account, the login passphrase, the second verification before them, and
+// what becomes of a damaged archive.
 
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -237,6 +238,88 @@ void main() {
       await reauth!.sendCode();
       await reauth.verifyCode(code: MockCodeCheck.code);
       expect(core.session.value.newPhone, isNull);
+    });
+  });
+
+  group('a damaged archive', () {
+    const whole = ArchiveState(damaged: false);
+    const damaged = ArchiveState(damaged: true);
+
+    test('needs an account', () async {
+      final core = MockUsirApp();
+      expect(await core.auth().archiveState().first, whole);
+      await expectLater(
+        (await core.auth().repairArchive()).wait(),
+        _throwsNoSession,
+      );
+      await core.auth().markLossesSeen();
+      expect(core.session.value.phase, SessionPhase.signedOut);
+    });
+
+    test('that cannot be opened brings the account back', () async {
+      final phone = MockPhone.keyIdentity();
+      final (session, key) = (phone.session.value, phone.key);
+      final core = MockUsirApp(phone: phone);
+      final auth = core.auth();
+      phone.endSession(SessionReason.archiveDamaged);
+      expect(await auth.archiveState().first, damaged);
+
+      core.authApi.repairError = MockErrors.storageFull;
+      await expectLater(
+        (await auth.repairArchive()).wait(),
+        _throwsUsir('USIR_ARCHIVE_STORAGE_FULL', ErrorKind.conflict),
+      );
+      expect(phone.session.value.phase, SessionPhase.archiveUnavailable);
+      expect(await auth.archiveState().first, damaged);
+
+      core.authApi.repairError = null;
+      await (await auth.repairArchive()).wait();
+      expect((phone.session.value, phone.key), (session, key));
+      expect(await auth.archiveState().first, whole);
+    });
+
+    test('can be repaired while the account is in use', () async {
+      final core = MockUsirApp(phone: MockPhone.regular());
+      final (auth, session) = (core.auth(), core.session.value);
+      const lost = ArchiveLosses(messages: 3, settings: false);
+      core.phone.archive.value = damaged;
+      core.authApi
+        ..holdRepair = true
+        ..losses = lost;
+      final stopped = await auth.repairArchive();
+      await stopped.cancel();
+      await expectLater(
+        stopped.wait(),
+        _throwsUsir('USIR_CLIENT_CANCELLED', ErrorKind.cancelled),
+      );
+      expect(await auth.archiveState().first, damaged);
+
+      final repair = await auth.repairArchive();
+      core.authApi.repairs.last.finish();
+      await repair.wait();
+      expect(core.session.value, session);
+      expect(
+        await auth.archiveState().first,
+        const ArchiveState(damaged: false, lost: lost),
+      );
+      await auth.markLossesSeen();
+      expect(await auth.archiveState().first, whole);
+    });
+
+    test('can end the login', () async {
+      final core = MockUsirApp(phone: MockPhone.regular());
+      final userId = core.session.value.userId;
+      core.phone.archive.value = damaged;
+      core.authApi.repairEndsLogin = true;
+      await (await core.auth().repairArchive()).wait();
+      expect(
+        core.session.value,
+        SessionState(
+          phase: SessionPhase.readOnly,
+          userId: userId,
+          reason: SessionReason.logInAgain,
+        ),
+      );
     });
   });
 

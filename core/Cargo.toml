@@ -168,6 +168,11 @@ chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["
 # in the lock file through the Matrix SDK (matrix-sdk-crypto).
 aes = { version = "0.9.4", default-features = false }
 ctr = { version = "0.10.1", default-features = false }
+# The pages of a damaged archive, which SQLCipher does not give out any more
+# (usir-store/src/archive/repair): AES-256 in CBC mode and HMAC-SHA-512, both
+# already in the lock file through the Matrix SDK (matrix-sdk-crypto).
+cbc = { version = "0.2.1", default-features = false }
+hmac = { version = "0.13.0", default-features = false }
 # Pictures (usir-media): each format has its own small crate, nothing in them
 # calls C. jpeg-decoder can unpack a large photo at a fraction of its size, so
 # that one of 48 million pixels does not take 150 MB. Without its feature

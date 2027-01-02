@@ -141,9 +141,11 @@ impl Online {
             }
             self.host.suspend();
             let mut at_rest = self.resting.at_rest.clone();
-            let _ = at_rest
-                .wait_for(|why| matches!(why, Some(Stand::Over | Stand::Suspended)))
-                .await;
+            let why = at_rest.wait_for(|why| matches!(why, Some(Stand::Over | Stand::Suspended)));
+            if why.await.is_ok_and(|why| *why == Some(Stand::Over)) {
+                // The archive is written without a login as well (`repairing`).
+                drop(self.resting.writing.lock().await);
+            }
             self.clock.sleep(LOCKS_GIVEN_BACK).await;
         };
         tokio::select! {
