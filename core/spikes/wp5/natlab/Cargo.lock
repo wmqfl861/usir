@@ -34,6 +34,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "argon2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c"
+dependencies = [
+ "base64ct",
+ "blake2",
+ "cpufeatures 0.3.2",
+ "zeroize",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -536,9 +548,11 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.2",
  "curve25519-dalek-derive",
+ "digest 0.11.3",
  "fiat-crypto",
  "rustc_version",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -652,6 +666,28 @@ dependencies = [
  "elliptic-curve",
  "signature",
  "spki",
+ "zeroize",
+]
+
+[[package]]
+name = "ed25519"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
+dependencies = [
+ "signature",
+]
+
+[[package]]
+name = "ed25519-dalek"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
+dependencies = [
+ "curve25519-dalek",
+ "ed25519",
+ "sha2",
+ "subtle",
  "zeroize",
 ]
 
@@ -2010,11 +2046,11 @@ dependencies = [
 name = "spike-wp5-natlab"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "futures",
  "log",
  "serde_json",
  "tokio",
+ "usir-async-trait",
  "usir-p2p",
  "usir-testkit",
  "usir-types",
@@ -2260,6 +2296,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "usir-async-trait"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "usir-p2p"
 version = "0.0.0"
 dependencies = [
@@ -2272,6 +2317,7 @@ dependencies = [
  "sha2",
  "snow",
  "tokio",
+ "usir-async-trait",
  "usir-types",
  "webrtc",
  "zeroize",
@@ -2281,11 +2327,15 @@ dependencies = [
 name = "usir-testkit"
 version = "0.0.0"
 dependencies = [
- "async-trait",
+ "argon2",
  "base64 0.23.1",
+ "ed25519-dalek",
  "futures",
+ "serde",
  "serde_json",
+ "sha2",
  "tokio",
+ "usir-async-trait",
  "usir-types",
 ]
 
@@ -2293,10 +2343,12 @@ dependencies = [
 name = "usir-types"
 version = "0.0.0"
 dependencies = [
- "async-trait",
+ "base64 0.23.1",
  "futures",
  "serde",
  "serde_json",
+ "sha2",
+ "usir-async-trait",
  "uuid",
  "zeroize",
 ]

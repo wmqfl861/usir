@@ -18,9 +18,13 @@
 //!
 //! Every message carries the time it was sent and when it expires, by the
 //! sender's clock. Implementations stamp what they send and drop what
-//! arrives unless it is [fresh](Signal::is_fresh), so invitations that piled
+//! arrives unless it is [fresh](Signal::arrived), so invitations that piled
 //! up while a phone was offline never start a connection when it comes back.
 //! Malformed messages are dropped too.
+//!
+//! A user can set the clock of a phone wrong, so every message says as well
+//! what time it was on the sender's server, and a phone goes by the clock of
+//! its own server when its own does not fit ([`Moment`]).
 //!
 //! Implementations do not check who sent a message. The direct-chat engine
 //! in `usir-dm` drops signals from anyone but the registered peer of the
@@ -42,7 +46,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::ids::string_id;
 use crate::matrix::{DeviceTarget, ToDeviceReport};
-use crate::{DeviceId, DeviceKey, MasterKey, Result, Rng, RoomId, Timestamp, UserId};
+use crate::{DeviceId, DeviceKey, MasterKey, Moment, Result, Rng, RoomId, Timestamp, UserId};
 
 /// The to-device event types of signaling (C4, third group).
 pub mod event_types {
@@ -205,10 +209,11 @@ pub struct SignalingConfig {
     /// Watches: 24 hours. The side with messages still waiting sends a new
     /// one before the old one expires.
     pub watch_validity: Duration,
-    /// How far the clocks of two phones may disagree: 30 seconds. A signal
-    /// stays fresh until this long after it expires, and may be stamped
-    /// this far in the future. Phones whose clocks differ by more cannot
-    /// connect directly and use the server instead.
+    /// How far two clocks may disagree: 30 seconds. A signal stays fresh
+    /// until this long after it expires, and may be stamped this far in the
+    /// future. When neither the clocks of the two phones nor those of their
+    /// servers agree better, the phones cannot connect directly, and use the
+    /// server instead.
     pub clock_tolerance: Duration,
 }
 
@@ -317,10 +322,16 @@ impl SignalBody {
 pub struct Signal {
     /// The direct chat's room.
     pub room_id: RoomId,
-    /// When it was sent, by the sender's clock.
+    /// When it was sent, by the sender's clock. Once it [arrived], by the
+    /// receiver's.
+    ///
+    /// [arrived]: Self::arrived
     pub sent: Timestamp,
-    /// When it expires, by the sender's clock.
+    /// When it expires, by the same clock.
     pub expires: Timestamp,
+    /// What time it was on the sender's server when it was sent, if the
+    /// sender knows.
+    pub server_time: Option<Timestamp>,
     /// What it says.
     pub body: SignalBody,
 }
@@ -340,11 +351,13 @@ impl std::error::Error for MalformedSignal {}
 impl Signal {
     /// A signal sent at `now`, valid for as long as `config` says for its
     /// body.
-    pub fn stamp(room_id: RoomId, now: Timestamp, config: &SignalingConfig, body: SignalBody) -> Self {
+    pub fn stamp(room_id: RoomId, now: impl Into<Moment>, config: &SignalingConfig, body: SignalBody) -> Self {
+        let now = now.into();
         Self {
             room_id,
-            sent: now,
-            expires: now.saturating_add(config.validity(&body)),
+            sent: now.phone,
+            expires: now.phone.saturating_add(config.validity(&body)),
+            server_time: now.server,
             body,
         }
     }
@@ -354,17 +367,41 @@ impl Signal {
         self.body.event_type()
     }
 
-    /// Whether a signal arriving at `now` is still valid, allowing for the
-    /// clocks of the two phones to differ by up to the configured
-    /// tolerance: it must not have expired, must not come from too far in
-    /// the future, and must not claim to stay valid for longer than its
-    /// type may.
-    pub fn is_fresh(&self, now: Timestamp, config: &SignalingConfig) -> bool {
-        let tolerance = config.clock_tolerance;
-        let lifetime = self.expires.checked_duration_since(self.sent);
-        lifetime.is_some_and(|lifetime| lifetime <= config.validity(&self.body))
-            && self.sent.saturating_sub(tolerance) <= now
-            && now <= self.expires.saturating_add(tolerance)
+    /// This signal as it arrives at `now`, with its times by the clock of
+    /// this phone; `None` if it is not valid any more.
+    ///
+    /// It must not have expired, must not come from too far in the future,
+    /// and must not claim to stay valid for longer than its type may. For
+    /// that one of the two times when it was sent has to fit one of the two
+    /// clocks here, allowing for a difference of up to the configured
+    /// tolerance. So it is enough that each side has one clock that is right.
+    /// The clocks of the phones come first.
+    pub fn arrived(self, now: impl Into<Moment>, config: &SignalingConfig) -> Option<Self> {
+        let (now, tolerance) = (now.into(), config.clock_tolerance);
+        let lifetime = self.expires.checked_duration_since(self.sent)?;
+        if lifetime > config.validity(&self.body) {
+            return None;
+        }
+        let fits = |(sent, clock): &(Timestamp, Timestamp)| {
+            let expires = sent.saturating_add(lifetime);
+            sent.saturating_sub(tolerance) <= *clock && *clock <= expires.saturating_add(tolerance)
+        };
+        let (sent, clock) = [
+            (Some(self.sent), Some(now.phone)),
+            (self.server_time, now.server),
+            (Some(self.sent), now.server),
+            (self.server_time, Some(now.phone)),
+        ]
+        .into_iter()
+        .filter_map(|(sent, clock)| sent.zip(clock))
+        .find(fits)?;
+        let ago = clock.as_millis().saturating_sub(sent.as_millis());
+        let sent = Timestamp::from_millis(now.phone.as_millis().saturating_sub(ago));
+        Some(Self {
+            sent,
+            expires: sent.saturating_add(lifetime),
+            ..self
+        })
     }
 
     /// The content of the to-device message, as in C4, version 1.
@@ -375,6 +412,9 @@ impl Signal {
             "sent_ts": self.sent.as_millis(),
             "expires_ts": self.expires.as_millis(),
         });
+        if let Some(time) = self.server_time {
+            content["server_ts"] = time.as_millis().into();
+        }
         let fields = match &self.body {
             SignalBody::Offer(d) | SignalBody::Answer(d) => json!({
                 "session_id": d.session_id,
@@ -413,6 +453,7 @@ impl Signal {
         let room_id = room_id(common.room_id)?;
         let sent = timestamp(common.sent_ts, "sent_ts")?;
         let expires = timestamp(common.expires_ts, "expires_ts")?;
+        let server_time = common.server_ts.map(|time| timestamp(time, "server_ts"));
         let body = match event_type {
             event_types::OFFER => SignalBody::Offer(description(parse(content)?)?),
             event_types::ANSWER => SignalBody::Answer(description(parse(content)?)?),
@@ -425,6 +466,7 @@ impl Signal {
             room_id,
             sent,
             expires,
+            server_time: server_time.transpose()?,
             body,
         }))
     }
@@ -488,8 +530,8 @@ pub struct SentSignal {
 #[async_trait]
 pub trait Signaling: Send + Sync {
     /// Sends `body` about the direct chat `room` to each of `targets`,
-    /// devices of the peer, stamped with the current time and valid for as
-    /// long as the configuration says for its type. Always end-to-end
+    /// devices of the peer, stamped with the current [`Moment`] and valid for
+    /// as long as the configuration says for its type. Always end-to-end
     /// encrypted, and only for devices that the identity with the master key
     /// `signed_by`, the peer's registered one, signed; the others are in the
     /// report ([`MatrixGateway::send_to_device`]). A signal tells who is
@@ -505,8 +547,9 @@ pub trait Signaling: Send + Sync {
     ) -> Result<SentSignal>;
 
     /// The signals that arrive from now on: well-formed and fresh when they
-    /// arrive, from any account and from any device that claims to be one of
-    /// its ([`IncomingSignal`]). Every subscriber gets the same signals.
+    /// arrive ([`Signal::arrived`]), from any account and from any device that
+    /// claims to be one of its ([`IncomingSignal`]). Every subscriber gets the
+    /// same signals.
     fn subscribe(&self) -> BoxStream<'static, IncomingSignal>;
 }
 
@@ -516,6 +559,7 @@ struct Common {
     room_id: String,
     sent_ts: i64,
     expires_ts: i64,
+    server_ts: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -781,12 +825,16 @@ mod tests {
             SignalBody::Online,
         ];
         for body in bodies {
-            let signal = Signal::stamp(RoomId::new(ROOM), T0, &config, body);
-            let content = signal.to_content();
-            assert_eq!(content["v"], 1);
-            assert_eq!(content["room_id"], ROOM);
-            let back = Signal::from_content(signal.event_type(), &content).unwrap().unwrap();
-            assert_eq!(back, signal);
+            for server in [None, Some(T0 + Duration::from_secs(1))] {
+                let now = Moment { phone: T0, server };
+                let signal = Signal::stamp(RoomId::new(ROOM), now, &config, body.clone());
+                let content = signal.to_content();
+                assert_eq!(content["v"], 1);
+                assert_eq!(content["room_id"], ROOM);
+                assert_eq!(content.get("server_ts").is_some(), server.is_some());
+                let back = Signal::from_content(signal.event_type(), &content).unwrap().unwrap();
+                assert_eq!(back, signal);
+            }
         }
     }
 
@@ -827,6 +875,7 @@ mod tests {
             with("sent_ts", json!(-1)),
             with("expires_ts", json!(9_007_199_254_740_992_i64)),
             with("expires_ts", json!("soon")),
+            with("server_ts", json!(-1)),
             without("session_id"),
             with("session_id", json!("019b2a4e-7c1d-4a3b-9f2e-5d4c3b2a1f0e")),
             without("sdp"),
@@ -872,30 +921,77 @@ mod tests {
         ));
     }
 
+    /// So many seconds after the offer went out.
+    fn at(secs: i64) -> Timestamp {
+        Timestamp::from_millis(T0.as_millis() + secs * 1000)
+    }
+
     #[test]
     fn freshness_allows_for_clock_differences() {
-        let config = SignalingConfig::default();
+        let is_fresh = |signal: &Signal, now| {
+            let arrived = signal.clone().arrived(now, &SignalingConfig::default());
+            // Its times are left as they are.
+            assert!(arrived.is_none() || arrived.as_ref() == Some(signal));
+            arrived.is_some()
+        };
         let offer = offer();
-        let at = |secs: i64| Timestamp::from_millis(T0.as_millis() + secs * 1000);
-        assert!(offer.is_fresh(at(0), &config));
-        assert!(offer.is_fresh(at(10), &config));
+        assert!(is_fresh(&offer, at(0)));
+        assert!(is_fresh(&offer, at(10)));
         // The peer's clock may be up to 30 s behind ours ...
-        assert!(offer.is_fresh(at(40), &config));
-        assert!(!offer.is_fresh(at(41), &config));
+        assert!(is_fresh(&offer, at(40)));
+        assert!(!is_fresh(&offer, at(41)));
         // ... or ahead of it.
-        assert!(offer.is_fresh(at(-30), &config));
-        assert!(!offer.is_fresh(at(-31), &config));
+        assert!(is_fresh(&offer, at(-30)));
+        assert!(!is_fresh(&offer, at(-31)));
         // An offer that claims to stay valid for longer than offers may is
         // not believed, however its times look.
         let mut long = offer.clone();
         long.expires = at(11);
-        assert!(!long.is_fresh(at(0), &config));
+        assert!(!is_fresh(&long, at(0)));
         let mut backwards = offer;
         backwards.expires = at(-1);
-        assert!(!backwards.is_fresh(at(-1), &config));
-        let watch = Signal::stamp(RoomId::new(ROOM), T0, &config, SignalBody::Watch);
-        assert!(watch.is_fresh(at(24 * 3600 + 30), &config));
-        assert!(!watch.is_fresh(at(24 * 3600 + 31), &config));
+        assert!(!is_fresh(&backwards, at(-1)));
+        let watch = Signal::stamp(RoomId::new(ROOM), T0, &SignalingConfig::default(), SignalBody::Watch);
+        assert!(is_fresh(&watch, at(24 * 3600 + 30)));
+        assert!(!is_fresh(&watch, at(24 * 3600 + 31)));
+    }
+
+    /// Each side needs one clock that is right, whichever that is.
+    #[test]
+    fn a_wrong_clock_does_not_matter_while_the_other_one_is_right() {
+        let config = SignalingConfig::default();
+        let hour = 3600;
+        // How far the clocks of the sender and of the receiver are ahead: of
+        // the phone, and of its server.
+        let cases = [
+            ((0, None), (0, None), true),
+            ((hour, None), (0, Some(0)), false),
+            ((hour, Some(0)), (0, None), true),
+            ((0, None), (-hour, Some(0)), true),
+            ((hour, Some(0)), (-hour, Some(0)), true),
+            ((0, Some(hour)), (0, Some(0)), true),
+            ((hour, Some(0)), (0, Some(-hour)), true),
+            ((hour, Some(-hour)), (0, Some(0)), false),
+            // Two that are wrong by the same.
+            ((hour, None), (hour, Some(0)), true),
+        ];
+        for (from, to, fits) in cases {
+            let seen_by = |(phone, server): (i64, Option<i64>), secs: i64| Moment {
+                phone: at(phone + secs),
+                server: server.map(|server| at(server + secs)),
+            };
+            let offer = Signal::stamp(RoomId::new(ROOM), seen_by(from, 0), &config, offer().body);
+            let arrives = |secs: i64| offer.clone().arrived(seen_by(to, secs), &config);
+            for secs in [-30, 0, 2, 40] {
+                // By the clock of the phone where it arrived.
+                let sent = arrives(secs).map(|offer| (offer.sent, offer.expires));
+                let expected = fits.then(|| (at(to.0), at(to.0 + 10)));
+                assert_eq!(sent, expected, "{from:?} to {to:?} after {secs} s");
+            }
+            for secs in [-31, 41, 10 * hour] {
+                assert_eq!(arrives(secs), None, "{from:?} to {to:?} after {secs} s");
+            }
+        }
     }
 
     /// The examples of the C4 schemas read and write back unchanged, so this

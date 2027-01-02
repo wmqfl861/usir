@@ -153,9 +153,9 @@ impl TcpSignaling {
                 let Ok(Some(signal)) = Signal::from_content(event_type, &message["content"]) else {
                     continue;
                 };
-                if !signal.is_fresh(reader_clock.now(), &reader_config) {
+                let Some(signal) = signal.arrived(reader_clock.now(), &reader_config) else {
                     continue;
-                }
+                };
                 let _ = sender.send(IncomingSignal {
                     sender: UserId::new(user),
                     sender_device: DeviceId::new(device),

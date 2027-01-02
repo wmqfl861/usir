@@ -18,7 +18,7 @@ use usir_types::{Archive, Clock, ConversationId, MatrixGateway, MessageId, Times
 
 use crate::network::Call;
 use crate::trust::message;
-use crate::world::{Phone, World, body_of, room_of, said, start, talking};
+use crate::world::{Phone, World, body_of, room_of, said, start, start_with, talking};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -165,6 +165,38 @@ fn nothing_but_the_note_comes_before_the_start_whatever_the_clocks_say() {
     }
 }
 
+/// The users set their clocks wrong by so many minutes. The servers know what
+/// time it is.
+#[test]
+fn a_chat_reads_the_same_on_phones_whose_clocks_are_wrong() {
+    for (hers, his) in [(60, 0), (-60, 0), (0, 60), (0, -60), (60, -60), (-60, 60)] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        world.set_clock(&alice, hers);
+        world.set_clock(&bob, his);
+        let chat = world.start(&alice, start_with(&bob.user, "It is Alice.")).unwrap();
+        world.sync_all(&[&alice, &bob]);
+        world.pass(MINUTE);
+        world.accept(&bob, &chat).unwrap();
+        world.sync_all(&[&alice, &bob]);
+        let mut all = said(&[("alice", "It is Alice."), ("bob", "ChatStarted")]);
+        for (from, text) in [
+            (&bob, "Hi!"),
+            (&alice, "How are you?"),
+            (&alice, "Bob?"),
+            (&bob, "Fine."),
+        ] {
+            world.pass(SECOND);
+            world.send(from, &chat, text).unwrap();
+            world.sync_all(&[&alice, &bob]);
+            all.push((from.user.localpart().unwrap().to_owned(), text.to_owned()));
+        }
+        for phone in [&alice, &bob] {
+            assert_eq!(shown(&mut world, phone, &chat), all, "{hers} {his}: {}", phone.user);
+        }
+    }
+}
+
 #[test]
 fn the_start_that_a_backup_brings_makes_way_for_what_came_before_it() {
     let (mut world, alice, bob, chat) = talking();
@@ -253,23 +285,27 @@ fn a_line_is_as_late_as_what_it_tells_of() {
 
 #[test]
 fn a_server_whose_clock_is_ahead_moves_no_line_into_the_future() {
-    let mut world = World::new();
-    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
-    let while_ahead = |world: &mut World, change: &mut dyn FnMut(&mut World)| {
-        let now = world.clock.now();
-        world.clock.set(now.saturating_add(HOUR));
-        change(world);
-        world.clock.set(now);
-        world.sync(&alice);
-        now
-    };
-    let chat = world.request(&alice, &bob);
-    let now = while_ahead(&mut world, &mut |world| world.accept(&bob, &chat).unwrap());
-    assert_eq!(time_of(&mut world, &alice, &chat, TimelineNote::ChatStarted), now);
-    world.pass(MINUTE);
-    alice.network.name_cause(blocked());
-    let now = while_ahead(&mut world, &mut |world| take_out(world, &alice, &chat));
-    assert_eq!(time_of(&mut world, &alice, &chat, TimelineNote::ServerBlocked), now);
+    // Nor does the phone, whose clock may be ahead of all the others.
+    for hers in [0, 120] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        world.set_clock(&alice, hers);
+        let while_ahead = |world: &mut World, change: &mut dyn FnMut(&mut World)| {
+            let now = world.clock.now();
+            world.clock.set(now.saturating_add(HOUR));
+            change(world);
+            world.clock.set(now);
+            world.sync(&alice);
+            now
+        };
+        let chat = world.request(&alice, &bob);
+        let now = while_ahead(&mut world, &mut |world| world.accept(&bob, &chat).unwrap());
+        assert_eq!(time_of(&mut world, &alice, &chat, TimelineNote::ChatStarted), now);
+        world.pass(MINUTE);
+        alice.network.name_cause(blocked());
+        let now = while_ahead(&mut world, &mut |world| take_out(world, &alice, &chat));
+        assert_eq!(time_of(&mut world, &alice, &chat, TimelineNote::ServerBlocked), now);
+    }
 }
 
 #[test]
@@ -399,28 +435,43 @@ fn a_chat_that_the_own_server_ended_can_go_on() {
 
 #[test]
 fn a_message_that_shows_that_he_had_accepted_does_not_hide_who_ended_it() {
-    let mut world = World::new();
-    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
-    let chat = world.request(&alice, &bob);
-    world.accept(&bob, &chat).unwrap();
-    world.send(&bob, &chat, "Hi!").unwrap();
-    take_out(&mut world, &alice, &chat);
-    alice.network.name_cause(blocked());
-    alice.network.hold_keys();
-    world.sync(&alice);
-    let view = alice.view(&chat).unwrap();
-    assert_eq!((view.state, view.server_blocked), (ChatState::Declined, true));
-    alice.network.bring_keys();
-    world.pass(HOUR);
-    let view = alice.view(&chat).unwrap();
-    assert_eq!((view.state, view.server_blocked), (ChatState::PeerLeft, true));
-    let lines = said(&[("bob", "ChatStarted"), ("bob", "Hi!"), ("alice", "ServerBlocked")]);
-    assert_eq!(shown(&mut world, &alice, &chat), lines);
+    for server_blocked in [true, false] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        // The clock of her phone is not what the lines go by.
+        world.set_clock(&alice, 120);
+        let chat = world.request(&alice, &bob);
+        world.accept(&bob, &chat).unwrap();
+        world.send(&bob, &chat, "Hi!").unwrap();
+        if server_blocked {
+            take_out(&mut world, &alice, &chat);
+            alice.network.name_cause(blocked());
+        } else {
+            world.delete(&bob, &chat).unwrap();
+        }
+        alice.network.hold_keys();
+        world.sync(&alice);
+        let view = alice.view(&chat).unwrap();
+        assert_eq!((view.state, view.server_blocked), (ChatState::Declined, server_blocked));
+        alice.network.bring_keys();
+        world.pass(HOUR);
+        let view = alice.view(&chat).unwrap();
+        assert_eq!((view.state, view.server_blocked), (ChatState::PeerLeft, server_blocked));
+        let (over, by) = match server_blocked {
+            true => (TimelineNote::ServerBlocked, "alice"),
+            false => (TimelineNote::PeerLeft, "bob"),
+        };
+        let lines = [("bob", "ChatStarted"), ("bob", "Hi!"), (by, &format!("{over:?}"))];
+        assert_eq!(shown(&mut world, &alice, &chat), said(&lines));
+        assert!(time_of(&mut world, &alice, &chat, over) <= world.clock.now());
+    }
 }
 
 #[test]
 fn the_chat_says_from_where_on_it_goes_to_a_new_identity() {
     let (mut world, alice, bob, chat) = talking();
+    // Her server knows better what time it is.
+    world.set_clock(&alice, 60);
     world.pass(MINUTE);
     world.send(&alice, &chat, "one").unwrap();
     world.sync_all(&[&bob, &alice]);

@@ -71,6 +71,15 @@ impl Online {
     }
 }
 
+impl Session {
+    /// What takes direct chats from another phone, or from a file, into the
+    /// archive of this login.
+    pub(super) fn direct_chats(&self, clock: Arc<dyn Clock>) -> Arc<BackupImport> {
+        let archive = self.archive.clone();
+        Arc::new(BackupImport::new(archive, clock, self.login.server_time()))
+    }
+}
+
 impl ForImport {
     /// Does it, after any other one is done. `step` hears how far it is, each
     /// time a megabyte has been read, and stops it with an error. It can also
@@ -96,6 +105,7 @@ impl ForImport {
             clock,
             rng,
         } = self;
+        let direct_chats = session.direct_chats(clock.clone());
         let Session { login, archive, .. } = session;
         let Login { device_id, device, .. } = login;
         let import = async {
@@ -107,11 +117,11 @@ impl ForImport {
             let rests = resting.rest().await?;
             // One of its own: the modules have ended with theirs.
             let (matrix, crypto) = (device.matrix, device.crypto);
-            let identity = DeviceIdentity::new(matrix, crypto, secrets, archive.clone(), clock.clone(), rng);
+            let identity = DeviceIdentity::new(matrix, crypto, secrets, archive, clock, rng);
             let mut import = Import::into_account(
                 file.reader(),
                 Arc::new(identity),
-                Arc::new(BackupImport::new(archive, clock)),
+                direct_chats,
                 ImportSource::File,
                 origin,
                 accept_damaged,

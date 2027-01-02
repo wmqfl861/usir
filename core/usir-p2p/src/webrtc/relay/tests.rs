@@ -15,6 +15,7 @@ use tokio::net::{TcpListener, TcpSocket};
 use tokio::task::JoinHandle;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::platform::{ManualConnectivity, SeededRng};
+use usir_types::Timestamp;
 use usir_types::error_codes::{USIR_RELAY_QUOTA_EXCEEDED, USIR_RELAY_UNAVAILABLE};
 use usir_types::server_api::ServerAddress;
 use usir_types::transport::codes;
@@ -219,9 +220,28 @@ impl ServerApi for Server {
     }
 }
 
+/// The clock of a phone whose user keeps setting it back.
+struct SetBack(ManualClock);
+
+#[async_trait]
+impl Clock for SetBack {
+    fn now(&self) -> Timestamp {
+        Timestamp::UNIX_EPOCH
+    }
+
+    fn uptime(&self) -> Duration {
+        self.0.uptime()
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        self.0.sleep(duration).await;
+    }
+}
+
 struct Phone {
     server: Arc<Server>,
     network: ManualConnectivity,
+    /// The time that passes.
     clock: ManualClock,
     relay: Arc<OwnRelay>,
 }
@@ -243,7 +263,7 @@ impl Phone {
         let relay = OwnRelay::new(
             server.clone(),
             &network,
-            Arc::new(clock.clone()),
+            Arc::new(SetBack(clock.clone())),
             Arc::new(SeededRng::new(1)),
         );
         Self {

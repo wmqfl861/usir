@@ -15,7 +15,6 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::task::JoinSet;
-use usir_dm::engine::BackupImport;
 use usir_security::links::{MigrationCode, Site};
 use usir_security::migration::{Migration, NewPhone, OldPhone, Rest, State, codes};
 use usir_types::clock::timeout;
@@ -56,7 +55,7 @@ impl Online {
         let new_phone = NewPhone {
             connector,
             identity: self.identity_of(&session),
-            direct_chats: Arc::new(BackupImport::new(session.archive.clone(), self.clock.clone())),
+            direct_chats: session.direct_chats(self.clock.clone()),
             rest: Arc::new(self.others(&session, true)),
             site: Site::OFFICIAL,
         };

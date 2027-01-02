@@ -152,7 +152,8 @@ impl Mail {
         if let Some(cause) = self.cause.clone().filter(|_| event.event_type == "m.room.member") {
             event.content["org.usir.cause"] = cause;
         }
-        if self.expires && event.event_type == MSG {
+        let may_be_one = event.event_type == MSG || event.encryption == EventEncryption::UnableToDecrypt;
+        if self.expires && may_be_one {
             self.expired.insert(event.event_id.clone());
         }
         if self.expired.contains(&event.event_id) {
@@ -224,6 +225,8 @@ pub struct Network {
     identity: Arc<FakeIdentity>,
     /// What stands beside the homeserver.
     modules: Arc<FakeServerApi>,
+    /// The server has said what time it is, since the app began.
+    knows_time: AtomicBool,
     online: AtomicBool,
     /// The device cannot read what it stored about rooms.
     unreadable: AtomicBool,
@@ -311,6 +314,7 @@ impl Network {
             server,
             identity,
             modules,
+            knows_time: AtomicBool::new(true),
             online: AtomicBool::new(true),
             unreadable: AtomicBool::new(false),
             public_lists: AtomicBool::new(false),
@@ -342,9 +346,11 @@ impl Network {
         }
     }
 
-    /// The same network once the app opens again.
+    /// The same network once the app opens again. Nobody has looked yet at the
+    /// last of what the app gave to the server.
     pub fn after(before: &Self, matrix: Arc<FakeMatrixClient>, identity: Arc<FakeIdentity>) -> Self {
         Self {
+            knows_time: AtomicBool::new(false),
             online: AtomicBool::new(before.is_online()),
             unlisted: before.unlisted.clone(),
             hidden: before.hidden.clone(),
@@ -353,6 +359,9 @@ impl Network {
             copies: before.copies.clone(),
             notices: before.notices.clone(),
             waits_for_record_key: AtomicBool::new(before.waits_for_record_key.load(Ordering::Relaxed)),
+            in_rooms: Mutex::new(before.take_in_rooms()),
+            posts: Mutex::new(before.take_posts()),
+            early: Mutex::new(before.take_early()),
             ..Self::new(
                 before.server.clone(),
                 matrix,
@@ -514,6 +523,8 @@ impl Network {
     /// A sync of the device brought `items`, and the device takes in what they
     /// say about rooms before it gives them to anyone.
     pub fn synced(&self, items: &[SyncItem]) {
+        // The app hears more from its server around then.
+        self.knows_time.store(true, Ordering::Relaxed);
         lock(&self.unlisted).retain(|_, syncs| {
             *syncs -= 1;
             *syncs > 0
@@ -1005,7 +1016,8 @@ impl ServerApi for Network {
     }
 
     fn server_time(&self) -> Option<Timestamp> {
-        self.modules.server_time()
+        let knows_time = self.knows_time.load(Ordering::Relaxed);
+        self.modules.server_time().filter(|_| knows_time)
     }
 
     async fn declare_media(&self, declaration: &MediaDeclaration) -> Result<MediaClaim> {

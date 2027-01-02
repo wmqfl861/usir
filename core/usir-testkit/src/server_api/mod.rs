@@ -42,6 +42,7 @@ mod reports;
 mod tests;
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -426,7 +427,7 @@ impl FakeServer {
                 url: format!("https://{name}"),
             },
             access_token: access_token.map(str::to_owned),
-            time: Mutex::new(None),
+            has_answered: AtomicBool::new(false),
         }
     }
 
@@ -817,7 +818,7 @@ pub struct FakeServerApi {
     server: FakeServer,
     address: ServerAddress,
     access_token: Option<String>,
-    time: Mutex<Option<Timestamp>>,
+    has_answered: AtomicBool,
 }
 
 impl FakeServerApi {
@@ -828,7 +829,7 @@ impl FakeServerApi {
             .server
             .matrix
             .over_network(|| Ok(work(&mut self.server.lock(), now)))?;
-        *self.time.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+        self.has_answered.store(true, Ordering::Relaxed);
         answer
     }
 
@@ -974,7 +975,8 @@ impl ServerApi for FakeServerApi {
     }
 
     fn server_time(&self) -> Option<Timestamp> {
-        *self.time.lock().unwrap_or_else(PoisonError::into_inner)
+        let has_answered = self.has_answered.load(Ordering::Relaxed);
+        has_answered.then(|| self.server.matrix.clock().now())
     }
 
     async fn server_info(&self) -> Result<ServerInfo> {

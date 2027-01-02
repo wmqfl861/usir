@@ -522,14 +522,15 @@ impl Remote {
 
     /// Has the peer hear that `me`, this account, leaves `room`: if its server
     /// has lost the room, it comes back by way of `server` first. Once is
-    /// enough, as the peer may have left as well.
+    /// enough, as the peer may have left as well, but not without a network,
+    /// nor while the account is suspended: its server lets it in nowhere.
     pub async fn come_back_to_leave(self, room: RoomId, me: UserId, server: String) -> Outcome<Finding> {
         unchecked(async {
             if !self.has_lost(&room, &me).await? {
                 return Ok(Finding::Room(InRoom::Known));
             }
             match self.matrix.join_via(&room, &[server]).await {
-                Err(error) if error.kind == ErrorKind::Network => Err(error),
+                Err(error) if error.kind == ErrorKind::Network || error.is_suspended() => Err(error),
                 Err(_) => Ok(Finding::Room(InRoom::Out)),
                 Ok(()) => Ok(Finding::Room(InRoom::Back)),
             }

@@ -7,6 +7,7 @@
 mod backup;
 mod channels;
 mod choices;
+mod clock;
 mod communities;
 mod downloads;
 mod faults;

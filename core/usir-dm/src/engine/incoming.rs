@@ -105,6 +105,12 @@ impl Waiting {
         (self.room_id.clone(), self.sender.clone())
     }
 
+    /// Everything in here that says when something was.
+    pub fn times(&mut self) -> impl Iterator<Item = &mut Timestamp> {
+        let failed = self.failed.as_mut().map(|failed| &mut failed.at);
+        [&mut self.request.at].into_iter().chain(failed)
+    }
+
     /// Until when it waits.
     fn until(&self) -> Timestamp {
         self.request.at.saturating_add(REQUEST_KEPT)
@@ -396,6 +402,7 @@ impl Core {
             }
         }
         let mut request = checked.request;
+        let came = self.time_here(request.at);
         request.source = request.source.filter(|_| member.is_some());
         let (state, policy) = (ChatState::Incoming, self.new_policy());
         let mut chat = Chat::new(room, sender, state, registration, request, policy);
@@ -403,7 +410,8 @@ impl Core {
         chat.peer_policy = checked.policy;
         chat.requested.insert(checked.device);
         chat.checked = self.now();
-        chat.stands(standing, chat.checked);
+        chat.stands(standing, self.time());
+        chat.last_activity = came;
         self.add(chat).await;
     }
 

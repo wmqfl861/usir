@@ -22,7 +22,7 @@ fn down() -> Fault {
 }
 
 /// Makes the next checks of an identity by `phone` fail with `error`.
-fn fail_checks(phone: &Phone, error: &UsirError, times: usize) {
+pub fn fail_checks(phone: &Phone, error: &UsirError, times: usize) {
     for _ in 0..times {
         phone.network.fault(Call::CheckContact, Fault::Refused(error.clone()));
     }

@@ -27,8 +27,8 @@ pub(super) struct Outgoing {
     /// The number in the current epoch, once a path got it in that epoch.
     pub seq: Option<u64>,
     pub slot: Slot,
-    /// When the server took the last copy with the number above, as long as
-    /// that may still come across.
+    /// When the server took the last copy with the number above, by its
+    /// clock, as long as that may still come across.
     pub posted: Option<Timestamp>,
     pub what: What,
 }

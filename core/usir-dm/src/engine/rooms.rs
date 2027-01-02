@@ -281,7 +281,7 @@ impl Core {
             event.state_key.as_deref() == Some(chat.peer.as_str()) && is_membership(event, membership)
         };
         // The clock of a server can be ahead of the one of this phone.
-        let now = self.now();
+        let now = self.time();
         let at = event
             .filter(says_when)
             .map_or(now, |event| event.origin_server_ts.min(now));
@@ -308,7 +308,7 @@ impl Core {
 
     /// Both accounts are in the chat, since `at` as far as this phone knows.
     pub fn activate(&mut self, id: &ConversationId, at: Timestamp) {
-        let now = self.now();
+        let (now, time) = (self.now(), self.time());
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
@@ -320,7 +320,7 @@ impl Core {
         }
         let request = chat.request.take();
         chat.requested.clear();
-        chat.last_activity = now;
+        chat.last_activity = time;
         let peer = chat.peer.clone();
         self.tasks.cancel(&Task::SendRequest(id.clone()));
         self.unsaved.insert(Kept::Chat(id.clone()));
@@ -373,7 +373,7 @@ impl Core {
     /// chat. It does that in the account's own name.
     fn on_server_blocked(&mut self, id: &ConversationId, event: &RoomEvent) {
         if event.sender == self.me && is_server_blocked(&event.content) {
-            self.ended_by_server(id, event.origin_server_ts.min(self.now()));
+            self.ended_by_server(id, event.origin_server_ts.min(self.time()));
         }
     }
 

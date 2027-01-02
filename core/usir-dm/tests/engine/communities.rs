@@ -68,7 +68,7 @@ fn leave(world: &mut World, phone: &Phone, community: &CommunityRef) {
 }
 
 /// `from` asks `to`, whom it found in `community`.
-fn ask(world: &mut World, from: &Phone, to: &Phone, community: &CommunityRef) -> ConversationId {
+pub fn ask(world: &mut World, from: &Phone, to: &Phone, community: &CommunityRef) -> ConversationId {
     let request = StartChat {
         source: Some(community.clone()),
         ..start(&to.user)

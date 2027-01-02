@@ -13,6 +13,7 @@ use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ConversationId, ErrorKind, EventId, MatrixGateway, UsirError};
 
 use crate::channels::over;
+use crate::clock::FAR;
 use crate::network::{Call, Fault};
 use crate::world::{Phone, RECALLED, World, room_of, said, start_with, through_server};
 
@@ -387,6 +388,31 @@ fn ends_after_a_day(on_new_phone: bool) {
     assert_eq!(alice.network.take_calls(), []);
 }
 
+/// The user sets the clock back by days meanwhile.
+#[test]
+fn the_day_without_an_answer_does_not_take_longer() {
+    for closed in [false, true] {
+        let (mut world, mut alice, _bob, chat) = lost();
+        world.set_clock(&alice, FAR);
+        unanswered(&alice, Call::Join, 1000);
+        compare(&mut world, &alice);
+        assert!(has_tried(&alice));
+        if closed {
+            world.close(&mut alice);
+            unanswered(&alice, Call::Join, 1000);
+        }
+        world.set_clock(&alice, 0);
+        if closed {
+            world.open(&mut alice);
+        }
+        world.sync(&alice);
+        world.pass(DAY - 20 * MINUTE);
+        assert_eq!(alice.state(&chat), Some(ChatState::Active), "{closed}");
+        world.pass(30 * MINUTE);
+        assert_eq!(alice.state(&chat), Some(ChatState::PeerLeft), "{closed}");
+    }
+}
+
 /// One try is not enough for that, however long ago the room was lost.
 #[test]
 fn a_day_without_an_answer_begins_with_the_first_try() {
@@ -550,8 +576,36 @@ fn a_request_can_be_withdrawn_that_the_server_has_lost() {
     assert_eq!(world.kept(&alice, "leaving/"), Vec::<String>::new());
 }
 
-/// The phone did not hear of the answer any more, so its user has to wait for
-/// the peer to write.
+/// Alice asked Bob, who said yes. Her server lost the room before it said that,
+/// so to her phone he seems to have declined; nothing that his sent has come.
+fn answer_lost() -> (World, Phone, Phone, ConversationId) {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone(BOB));
+    let chat = world.request(&alice, &bob);
+    unanswered(&bob, Call::SendToDevice, 1000);
+    world.accept(&bob, &chat).unwrap();
+    lose(&world, &alice, &chat);
+    compare(&mut world, &alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::Declined));
+    bob.network.clear_faults();
+    (world, alice, bob, chat)
+}
+
+/// Alice's phone knows that Bob accepted, and the two can talk.
+fn went_on(mut world: World, alice: &Phone, bob: &Phone, chat: &ConversationId) {
+    assert_eq!(alice.state(chat), Some(ChatState::Active));
+    world.sync_all(&[alice, bob]);
+    world.send(alice, chat, "Hello").unwrap();
+    world.sync_all(&[alice, bob]);
+    world.send(bob, chat, "Hi").unwrap();
+    world.sync_all(&[alice, bob]);
+    for phone in [alice, bob] {
+        assert_eq!(world.messages(phone, chat), said(&[("alice", "Hello"), ("bob", "Hi")]));
+        assert_eq!(phone.state(chat), Some(ChatState::Active));
+    }
+}
+
+/// Bob's phone told its settings as soon as he had accepted.
 #[test]
 fn a_request_goes_on_that_was_answered_just_before() {
     let mut world = World::new();
@@ -560,13 +614,54 @@ fn a_request_goes_on_that_was_answered_just_before() {
     world.accept(&bob, &chat).unwrap();
     lose(&world, &alice, &chat);
     compare(&mut world, &alice);
-    assert_eq!(alice.state(&chat), Some(ChatState::Declined));
+    went_on(world, &alice, &bob, &chat);
+}
+
+#[test]
+fn a_request_that_seemed_declined_goes_on_once_the_peers_phone_tells_its_settings() {
+    for restarts in [false, true] {
+        let (mut world, mut alice, bob, chat) = answer_lost();
+        if restarts {
+            world.restart(&mut alice);
+        }
+        world.pass(HOUR);
+        world.sync(&alice);
+        went_on(world, &alice, &bob, &chat);
+    }
+}
+
+/// Bob writes and takes it back before his phone tells its settings again.
+#[test]
+fn a_request_that_seemed_declined_goes_on_when_the_peer_takes_a_message_back() {
+    let (mut world, alice, bob, chat) = answer_lost();
+    let id = world.send(&bob, &chat, "Oops").unwrap();
+    world.recall(&bob, &chat, &id).unwrap();
+    world.sync(&alice);
+    assert_eq!(alice.view(&chat).unwrap().settings.peer_never_server, None);
+    assert_eq!(alice.state(&chat), Some(ChatState::Active));
+}
+
+/// Nothing comes from Bob's phone but what he writes.
+#[test]
+fn a_request_that_seemed_declined_goes_on_once_the_server_has_the_room_again() {
+    let (mut world, alice, bob, chat) = answer_lost();
     bring_back(&mut world, &alice, &chat);
     world.sync_all(&[&alice, &bob]);
-    assert_eq!(alice.state(&chat), Some(ChatState::Active));
-    world.send(&bob, &chat, "Hello").unwrap();
-    world.sync_all(&[&alice, &bob]);
-    assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello")]));
+    went_on(world, &alice, &bob, &chat);
+}
+
+/// Both servers have lost it.
+#[test]
+fn a_request_of_two_accounts_of_the_same_server_is_over_when_it_was_accepted() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.request(&alice, &bob);
+    world.accept(&bob, &chat).unwrap();
+    lose(&world, &alice, &chat);
+    alice.network.take_calls();
+    compare(&mut world, &alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::PeerLeft));
+    assert!(!has_tried(&alice));
 }
 
 #[test]
@@ -635,20 +730,51 @@ fn the_peer_hears_that_the_user_deleted_a_chat_that_has_just_begun() {
 #[test]
 fn the_peer_hears_that_the_user_withdrew_a_request_that_was_accepted() {
     for knows in [false, true] {
-        let mut world = World::new();
-        let (alice, bob) = (world.phone("alice"), world.phone(BOB));
-        let chat = world.request(&alice, &bob);
-        world.sync(&alice);
-        world.accept(&bob, &chat).unwrap();
-        lose(&world, &alice, &chat);
-        if knows {
-            compare(&mut world, &alice);
-            assert_eq!(alice.state(&chat), Some(ChatState::Declined));
-        }
+        let (mut world, alice, bob, chat) = if knows {
+            answer_lost()
+        } else {
+            let mut world = World::new();
+            let (alice, bob) = (world.phone("alice"), world.phone(BOB));
+            let chat = world.request(&alice, &bob);
+            world.accept(&bob, &chat).unwrap();
+            lose(&world, &alice, &chat);
+            (world, alice, bob, chat)
+        };
         world.delete(&alice, &chat).unwrap();
         world.pass(MINUTE);
         world.sync(&bob);
         assert_eq!(bob.state(&chat), Some(ChatState::PeerLeft));
+        assert_eq!(world.kept(&alice, "leaving/"), Vec::<String>::new());
+    }
+}
+
+/// Its server lets the account in nowhere until then.
+#[test]
+fn the_peer_of_a_suspended_account_hears_that_afterwards() {
+    for (requested, knows) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut world, mut alice, bob, chat) = if requested {
+            let mut world = World::new();
+            let (alice, bob) = (world.phone("alice"), world.phone(BOB));
+            let chat = world.request(&alice, &bob);
+            world.accept(&bob, &chat).unwrap();
+            lose(&world, &alice, &chat);
+            (world, alice, bob, chat)
+        } else {
+            lost()
+        };
+        world.server.set_suspended(&alice.user, true);
+        if knows {
+            world.suspend(&mut alice, true);
+        }
+        world.delete(&alice, &chat).unwrap();
+        world.suspend(&mut alice, true);
+        world.pass(HOUR);
+        assert!(is_in(&mut world, &alice, &bob, &chat));
+        assert_eq!(alice.state(&chat), None);
+        world.suspend(&mut alice, false);
+        world.pass(MINUTE);
+        world.sync(&bob);
+        assert_eq!(bob.state(&chat), Some(ChatState::PeerLeft), "{requested} {knows}");
         assert_eq!(world.kept(&alice, "leaving/"), Vec::<String>::new());
     }
 }

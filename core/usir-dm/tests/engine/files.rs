@@ -360,11 +360,16 @@ pub fn delivered(path: Path) -> OutgoingStatus {
 #[test]
 fn a_file_goes_straight_to_the_other_phone() {
     let (mut world, alice, bob, chat, _shown) = connected();
+    // The clock of his phone says nothing about when she sent it.
+    world.set_clock(&bob, -60);
     // Nobody syncs from now on.
     for attached in [Attached::document(300 * KIB), Attached::image(70 * KIB, 3 * KIB)] {
+        world.pass(SECOND);
         let message = send(&mut world, &alice, &chat, &attached).unwrap();
         assert_eq!(here(&mut world, &bob, &chat, &message), attached.files);
         assert_eq!(world.outgoing(&alice, &chat, &message), delivered(Path::Direct));
+        let [hers, his] = [&alice, &bob].map(|phone| world.archived(phone, &chat).pop().unwrap());
+        assert_eq!((hers.id, hers.timestamp), (his.id, his.timestamp));
     }
     assert_eq!(world.unread(&bob, &chat), 2);
     assert!(coming(&mut world, &bob, &chat).is_empty());
