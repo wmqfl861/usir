@@ -86,10 +86,21 @@ impl<'a> News<'a> {
 
     /// Whether `me` is not in the room any more.
     fn is_over_for(&self, me: &UserId) -> bool {
-        let mut events = self.stretches.iter().flat_map(|s| s.timeline.iter().chain(&s.state));
-        let last = events.rfind(|event| is_member_event(event, me));
+        let last = self.events().rfind(|event| is_member_event(event, me));
         let has_left = last.is_some_and(|event| event.content["membership"] != "join");
         self.is_gone || has_left
+    }
+
+    /// Whether `me` may do something in the room by now that the server did
+    /// not allow before: they are back in it, or its rights are others.
+    fn may_allow_more(&self, me: &UserId) -> bool {
+        self.events()
+            .any(|event| event.event_type == "m.room.power_levels" || is_join_of(event, me))
+    }
+
+    fn events(&self) -> impl DoubleEndedIterator<Item = &'a RoomEvent> {
+        let all = self.stretches.iter().flat_map(|s| s.timeline.iter().chain(&s.state));
+        all.copied()
     }
 }
 
@@ -121,6 +132,9 @@ impl Inner {
         }
         if is_over {
             self.leave(news.room).await?;
+        }
+        if news.may_allow_more(&self.me) {
+            self.queue.may_allow_more(news.room);
         }
         Ok(())
     }
