@@ -51,7 +51,7 @@ echo
 # It goes on well for a short time, and then as bad as it was said.
 sed -i 's/^PATIENCE = 60/PATIENCE = 400/' tests/e2e/wp8/three_phones/phones.py
 sed -i 's/^SETTLES_IN = 240/SETTLES_IN = 1500/; s/time.monotonic() + 120$/time.monotonic() + 1500/; s/_look_at_answers(60)/_look_at_answers(600)/' tests/e2e/wp8/three_phones/walk.py
-if [ "$name" != far ]; then
+if [ "$name" != far ] && [ "$name" != near ]; then
   # A file of 20 MB would take a quarter of an hour.
   sed -i 's/"large file": [13]}/"large file": 0}/; s/60_000, 4_000_000/60_000, 500_000/' tests/e2e/wp8/three_phones/walk.py
 fi

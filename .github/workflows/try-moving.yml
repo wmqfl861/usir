@@ -1,7 +1,7 @@
-name: try-badnet
+name: try-moving
 on:
   push:
-    branches: ["claude/wp0-try-badnet-*"]
+    branches: ["claude/wp0-try-moving-*"]
 permissions:
   contents: read
 jobs:
@@ -14,10 +14,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - {name: far, steps: 60, how: "limit 1000 delay 75ms 10ms 25% loss 1%"}
-          - {name: evening, steps: 60, how: "limit 1000 delay 125ms 20ms 25% loss 5%"}
-          - {name: bad, steps: 40, how: "limit 1000 delay 150ms 40ms 25% loss 12%"}
-          - {name: thin, steps: 30, how: "limit 80 delay 200ms loss 1% rate 200kbit"}
+          - {name: near, steps: 60, how: "--moving limit 1000 delay 15ms"}
+          - {name: train, steps: 50, how: "--moving limit 1000 delay 90ms 15ms 25% loss 2%"}
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"

@@ -35,6 +35,56 @@ def network(how):
                 subprocess.run([*tc, "add", "dev", device, "root", "netem", *how], check=True)
 
 
+class Mover(threading.Thread):
+    """A phone that goes from one network into another one every now and then, as in a train.
+
+    What was connected is not any more, and nobody says so: only the system tells the app
+    that it has another network, a moment later.
+    """
+
+    def __init__(self, phone, seed, pause):
+        super().__init__(daemon=True)
+        self.phone, self.chance, self.pause = phone, random.Random(seed), pause
+        self.who = phone.name
+        self.is_over = threading.Event()
+        self.moves = 0
+
+    def run(self):
+        while not self.is_over.wait(self.chance.uniform(*self.pause)):
+            self.move(self.chance.choice((0, 0, 0.5, 3)))
+
+    def stop(self):
+        self.is_over.set()
+        self.join()
+
+    def move(self, without):
+        """Into another network, after `without` seconds in none."""
+        self.moves += 1
+        net = 10 + self.moves % 200
+        at = PEOPLE.index(self.who) + 1
+        inside = ("ip", "-n", self.who)
+        subprocess.run([*inside, "addr", "flush", "dev", "in"], check=True)
+        if without:
+            self.tell("none")
+            time.sleep(without)
+        subprocess.run([*inside, "addr", "add", f"10.233.{at}.{net}/24", "dev", "in"], check=True)
+        subprocess.run([*inside, "route", "replace", "default", "via", f"10.233.{at}.1"], check=True)
+        time.sleep(self.chance.uniform(0, 0.5))
+        kind = self.chance.choice(("wifi", "cellular"))
+        if not without and kind == getattr(self, "kind", None):
+            self.tell("none")
+        self.kind = kind
+        self.tell(kind)
+
+    def tell(self, kind):
+        # In the walk a phone is without a network at times, or its app is not open.
+        if self.phone.runs and self.phone.online:
+            try:
+                self.phone.begin("network", kind=kind)
+            except Exception as error:  # It was killed this moment.
+                say("  not told:", repr(error))
+
+
 def shown(phone, place):
     return phone.call("shown", place=place.calls[phone.name])["items"]
 
@@ -121,6 +171,7 @@ def main():
     parser.add_argument("--name", required=True)
     parser.add_argument("--steps", type=int, required=True)
     parser.add_argument("--worlds", type=int, default=2)
+    parser.add_argument("--moving", action="store_true")
     arguments, how = parser.parse_known_args()
     chance = random.Random(7)
     home = Path("/tmp/badnet")
@@ -174,6 +225,27 @@ def main():
             good = False
             say("  no new account:", error)
         dora.kill()
+    if arguments.moving:
+        for name in ("ada and ben", "open general"):
+            place = places[name]
+            for mover, one, other in (("ben", "ada", "ben"), ("ada", "ada", "ben")):
+                it = Measured(world, place, one, other)
+                moving = Mover(world.phones[mover], 5, (1, 2))
+                for without in (0, 3):
+                    results = []
+                    for number in range(8):
+                        time.sleep(random.uniform(3, 9))
+                        began = time.monotonic()
+                        moving.move(without)
+                        took = time.monotonic() - began
+                        time.sleep(random.choice((0, 0, 1, 4)))
+                        text = {"kind": "text", "text": f"text {time.time_ns()}"}
+                        results.append(it.send("a text after moving", 300, **text))
+                    fine = [it for it in results if it and it["whole"] and it["done"]]
+                    good &= len(fine) == 8
+                    say(f"  {mover} moves ({without} s without), {one} writes in {name}: {len(fine)} of 8 there; "
+                        f"seen {numbers([it['seen'] for it in fine])}; ticked {numbers([it['done'] for it in fine])}; "
+                        f"path {[it['path'] for it in fine]}")
     for phone in world.phones.values():
         phone.quit()
 
@@ -185,7 +257,13 @@ def main():
             network_is = World(arguments.phone, arguments.library, home / f"walk-{number}")
             network_is.open()
             walk = Walk(network_is, 11 + number, arguments.steps)
+            movers = [Mover(phone, number, (15, 60)) for phone in network_is.phones.values()] if arguments.moving else []
+            for mover in movers:
+                mover.start()
             found = walk.go()
+            for mover in movers:
+                mover.stop()
+            say("  moved", [mover.moves for mover in movers], "times")
             lines = [it for it in walk.log if "all show the same" in it or "were asked" in it]
             say(f"  seed {11 + number}: {len(walk.messages)} messages, {len(found)} problems, "
                 f"refused {dict(walk.refusals)}", *lines)
@@ -200,6 +278,8 @@ def main():
     walkers = [threading.Thread(target=go, args=(it,)) for it in range(arguments.worlds)]
     for walker in walkers:
         walker.start()
+        if arguments.moving:
+            walker.join()
     for walker in walkers:
         walker.join()
     for problem in problems:
