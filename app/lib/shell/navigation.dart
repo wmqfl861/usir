@@ -26,15 +26,17 @@ Future<T?> replacePage<T>(BuildContext context, Widget page) =>
 /// are over, and going back leads to the first page.
 ///
 /// A page that [stays] is the last word about what is over, such as the
-/// account that the user has just deleted: only they close it. Without that
-/// it goes with the others when the app comes to another first page.
+/// account that the user has just deleted: only they close it, or another one
+/// that stays. Without that it goes with the others when the app comes to
+/// another first page.
 Future<T?> openOverFirstPage<T>(
   BuildContext context,
   Widget page, {
   bool stays = false,
-}) => Navigator.of(
-  context,
-).pushAndRemoveUntil<T>(_routeOf(page, stays: stays), (route) => route.isFirst);
+}) => Navigator.of(context).pushAndRemoveUntil<T>(
+  _routeOf(page, stays: stays),
+  stays ? (route) => route.isFirst : _staysOverTabs,
+);
 
 _PageRoute<T> _routeOf<T>(
   Widget page, {
@@ -170,32 +172,39 @@ void closePageOf<T>(BuildContext context, [T? result]) {
 ///
 /// [overFirst] closes the pages between that one and the first as well, as
 /// [openOverFirstPage] does.
-void replacePageOf(
+Future<T?> replacePageOf<T>(
   BuildContext context,
   Widget page, {
   bool overFirst = false,
-}) {
+}) async {
   final route = ModalRoute.of(context);
-  if (route == null || !route.isActive) return;
+  if (route == null || !route.isActive) return null;
   if (route.isCurrent) {
-    final next = overFirst ? openOverFirstPage<void> : replacePage<void>;
-    next(context, page).ignore();
-    return;
+    return overFirst
+        ? openOverFirstPage<T>(context, page)
+        : replacePage<T>(context, page);
   }
   final navigator = Navigator.of(context);
-  final instead = _routeOf<void>(page);
-  navigator.replace<void>(oldRoute: route, newRoute: instead);
-  if (overFirst) _closeBelow(instead, downTo: (route) => route.isFirst);
+  final instead = _routeOf<T>(page);
+  navigator.replace<T>(oldRoute: route, newRoute: instead);
+  if (overFirst) _closeBelow(instead, downTo: _staysOverTabs);
+  return instead.popped;
 }
 
 /// [backToTabs] for a page that waited for the core library: what came on top
 /// of the one around [context] meanwhile stays there.
-void backToTabsFrom(BuildContext context) {
+void backToTabsFrom(BuildContext context) =>
+    _closeDownTo(_staysOverTabs, context);
+
+/// Closes the page around [context] and those below it, down to the first
+/// that is meant by [downTo]. What is on top stays.
+void _closeDownTo(RoutePredicate downTo, BuildContext context) {
   final route = ModalRoute.of(context);
-  if (route == null || !route.isActive) return;
-  if (route.isCurrent) return backToTabs(context);
-  if (route is _PageRoute<dynamic>) _closeBelow(route, downTo: _staysOverTabs);
-  Navigator.of(context).removeRoute(route);
+  if (route == null || !route.isActive || downTo(route)) return;
+  final navigator = Navigator.of(context);
+  if (route.isCurrent) return navigator.popUntil(downTo);
+  if (route is _PageRoute<dynamic>) _closeBelow(route, downTo: downTo);
+  navigator.removeRoute(route);
 }
 
 /// Closes the pages below [route], but for the first that is meant by
@@ -213,10 +222,17 @@ void _closeBelow(_PageRoute<dynamic> route, {required RoutePredicate downTo}) {
 /// Closes every page above the one around [context], for a page whose own
 /// next step comes after what the user has done on them. Does nothing when
 /// that page is closed already.
-void backToPage(BuildContext context) {
+///
+/// [from] is around the one of them that the user is through with, where that
+/// has waited for the core library: what came on top of it meanwhile stays
+/// there.
+void backToPage(BuildContext context, {BuildContext? from}) {
   final page = ModalRoute.of(context);
   if (page == null || !page.isActive) return;
-  Navigator.of(context).popUntil((route) => identical(route, page));
+  bool isPage(Route<dynamic> route) => identical(route, page);
+  from == null
+      ? Navigator.of(context).popUntil(isPage)
+      : _closeDownTo(isPage, from);
 }
 
 /// Closes every page above the tabs, but for one that stays

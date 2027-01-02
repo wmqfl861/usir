@@ -53,8 +53,13 @@ final belowPage = find.text('below');
 
 /// Has [answer] come only after the user has opened something else on top of
 /// the page that waits for it, by a notification or a link in another app.
-/// That is there until they go back.
-Future<void> goOnMeanwhile(WidgetTester tester, Completer<void> answer) async {
+/// That is there until they go back; before that they have done [act], where
+/// the page says something in a dialog.
+Future<void> goOnMeanwhile(
+  WidgetTester tester,
+  Completer<void> answer, {
+  Future<void> Function()? act,
+}) async {
   final another = find.text('another');
   openPage<void>(
     tester.element(find.byType(Navigator)),
@@ -64,6 +69,7 @@ Future<void> goOnMeanwhile(WidgetTester tester, Completer<void> answer) async {
   expect(another, findsOneWidget);
   answer.complete();
   await settle(tester);
+  await act?.call();
   expect(another, findsOneWidget);
   await tester.binding.handlePopRoute();
   await settle(tester);

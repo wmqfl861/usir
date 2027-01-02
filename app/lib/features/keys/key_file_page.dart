@@ -78,7 +78,7 @@ class _KeyFilePageState extends State<KeyFilePage> {
       context,
       KeyFileCheckPage(job: widget.job, isNew: true),
     );
-    if (isDone == true && mounted) closePage(context, true);
+    if (isDone == true && mounted) closePageOf(context, true);
   }
 
   @override

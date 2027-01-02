@@ -63,7 +63,7 @@ class _ServerPageState extends State<ServerPage> {
     final chosen =
         !own ||
         (await openPage<bool>(context, OwnServerPage(server: server)) ?? false);
-    if (chosen && mounted) closePage(context, server);
+    if (chosen && mounted) closePageOf(context, server);
   }
 
   @override

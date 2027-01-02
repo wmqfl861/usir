@@ -100,10 +100,10 @@ class _ReplaceKeyPageState extends State<ReplaceKeyPage> {
       await security.discardNewKey();
       return security.prepareKeyReplacement(language: language);
     },
-    onBackedUp: (_) {
+    onBackedUp: (from) {
       if (!mounted) return;
       setState(() => _isBackedUp = true);
-      backToPage(context);
+      backToPage(context, from: from);
     },
   );
 
