@@ -87,6 +87,7 @@ use matrix_sdk_base::store::{
 use matrix_sdk_base::{MinimalRoomMemberEvent, RoomInfo, RoomMemberships, StateChanges, StoreError};
 use zeroize::Zeroizing;
 
+use crate::given_keys::GivenKeys;
 use crate::history::{self, History};
 use crate::key_rooms::KeyRooms;
 use crate::key_rules::KeyRules;
@@ -493,6 +494,7 @@ pub(crate) struct KeyRuleCryptoStore {
     pub(crate) secret_requests: Arc<SecretRequests>,
     pub(crate) arrivals: Arc<Arrivals>,
     pub(crate) key_rooms: Arc<KeyRooms>,
+    pub(crate) given_keys: GivenKeys,
 }
 
 impl KeyRuleCryptoStore {
@@ -578,18 +580,24 @@ impl KeyRuleCryptoStore {
     /// messages that carry it, and hands those messages out for sending only
     /// after this save; a refused save therefore sends nothing, and the SDK
     /// discards that room key. Sessions from a key bundle and the room keys
-    /// this device sends with count as used now. Backup keys that other
-    /// devices sent are left out while none may be taken. Whoever wants to
-    /// hear of room keys hears of the new ones and of those whose sender this
-    /// device knows better now.
+    /// this device sends with count as used now, and it notes who gets these in
+    /// channels. Backup keys that other devices sent are left out while none
+    /// may be taken. Whoever wants to hear of room keys hears of the new ones
+    /// and of those whose sender this device knows better now.
     async fn save(&self, mut changes: Changes) -> Result<(), CryptoStoreError> {
-        self.rules
+        let on_their_way = self
+            .rules
             .check_outbound(
                 &changes.outbound_group_sessions,
                 self.inner.as_ref(),
                 self.state.as_ref(),
             )
             .await?;
+        if let Some(now) = self.history.now() {
+            for key in &on_their_way {
+                self.given_keys.note(self.inner.as_ref(), key, now).await?;
+            }
+        }
         let mut used_now = bundled(&changes.inbound_group_sessions);
         used_now.extend(sending(&changes.outbound_group_sessions));
         if !self.pause.takes_secrets() {
@@ -1044,6 +1052,7 @@ mod tests {
             secret_requests: Arc::default(),
             arrivals: Arc::default(),
             key_rooms: Arc::default(),
+            given_keys: GivenKeys::default(),
         }
     }
 

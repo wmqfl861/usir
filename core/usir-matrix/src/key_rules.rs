@@ -53,7 +53,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuar
 
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedRoomId, OwnedUserId, RoomId, UserId};
 use matrix_sdk_base::crypto::UserIdentityData;
-use matrix_sdk_base::crypto::olm::{Curve25519PublicKey, OutboundGroupSession, ShareInfo};
+use matrix_sdk_base::crypto::olm::{Curve25519PublicKey, OutboundGroupSession, PickledOutboundGroupSession, ShareInfo};
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
 use matrix_sdk_base::crypto::types::DeviceKeys;
 use matrix_sdk_base::store::DynStateStore;
@@ -154,6 +154,16 @@ impl fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+/// A room key of a channel that is about to go to some accounts.
+pub(crate) struct OnItsWay {
+    pub(crate) session: OutboundGroupSession,
+    /// What `session` is made of now.
+    pub(crate) pickle: PickledOutboundGroupSession,
+    /// The accounts whose messages with the key begin to wait, without the one
+    /// of this device.
+    pub(crate) users: HashSet<OwnedUserId>,
+}
 
 /// The key rules of one client, shared with its two stores.
 #[derive(Debug, Default)]
@@ -303,34 +313,64 @@ impl KeyRules {
     /// Without recipients not even a session for the account's own devices
     /// passes: a message that only they can read is of no use. And none at
     /// all passes while a key rotation pauses this device.
+    ///
+    /// Gives the keys of channels that begin to go to somebody with this.
     pub(crate) async fn check_outbound(
         &self,
         sessions: &[OutboundGroupSession],
         store: &DynCryptoStore,
         state: &DynStateStore,
-    ) -> Result<(), CryptoStoreError> {
+    ) -> Result<Vec<OnItsWay>, CryptoStoreError> {
+        let mut begun = Vec::new();
         for session in sessions {
             // An invalidated room key is never shared again; the SDK stores
             // it when it discards a room key, also after a refused save.
             if session.invalidated() {
                 continue;
             }
+            let pickle = session.pickle().await;
             let allowed = match self.recipients(session.room_id()) {
                 _ if self.pause.is_paused() => Err(Refusal::Paused),
                 None => Err(Refusal::NoRule),
                 Some(recipients) => {
-                    let waiting = waiting_devices(session).await;
+                    let waiting = waiting_devices(&pickle);
                     self.allows(&recipients, session, waiting, store, state).await
                 }
             };
-            if let Err(refusal) = allowed {
-                lock(&self.refusals).insert(session.room_id().to_owned(), refusal);
-                return Err(CryptoStoreError::backend(refusal));
+            match allowed {
+                Ok(users) if users.is_empty() => {}
+                Ok(users) => begun.push(OnItsWay {
+                    session: session.clone(),
+                    pickle,
+                    users,
+                }),
+                Err(refusal) => {
+                    lock(&self.refusals).insert(session.room_id().to_owned(), refusal);
+                    return Err(CryptoStoreError::backend(refusal));
+                }
             }
         }
-        Ok(())
+        Ok(begun)
     }
 
+    /// Whether `user` gets the room keys of the channel `room` now: one of the
+    /// recipients of its rule, in the channel and in the community.
+    pub(crate) async fn gives_keys_to(
+        &self,
+        room: &RoomId,
+        user: &UserId,
+        state: &DynStateStore,
+    ) -> Result<bool, StoreError> {
+        let is_channel = self
+            .recipients(room)
+            .is_some_and(|recipients| recipients.space().is_some());
+        let is_allowed = is_channel && !self.narrow(room, vec![user.to_owned()], state).await?.is_empty();
+        Ok(is_allowed && active_members(state, room).await?.contains(user))
+    }
+
+    /// Refuses `session` if the rule does not allow all that is `waiting`, and
+    /// gives the accounts in the channel of a community whose messages have
+    /// begun to wait.
     async fn allows(
         &self,
         recipients: &Recipients,
@@ -338,7 +378,7 @@ impl KeyRules {
         mut waiting: BTreeMap<OwnedUserId, KeyedDevices>,
         store: &DynCryptoStore,
         state: &DynStateStore,
-    ) -> Result<(), Refusal> {
+    ) -> Result<HashSet<OwnedUserId>, Refusal> {
         if let Some(own) = self.own_user() {
             waiting.remove(&own);
         }
@@ -350,7 +390,7 @@ impl KeyRules {
                     }
                     signed_by(store, user, master_key, devices).await?;
                 }
-                Ok(())
+                Ok(HashSet::new())
             }
             Recipients::Community { space, creators } => {
                 if waiting.keys().any(|user| creators.contains(user)) {
@@ -363,28 +403,30 @@ impl KeyRules {
     }
 
     /// Refuses `session` unless each account of `waiting` was in `space` when
-    /// the messages to its devices began to wait.
+    /// the messages to its devices began to wait. Gives those of which that is
+    /// only now.
     async fn check_in_space(
         &self,
         space: &RoomId,
         session: &OutboundGroupSession,
         waiting: HashSet<OwnedUserId>,
         state: &DynStateStore,
-    ) -> Result<(), Refusal> {
+    ) -> Result<HashSet<OwnedUserId>, Refusal> {
         let room = session.room_id();
         let checked = lock(&self.in_space).remove(room);
         let checked = checked.filter(|(id, _)| id == session.session_id());
         let checked = checked.map(|(_, users)| users).unwrap_or_default();
-        if !waiting.is_subset(&checked) {
+        let begun: HashSet<OwnedUserId> = waiting.difference(&checked).cloned().collect();
+        if !begun.is_empty() {
             let members = active_members(state, space).await.map_err(|_| Refusal::Unreadable)?;
-            if waiting.difference(&checked).any(|user| !members.contains(user)) {
+            if !begun.is_subset(&members) {
                 return Err(Refusal::OutsideSpace);
             }
         }
         if !waiting.is_empty() {
             lock(&self.in_space).insert(room.to_owned(), (session.session_id().to_owned(), waiting));
         }
-        Ok(())
+        Ok(begun)
     }
 }
 
@@ -401,10 +443,9 @@ type KeyedDevices = BTreeSet<(OwnedDeviceId, [u8; 32])>;
 
 /// The devices that `session` has to-device messages waiting for, carrying
 /// the room key itself (not a withheld notice).
-async fn waiting_devices(session: &OutboundGroupSession) -> BTreeMap<OwnedUserId, KeyedDevices> {
-    let pickle = session.pickle().await;
+fn waiting_devices(session: &PickledOutboundGroupSession) -> BTreeMap<OwnedUserId, KeyedDevices> {
     let mut waiting: BTreeMap<OwnedUserId, KeyedDevices> = BTreeMap::new();
-    for (_, share_infos) in pickle.requests.values() {
+    for (_, share_infos) in session.requests.values() {
         for (user, devices) in share_infos {
             let keyed = devices.iter().filter_map(|(device, info)| match info {
                 ShareInfo::Shared(with) => Some((device.clone(), with.sender_key.to_bytes())),
@@ -684,7 +725,7 @@ pub(crate) mod tests {
 
     /// `alice` gets a keys query response for `user`: the identity of
     /// `identity` and the devices of `devices`.
-    async fn show(alice: &OlmMachine, user: &UserId, identity: &Published, devices: &[&Published]) {
+    pub(crate) async fn show(alice: &OlmMachine, user: &UserId, identity: &Published, devices: &[&Published]) {
         let (request_id, _) = alice.query_keys_for_users([user]);
         let mut response = get_keys::v3::Response::new();
         response.master_keys.insert(user.to_owned(), raw(&identity.master));
