@@ -422,10 +422,13 @@ async fn a_phone_finishes_it_after_it_was_closed() {
         let app = App::open(&world, phone).await;
         let heard = Heard::by(&app);
         app.has_set_up(SetUp::Ready).await;
-        heard.is(|now| now.encryption == Encryption::Ready).await;
+        // What the user gave was in memory alone. The server says so a moment
+        // after the phone has the identity.
+        let recovery = (!is_key).then_some(Recovery::Missing);
+        heard
+            .is(move |now| (now.encryption, now.recovery) == (Encryption::Ready, recovery))
+            .await;
         assert_ne!(app.holds().await, held);
-        let is_lost = heard.last().recovery == Some(Recovery::Missing);
-        assert_eq!(is_lost, !is_key, "what the user gave was in memory alone");
         heard.blames_nobody();
     }
 }

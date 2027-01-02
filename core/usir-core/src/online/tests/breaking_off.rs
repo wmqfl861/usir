@@ -5,7 +5,7 @@
 
 use usir_testkit::matrix::SyncStop;
 
-use super::modules::{SECOND, TENTH, takes};
+use super::modules::{TENTH, takes};
 use super::*;
 
 /// The app is closed, for which the one that opens next in this process waits.
@@ -46,21 +46,30 @@ async fn only_another_network_ends_an_answer_that_comes() {
         assert_eq!(world.server.requests(), asked, "{lifecycle:?}");
     }
     app.host.set_network(NetworkState::Cellular);
-    all_rest().await;
-    assert_ne!(world.server.requests(), asked);
+    eventually(|| world.server.requests() > asked).await;
     matrix.stop_syncs(None);
     inbox.gets("one").await;
 }
 
-/// iOS ends an app that it suspends while that has its databases open.
+/// iOS ends an app that it suspends while that has its databases open. When
+/// everything rests for somebody else, it asks for what is there before that.
 #[tokio::test]
 async fn everything_rests_although_an_answer_does_not_end() {
-    let world = World::new();
-    let app = App::of_alice(&world).await;
-    world.server.matrix().stop_syncs(Some(SyncStop::InTheAnswer));
-    Inbox::of(&app).send(&world, "one");
-    all_rest().await;
-    app.host.set_lifecycle(LifecycleState::Background);
-    let ((), time) = takes(&world, TENTH, app.online.rest_at_once()).await;
-    assert!(time < 2 * SECOND, "{time:?}");
+    for (suspends, seconds) in [(true, 0..=1), (false, 10..=11)] {
+        let world = World::new();
+        let app = App::of_alice(&world).await;
+        world.server.matrix().stop_syncs(Some(SyncStop::InTheAnswer));
+        Inbox::of(&app).send(&world, "one");
+        all_rest().await;
+        let rests = async {
+            if suspends {
+                app.host.set_lifecycle(LifecycleState::Background);
+                app.online.rest_at_once().await;
+            } else {
+                app.online.resting.rest().await.map(drop).unwrap();
+            }
+        };
+        let ((), time) = takes(&world, TENTH, rests).await;
+        assert!(seconds.contains(&time.as_secs()), "{suspends}: {time:?}");
+    }
 }
