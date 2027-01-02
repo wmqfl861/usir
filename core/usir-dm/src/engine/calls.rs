@@ -364,6 +364,7 @@ impl Core {
         // A request of this account waited meanwhile, and what the peer said
         // was not heard, nor what its server said about it.
         for id in self.with_peer(&user) {
+            self.go_over_again(&id);
             self.resume(&id);
             self.tell_settings(&id);
             self.take_up_later(&id);

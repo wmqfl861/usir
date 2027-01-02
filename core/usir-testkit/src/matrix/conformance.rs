@@ -360,6 +360,7 @@ macro_rules! matrix_conformance_tests {
             only_listed_to_device_types_come_unencrypted,
             made_up_devices_are_told_from_real_ones,
             a_message_shown_again_has_the_same_room_key,
+            a_device_knows_the_room_keys_it_has_made,
             strangers_are_known_by_their_device_key,
             new_members_are_known_from_their_first_message,
             own_messages_name_the_own_master_key,
@@ -1415,6 +1416,77 @@ pub async fn a_message_shown_again_has_the_same_room_key(harness: &dyn MatrixHar
     let sealed = carol.matrix.event(&room, &first).await.expect("fetch the message");
     assert_eq!(sealed.encryption, EventEncryption::UnableToDecrypt);
     assert_eq!(sealed.content["session_id"], key.as_str());
+}
+
+/// A device names the keys that it has made for what it sends to a room, also
+/// one that it no longer uses, and also once the app has started again: one of
+/// them is that of a message whose answer never came. It names none of
+/// others, none of another device of the account, and none of another room.
+pub async fn a_device_knows_the_room_keys_it_has_made(harness: &dyn MatrixHarness) {
+    async fn made(by: &TestAccount, room: &RoomId) -> BTreeSet<String> {
+        let keys = by.matrix.own_room_keys(room).await.expect("the keys it has made");
+        keys.iter().map(|key| key.as_str().to_owned()).collect()
+    }
+
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    assert_eq!(made(&alice, &room).await, BTreeSet::new(), "nothing sent yet");
+
+    let first = send_text(&alice, &room, "first").await;
+    alice
+        .crypto
+        .discard_outbound_room_keys()
+        .await
+        .expect("discard the room keys");
+    let second = send_text(&alice, &room, "second").await;
+    let answer = send_text(&bob, &room, "an answer").await;
+    reads(harness, &alice, &answer, "an answer").await;
+    reads(harness, &bob, &second, "second").await;
+    let elsewhere = encrypted_room(harness, &alice, &[&bob]).await;
+    register_peer(harness, &alice, &bob, &elsewhere).await;
+    let third = send_text(&alice, &elsewhere, "third").await;
+
+    let of_first = harness.session_of(&alice, &room, &first).await;
+    let of_second = harness.session_of(&alice, &room, &second).await;
+    let keys = BTreeSet::from([of_first, of_second]);
+    assert_eq!(keys.len(), 2, "two keys in one room");
+    assert_eq!(made(&alice, &room).await, keys);
+    let of_third = harness.session_of(&alice, &elsewhere, &third).await;
+    assert_eq!(made(&alice, &elsewhere).await, BTreeSet::from([of_third]));
+    let of_answer = harness.session_of(&bob, &room, &answer).await;
+    assert_eq!(made(&bob, &room).await, BTreeSet::from([of_answer]));
+
+    let tablet = harness.new_device(&alice).await;
+    tablet.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    assert_eq!(made(&tablet, &room).await, BTreeSet::new(), "another device of Alice");
+
+    let alice = harness.reopen(alice).await;
+    assert_eq!(made(&alice, &room).await, keys, "after the app has started again");
+
+    let carol = cross_signed_account(harness).await;
+    let unknown = carol
+        .matrix
+        .own_room_keys(&room)
+        .await
+        .expect_err("a room that Carol is not in");
+    assert_eq!(unknown.kind, ErrorKind::NotFound, "{unknown:?}");
+
+    // Whoever passes a key on can say of it that any device has made it.
+    invite_and_join(harness, &alice, &carol, &room).await;
+    register_peer(harness, &carol, &alice, &room).await;
+    let hers = send_text(&carol, &room, "of Carol").await;
+    let hers = harness.session_of(&carol, &room, &hers).await;
+    let exported = async |of: &TestAccount| -> Vec<Value> {
+        let keys = of.crypto.export_room_keys().await.expect("export the room keys");
+        keys.collect().await
+    };
+    let her_device = exported(&carol).await[0]["sender_key"].clone();
+    let mut others = exported(&bob).await;
+    for key in &mut others {
+        key["sender_key"] = her_device.clone();
+    }
+    let imported = carol.crypto.import_room_keys(others).await.expect("take the room keys");
+    assert!(imported.taken > 0, "{imported:?}");
+    assert_eq!(made(&carol, &room).await, BTreeSet::from([hers]), "only her own");
 }
 
 /// Who is behind the first message of an account that this device knows

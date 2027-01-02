@@ -33,6 +33,7 @@ mod pace;
 mod present;
 mod profile;
 mod quiet;
+mod repairing;
 mod replacement;
 mod reset;
 mod rest;
@@ -104,6 +105,10 @@ pub enum Connection {
     /// that this phone has
     /// ([`CERTIFICATE_DATE`](usir_types::error::codes::CERTIFICATE_DATE)).
     WrongDate,
+    /// The phone has too little space left for what comes
+    /// ([`STORAGE_FULL`](usir_types::archive::codes::STORAGE_FULL)). This goes
+    /// on by itself once it has more.
+    StorageFull,
 }
 
 /// See the module documentation. Dropping it ends it, in the background: a

@@ -1288,6 +1288,12 @@ pub trait MatrixGateway: Send + Sync {
     /// What it brings counts as not here yet until somebody has stored it,
     /// see [`Self::taken`].
     ///
+    /// A phone with too little space left for what may come asks the server
+    /// nothing, and this fails with
+    /// [`STORAGE_FULL`](crate::archive::codes::STORAGE_FULL). Once a sync has
+    /// failed with that for want of more, the phone has to have so much more
+    /// than then, or some minutes have to pass.
+    ///
     /// Whoever starts a sync waits for its end: when its future is dropped
     /// while it is at the server's answer, what that has is missing until the
     /// app starts again. To have one end early there is
@@ -1741,6 +1747,17 @@ pub trait MatrixGateway: Send + Sync {
     ) -> Result<SentMessage> {
         let _ = (room, id, event_type, content);
         Err(UsirError::unsupported("send_message_as"))
+    }
+
+    /// The keys that this device has made in `room` for what it sends there,
+    /// in no order; none in a room without encryption. One of them is that of
+    /// a message whose answer never came ([`Self::send_message_as`]), for
+    /// which [`SentMessage::room_key`] is missing. Nobody is asked.
+    ///
+    /// Fails with `NotFound` for a room that this device does not know.
+    async fn own_room_keys(&self, room: &RoomId) -> Result<Vec<RoomKeyId>> {
+        let _ = room;
+        Err(UsirError::unsupported("own_room_keys"))
     }
 
     /// Deletes what the message `event` of `room` says on the server: it

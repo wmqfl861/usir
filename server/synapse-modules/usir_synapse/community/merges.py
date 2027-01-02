@@ -42,10 +42,10 @@ from usir_synapse.community import plan
 from usir_synapse.community.matrix import (
     BATCH,
     JOINT,
-    MAX_FOLLOWED,
     Rooms,
     StateChange,
     StateEvent,
+    join_ends,
     plain,
 )
 
@@ -276,10 +276,8 @@ class Merges:
     async def _merge(self, room_id: str, ends: list[str], late: str | None) -> StateEvent:
         """Merge the state after these events, the last ones before the late event, with the one
         that the room has now."""
-        while len(ends) > 1:
-            first, ends = ends[:MAX_FOLLOWED], ends[MAX_FOLLOWED:]
-            ends = [(await self._write(room_id, JOINT, None, {}, first)).event_id, *ends]
-        good = await self._by_the_same_rules(room_id, ends[0])
+        end = await join_ends(self._rooms, self._service, room_id, ends)
+        good = await self._by_the_same_rules(room_id, end)
         latest = (await self._write(room_id, JOINT, None, {}, None)).event_id
         levels = (await self._rooms.state(room_id, [LEVELS]))[LEVELS]
         cause = _with_cause(levels, late or latest)

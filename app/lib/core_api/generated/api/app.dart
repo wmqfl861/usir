@@ -251,6 +251,12 @@ enum Connection {
   /// that this phone has: the date of the phone is wrong, or the certificate
   /// has expired. Other calls fail with `USIR_CLIENT_CERTIFICATE_DATE` then.
   wrongDate,
+
+  /// The phone has too little space left, and nothing that came in since
+  /// then is here. The core library asks the server for nothing that it
+  /// could not keep. It looks every few seconds whether there is more space,
+  /// and goes on by itself.
+  storageFull,
 }
 
 /// What the platform gives the core library when it opens: the file paths,
@@ -572,12 +578,14 @@ enum SessionPhase {
 
   /// There is an account on this device, and its archive cannot be opened;
   /// [`SessionState::reason`] says why. Nothing else works. The app shows
-  /// that instead of the pages, and offers to start over, which deletes
-  /// what is left (`AuthApi::log_out`), where nothing else helps. That
-  /// deletes the key of a key identity, too, which is not in the archive
-  /// and may be all the user has of the account: where it is still here
-  /// (`AuthApi::login_identity`), the app first offers to go on with it
-  /// (`AuthApi::log_in_again_with_key`).
+  /// that instead of the pages. When it is damaged, the app first offers to
+  /// save what can still be read (`AuthApi::repair_archive`).
+  ///
+  /// Where nothing else helps it offers to start over, which deletes what is
+  /// left (`AuthApi::log_out`). That deletes the key of a key identity, too,
+  /// which is not in the archive and may be all the user has of the account:
+  /// where it is still here (`AuthApi::login_identity`), the app offers to
+  /// go on with it before that (`AuthApi::log_in_again_with_key`).
   archiveUnavailable,
 }
 
@@ -589,8 +597,9 @@ enum SessionReason {
 
   /// The user has to log in once more: the operator of the server made
   /// every phone do that, for example after a break-in, or what this phone
-  /// was logged in with is damaged, though its messages are not. The app
-  /// names both. It asks the user to log in the way they did before
+  /// was logged in with is damaged or was lost in a repair of the archive
+  /// (`AuthApi::repair_archive`), though its messages are here. The app
+  /// names all of these. It asks the user to log in the way they did before
   /// (`AuthApi::login_identity`), and not to delete the app: the messages
   /// stay here and go on afterwards. [`SessionPhase::ReadOnly`].
   logInAgain,

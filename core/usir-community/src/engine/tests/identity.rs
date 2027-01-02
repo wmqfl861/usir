@@ -276,6 +276,44 @@ async fn a_contact_whose_keys_changed_is_invited_only_after_confirming() {
     assert_eq!(invite().await.unwrap().stopped, None);
 }
 
+/// A confirmation that cannot be saved — the phone is full — is not the
+/// contact's identity changing: the error passes through as itself and the
+/// question stays, so the user can confirm once there is room. (The app then
+/// tells the user the phone is full, WP7.) WP6 2027-01-02.
+#[tokio::test]
+async fn a_full_phone_when_confirming_is_not_the_identity_changing() {
+    let c = Community::new("approval").await;
+    let owner = c.owner_app().await;
+    let dave = c.cross_signed_member("dave").await.id;
+    chats_with(&owner, &dave).await;
+    c.server.replace_identity(&dave).unwrap();
+
+    // The keys changed, so the user is asked to confirm.
+    assert_eq!(
+        owner.engine.invite(&c.space, &dave, &()).await.unwrap_err().code,
+        IDENTITY_CHANGED
+    );
+
+    // Confirming it now finds no space to save it. That is its own error, not
+    // "the identity changed", and the question is not closed.
+    let full = UsirError::new(
+        ErrorKind::Conflict,
+        usir_types::archive::codes::STORAGE_FULL,
+        "no space",
+    );
+    owner.identity.fail_next_confirm(full);
+    let e = owner.engine.confirm_identity(&dave).await.unwrap_err();
+    assert_eq!(
+        (e.kind, e.code.as_str()),
+        (ErrorKind::Conflict, usir_types::archive::codes::STORAGE_FULL)
+    );
+
+    // The question stayed: with room again, confirming goes through and the
+    // invitation follows.
+    owner.engine.confirm_identity(&dave).await.unwrap();
+    assert_eq!(owner.engine.invite(&c.space, &dave, &()).await.unwrap().stopped, None);
+}
+
 #[tokio::test]
 async fn a_contact_with_the_same_keys_is_not_asked_about() {
     let c = Community::new("approval").await;

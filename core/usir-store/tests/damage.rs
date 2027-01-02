@@ -36,7 +36,7 @@ fn damage(place: &TestArchive, number: u64) {
 
 /// One lost page: what stood there is reported as unreadable, and never
 /// shown as something else or as nothing. The rest of the archive can still
-/// be read.
+/// be read, and it says that there is something to repair.
 #[test]
 fn a_damaged_page_loses_only_what_stood_there() {
     block_on(async {
@@ -53,6 +53,8 @@ fn a_damaged_page_loses_only_what_stood_there() {
         let archive = place.open().await.expect("open");
         let c = ConversationId::new("c");
         let all = Window::Latest { limit: 5000 };
+        archive.messages(&c, Window::Latest { limit: 1 }).await.unwrap();
+        assert_eq!(archive.damage().now_or_never(), None);
         for _ in 0..5 {
             let err = archive.messages(&c, all.clone()).await.expect_err("the damaged page");
             assert_eq!(
@@ -70,6 +72,17 @@ fn a_damaged_page_loses_only_what_stood_there() {
             .commit(vec![Mutation::InsertMessage(message("c", "new", 6000, "still there?"))])
             .await
             .expect("write");
+        assert!(archive.damage().await && archive.damage().await);
+        drop(archive);
+
+        let config = place.config();
+        let repaired = SqlArchive::repair(&config, &place.keys, |_, _| Ok(()), |_| Vec::new()).await;
+        let archive = place.open().await.unwrap();
+        let there = archive.messages(&c, all).await.unwrap().len();
+        assert_eq!(there as u64, repaired.unwrap().messages);
+        let damage = archive.damage();
+        drop(archive);
+        assert!(!damage.await);
     });
 }
 

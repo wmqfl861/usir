@@ -368,6 +368,94 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountArchiveDamaged => '文件损坏了，读不出来。';
 
   @override
+  String get accountArchiveRepairable => '存聊天记录的文件坏了一部分。先试试修复：还读得出的都能留下来。';
+
+  @override
+  String get accountArchiveRepairFirst =>
+      '修不好的话，就用它登录：账号还是原来的，只是手机上这份打不开的记录会删掉，再从备份文件或者服务器找回能找回的。';
+
+  @override
+  String get accountRepair => '修复聊天记录';
+
+  @override
+  String get accountRepairIntro =>
+      '手机上存聊天记录的文件坏了一部分，那里面的消息读不出来了。修复会把还读得出的抄进一份新的，以后就用新的。';
+
+  @override
+  String get accountRepairLost => '读不出来的找不回来';
+
+  @override
+  String get accountRepairLostText => '坏掉的那些消息，修复以后也不会回来。';
+
+  @override
+  String get accountRepairRests => 'App 要停几秒钟';
+
+  @override
+  String accountRepairRestsText(String login) {
+    String _temp0 = intl.Intl.selectLogic(login, {
+      'here': '这段时间不收发消息，还没发出去的，修好以后接着发。记录很多的话，要久一点。',
+      'other': '记录很多的话，要久一点。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get accountRepairLogIn => '可能要重新登录一次';
+
+  @override
+  String accountRepairLogInText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': '密钥还在这台手机上，点一下就行。',
+      'other': '重新登录以后，要用恢复密钥、恢复密码或者备份文件，才能接着收发加密的消息。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get accountRepairNoRecovery => '先留一把恢复密钥';
+
+  @override
+  String get accountRepairNoRecoveryText =>
+      '这个账号还没有恢复密钥。修好以后要是得重新登录，又没有它，就只能重新设置加密，和你私聊的人都会看到提醒。';
+
+  @override
+  String get accountRepairGo => '开始修复';
+
+  @override
+  String get accountRepairing => '正在抄还读得出的记录';
+
+  @override
+  String get accountRepaired => '修好了';
+
+  @override
+  String get accountRepairedAll => '聊天记录一条也没有少。';
+
+  @override
+  String accountRepairedLost(int count) {
+    return '有 $count 条消息没能找回，其余的都在。';
+  }
+
+  @override
+  String get accountRepairedSettings => '看一眼设置';
+
+  @override
+  String get accountRepairedSettingsText => '有些设置可能回到了最初的样子，比如拉黑的人、通知和隐私。';
+
+  @override
+  String get accountRepairedLogIn => '登录以后，留下来的聊天记录接着用。';
+
+  @override
+  String get accountRepairSuspended =>
+      'App 到了后台，系统让修复停下了，什么也没有变。请再试一次，做完以前不要离开 App。';
+
+  @override
+  String get accountRepairNoSpace =>
+      '手机的存储空间不够了，什么也没有变。修复要先抄出一份新的，和现在的记录差不多大。请腾出一些地方再试。';
+
+  @override
+  String get accountRepairNothing => '这份记录一点也读不出来，修不好了。返回以后，可以从头再来。';
+
+  @override
   String get accountArchiveTooNew =>
       '它是更新版本的 App 写的，这个版本打不开。请更新 App，记录没有改动，也没有删除。';
 
@@ -554,6 +642,9 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountWrongDate => '连不上你的服务器，请看看手机的日期对不对';
 
   @override
+  String get accountStorageFull => '手机的存储空间不够了，收不到新消息';
+
+  @override
   String get accountConnecting => '正在连接服务器';
 
   @override
@@ -570,7 +661,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountLogInAgainText =>
-      '服务器的运营者让每台手机都重新登录，或者这台手机上的登录信息坏了。聊天记录都还在，登录以后接着用。不要删掉 App：删了，记录就没有了。';
+      '服务器的运营者让每台手机都重新登录，或者这台手机上的登录信息坏了、修复聊天记录时没能留住。聊天记录还在，登录以后接着用。不要删掉 App：删了，记录就没有了。';
 
   @override
   String get accountDeviceGoneHeading => '账号不在这台手机上了';
@@ -697,6 +788,10 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountLogInAgainBackup => '要用 12 个词、密钥文件，或者这个账号的备份文件。';
 
   @override
+  String get accountLoginForgotten =>
+      '手机不记得你是怎样登录这个账号的了。想接着用它，请先导出聊天记录，把账号从这台手机上删掉，登录以后再导入。';
+
+  @override
   String get accountLogInWithBackup => '用 12 个词或者密钥文件登录';
 
   @override
@@ -718,6 +813,12 @@ class AccountLocalizationsZh extends AccountLocalizations {
     });
     return '这台服务器不再接受$_temp0登录，这个账号又没有别的登录方式。请联系服务器的运营者。';
   }
+
+  @override
+  String get accountNoticeDamaged => '聊天记录坏了一部分，可以修复';
+
+  @override
+  String get accountNoticeRepaired => '聊天记录修好了，有的没能找回';
 
   @override
   String get accountNoticeKeyReplacement => '正在换密钥，加密的消息换完再发';

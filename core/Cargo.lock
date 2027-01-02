@@ -5099,6 +5099,7 @@ dependencies = [
  "matrix-sdk",
  "matrix-sdk-base",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5256,12 +5257,16 @@ dependencies = [
 name = "usir-store"
 version = "0.0.0"
 dependencies = [
+ "aes 0.9.4",
+ "cbc",
  "chacha20poly1305",
  "futures",
+ "hmac 0.13.0",
  "proptest",
  "rusqlite",
  "rustix",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "usir-async-trait",

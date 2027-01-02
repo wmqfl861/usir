@@ -44,7 +44,7 @@ const DELETED_AT_ONCE: usize = 64;
 
 /// How much of the phone's storage a new file leaves free: the database has
 /// to go on, and so do the other apps.
-const LEFT_FREE: u64 = 64 << 20;
+pub(super) const LEFT_FREE: u64 = 64 << 20;
 
 /// The contents of the files of one archive. A clone is the same.
 #[derive(Clone)]
@@ -469,12 +469,12 @@ fn make_directory(dir: &Path) -> io::Result<()> {
 
 /// Waits until the storage has the names in `dir`. Not every system can do
 /// that, so nobody hears of a failure; SQLite does the same.
-fn sync_directory(dir: &Path) {
+pub(super) fn sync_directory(dir: &Path) {
     let _ = File::open(dir).and_then(|dir| dir.sync_all());
 }
 
 /// How many bytes can still be written into `dir`.
-fn free_space(dir: &Path) -> io::Result<u64> {
+pub(super) fn free_space(dir: &Path) -> io::Result<u64> {
     let disk = rustix::fs::statvfs(dir)?;
     Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
 }

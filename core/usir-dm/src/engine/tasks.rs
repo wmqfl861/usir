@@ -94,9 +94,16 @@ pub(super) enum Task {
 }
 
 impl Task {
-    /// Whether it can be stopped in the middle ([`Tasks::cancel`]).
     fn is_upload(&self) -> bool {
         matches!(self, Self::Upload(..))
+    }
+
+    /// Whether a run of it ends in the middle when nobody wants it any more
+    /// ([`Tasks::cancel`]): an upload, which would go on for long, and a
+    /// request, which would reach the peer behind the next one and push that
+    /// one aside.
+    fn can_stop(&self) -> bool {
+        matches!(self, Self::Upload(..) | Self::SendRequest(_))
     }
 
     fn is_fetch(&self) -> bool {
@@ -199,8 +206,11 @@ impl Entry {
         }
     }
 
-    fn failed_for(&self, kind: ErrorKind) -> bool {
-        self.error.as_ref().is_some_and(|error| error.kind == kind)
+    /// Whether the last run failed because nobody answered: no network, or a
+    /// server that is away.
+    fn had_no_answer(&self) -> bool {
+        let kind = self.error.as_ref().map(|error| error.kind);
+        matches!(kind, Some(ErrorKind::Network | ErrorKind::Unavailable))
     }
 }
 
@@ -245,7 +255,7 @@ impl Tasks {
     /// What the task needs is there now, or it is for something else now: if
     /// there is such a task, it is due at `now` as if it had never failed,
     /// but not before the time the server asked to wait for. A run under way
-    /// counts no more, and an upload ends.
+    /// counts no more, and ends if it can stop.
     pub fn start_over(&mut self, task: &Task, now: Timestamp) {
         if let Some(entry) = self.entries.get_mut(task) {
             let not_before = entry.not_before;
@@ -257,7 +267,7 @@ impl Tasks {
     }
 
     /// Forgets the task. When it runs now, that run is told apart from a
-    /// later one of the same task; an upload ends with this.
+    /// later one of the same task; one that can stop ends with this.
     pub fn cancel(&mut self, task: &Task) {
         self.entries.remove(task);
     }
@@ -276,11 +286,10 @@ impl Tasks {
     pub fn trouble(&self, task: &Task) -> Option<Trouble<'_>> {
         let entry = self.entries.get(task)?;
         let error = entry.error.as_ref()?;
-        match error.kind {
-            _ if entry.given_up => Some(Trouble::GivenUp(error)),
-            ErrorKind::Network | ErrorKind::Unavailable => Some(Trouble::NoAnswer),
-            _ => None,
+        if entry.given_up {
+            return Some(Trouble::GivenUp(error));
         }
+        entry.had_no_answer().then_some(Trouble::NoAnswer)
     }
 
     /// Whether the task runs now.
@@ -324,7 +333,7 @@ impl Tasks {
         run: &Run,
         step: BoxFuture<'static, Outcome<Finding>>,
     ) -> BoxFuture<'static, Outcome<Finding>> {
-        let Some(entry) = self.current(run).filter(|_| run.task.is_upload()) else {
+        let Some(entry) = self.current(run).filter(|_| run.task.can_stop()) else {
             return step;
         };
         let (stopper, goes_on) = Stopper::new(step);
@@ -417,11 +426,12 @@ impl Tasks {
         }
     }
 
-    /// The network is back: what failed for want of it is due now.
+    /// The network is back, or the server: what failed for want of an answer
+    /// is due now, but not before the time the server asked to wait for.
     pub fn back_online(&mut self, now: Timestamp) {
         for entry in self.entries.values_mut() {
-            if entry.failed_for(ErrorKind::Network) && entry.running.is_none() {
-                entry.due = entry.due.min(now);
+            if entry.had_no_answer() && entry.running.is_none() {
+                entry.due = entry.due.min(now).max(entry.not_before);
                 entry.failures = 0;
             }
         }
@@ -725,14 +735,27 @@ mod tests {
     fn the_network_coming_back_ends_the_wait_for_it() {
         let mut tasks = Tasks::default();
         let limited = UsirError::new(ErrorKind::RateLimited, "M_LIMIT_EXCEEDED", "429").with_retry_after_ms(60_000);
-        for (n, error) in [(0, down()), (1, limited)] {
-            tasks.schedule(leave(n), at(0));
+        let busy = UsirError::new(ErrorKind::Unavailable, "M_UNKNOWN", "503");
+        let busy_for = busy.clone().with_retry_after_ms(60_000);
+        for (n, error) in [down(), limited, busy, busy_for].into_iter().enumerate() {
+            let task = leave(u32::try_from(n).unwrap());
+            tasks.schedule(task, at(0));
             let run = start(&mut tasks, at(0));
             tasks.failed(&run, &error, at(0));
         }
         tasks.back_online(at(1));
-        assert_eq!(start(&mut tasks, at(1)).task, leave(0));
+        let runs = [0, 2].map(|n| {
+            let run = start(&mut tasks, at(1));
+            assert_eq!(run.task, leave(n));
+            run
+        });
         assert_eq!(tasks.start_next(at(1)), None, "the server's wait still holds");
+        assert_eq!(tasks.next_due(), Some(at(60)));
+        for run in runs {
+            tasks.failed(&run, &down(), at(1));
+            assert_eq!(tasks.next_due(), Some(at(6)), "as after a first failure");
+            tasks.cancel(&run.task);
+        }
     }
 
     #[test]

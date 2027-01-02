@@ -301,11 +301,46 @@ fn nobody_hears_what_a_blocked_peer_wrote_meanwhile() {
     world.sync(&bob);
     world.pass(DAY);
     assert_eq!(pages(&bob), 0);
-    // What was missing before that comes once the user unblocks the peer.
+    assert_eq!(counted(&mut world, &bob, &chat).len(), TIMELINE_LIMIT);
+    // All of it comes once the user unblocks the peer, and what was missing
+    // before that, at one go.
     fails.open();
     world.unblock(&bob, &alice.user).unwrap();
-    let before: Vec<_> = (0..part).collect();
-    assert_eq!(counted(&mut world, &bob, &chat), before);
+    let everything: Vec<_> = (0..2 * part).collect();
+    assert_eq!(counted(&mut world, &bob, &chat), everything);
+    assert_eq!(pages(&bob), 1);
+}
+
+#[test]
+fn what_a_peer_wrote_comes_once_the_user_unblocks_it() {
+    // Without an answer to a request there is nothing to go back over.
+    for is_answered in [true, false] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = world.request(&alice, &bob);
+        if is_answered {
+            world.accept(&bob, &chat).unwrap();
+            world.sync_all(&[&alice, &bob]);
+        }
+        world.block(&bob, &alice.user).unwrap();
+        let sent = is_answered.then(|| world.send(&alice, &chat, "Are you there?").unwrap());
+        world.sync_all(&[&bob, &alice]);
+        world.pass(HOUR);
+        bob.network.take_calls();
+        world.unblock(&bob, &alice.user).unwrap();
+        if let Some(message) = sent {
+            assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Are you there?")]));
+            assert_eq!(world.unread(&bob, &chat), 1);
+            assert_eq!(pages(&bob), 1);
+            world.sync(&alice);
+            let delivered = through_server(OutgoingState::Delivered);
+            assert_eq!(world.outgoing(&alice, &chat, &message), delivered);
+        } else {
+            assert_eq!((bob.state(&chat), pages(&bob)), (Some(ChatState::Incoming), 0));
+            world.accept(&bob, &chat).unwrap();
+            assert_eq!(pages(&bob), 0);
+        }
+    }
 }
 
 #[test]

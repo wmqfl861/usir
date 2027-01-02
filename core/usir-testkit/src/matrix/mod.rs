@@ -367,6 +367,8 @@ struct Server {
     unanswered: BTreeSet<UserId>,
     /// Test control: see [`FakeMatrix::derivations`].
     derivations: Cell<usize>,
+    /// Test control: see [`FakeMatrix::fail_syncs`].
+    syncs_fail: BTreeMap<DeviceId, UsirError>,
     mishaps: sending::Mishaps,
 }
 
@@ -615,6 +617,8 @@ struct Megolm {
 struct FakeSession {
     /// The Ed25519 public key; its unpadded base64 is the session ID.
     public_key: [u8; 32],
+    /// The device that made it; `None` for a forged one.
+    made_by: Option<(UserId, DeviceId)>,
     next_index: u32,
     /// The devices the key went to.
     keyed: BTreeSet<(UserId, DeviceId)>,
@@ -705,6 +709,7 @@ impl Room {
         if let Some(public_key) = fresh {
             self.sessions.push(FakeSession {
                 public_key,
+                made_by: Some(device.clone()),
                 next_index: 0,
                 keyed: BTreeSet::new(),
                 holders: BTreeMap::from([(device.clone(), 0)]),
@@ -2735,6 +2740,7 @@ impl FakeMatrix {
                 master_keys: HashMap::new(),
                 remote_applicants: BTreeSet::new(),
                 unanswered: BTreeSet::new(),
+                syncs_fail: BTreeMap::new(),
                 mishaps: sending::Mishaps::default(),
                 deleted_rooms: BTreeMap::new(),
                 lost_rooms: BTreeSet::new(),
@@ -2907,6 +2913,17 @@ impl FakeMatrix {
     /// passphrase so far, which takes a real phone a second or so each time.
     pub fn derivations(&self) -> usize {
         self.lock().derivations.get()
+    }
+
+    /// Test control: the syncs of `device` fail with `error` from now on and
+    /// ask the server nothing, as on a phone that has no space left. With
+    /// `None` they go on.
+    pub fn fail_syncs(&self, device: &DeviceId, error: Option<UsirError>) {
+        let failing = &mut self.lock().syncs_fail;
+        match error {
+            Some(error) => failing.insert(device.clone(), error),
+            None => failing.remove(device),
+        };
     }
 
     /// Test control: the server does not take the gaps that it gave out so
@@ -3372,6 +3389,7 @@ impl FakeMatrix {
         }
         forged_in.sessions.push(FakeSession {
             public_key,
+            made_by: None,
             next_index: 1,
             keyed: devices.iter().cloned().collect(),
             holders: devices.iter().map(|device| (device.clone(), 0)).collect(),
@@ -3656,6 +3674,10 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
+        let session = self.session().ok_or_else(UsirError::no_session)?;
+        if let Some(error) = self.server.lock().syncs_fail.get(&session.device_id) {
+            return Err(error.clone());
+        }
         self.wait_for_news(timeout).await?;
         let mut server = self.server.lock();
         // Whoever does not get the answer asks for the same again.
@@ -4351,6 +4373,15 @@ impl MatrixGateway for FakeMatrixClient {
         content: Value,
     ) -> Result<SentMessage> {
         self.send(room, Some(id), event_type, content).await
+    }
+
+    async fn own_room_keys(&self, room: &RoomId) -> Result<Vec<RoomKeyId>> {
+        let server = self.server.lock();
+        let me = self.me(&server)?;
+        server.require_known(room, &me.0, &me.1)?;
+        let sessions = server.room(room)?.sessions.iter();
+        let own = sessions.filter(|session| session.made_by.as_ref() == Some(&me));
+        Ok(own.map(|session| RoomKeyId::new(session.id())).collect())
     }
 
     async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {

@@ -6,14 +6,17 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/account_banner.dart';
+import 'package:usir_app/features/account/repair_page.dart';
 import 'package:usir_app/features/keys/replace_key_page.dart';
 import 'package:usir_app/features/me/notifications_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
+import 'package:usir_app/features/me/storage_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/alert_page.dart';
@@ -29,6 +32,12 @@ import 'pages.dart';
 
 final _connection = key('banner.connection');
 
+const _damaged = ArchiveState(damaged: true);
+const _repaired = ArchiveState(
+  damaged: false,
+  lost: ArchiveLosses(messages: 2, settings: false),
+);
+
 Widget _page({bool onFirstTab = false}) => UsirPage(
   title: '标题 Title',
   banner: AccountBanner(onFirstTab: onFirstTab),
@@ -42,6 +51,7 @@ void main() {
     ('banner_no_network', Connection.noNetwork),
     ('banner_server_silent', Connection.serverUnreachable),
     ('banner_connecting', Connection.connecting),
+    ('banner_storage_full', Connection.storageFull),
   ]) {
     pageGolden(
       name,
@@ -80,6 +90,18 @@ void main() {
     ),
     page: _page,
   );
+
+  for (final (name, archive) in [
+    ('banner_damaged', _damaged),
+    ('banner_repaired', _repaired),
+  ]) {
+    pageGolden(
+      name,
+      core: () =>
+          MockUsirApp(phone: MockPhone.regular()..archive.value = archive),
+      page: _page,
+    );
+  }
 
   for (final (name, alert) in [
     ('banner_alert', SecurityAlert.identityReplaced),
@@ -163,6 +185,23 @@ void main() {
     await goBack(tester);
 
     await become(tester, core, Connection.connected);
+    expect(_connection, findsNothing);
+  });
+
+  testWidgets('leads to where the user can make room on a full phone', (
+    tester,
+  ) async {
+    final core = await start(tester);
+    await become(tester, core, Connection.storageFull);
+    await tester.pump(ConnectionWatch.patience);
+    expect(find.text('手机的存储空间不够了，收不到新消息'), findsOneWidget);
+    await tapOn(tester, _connection);
+    expect(find.byType(StoragePage), findsOneWidget);
+    expect(key('storage.full'), findsOneWidget);
+
+    await become(tester, core, Connection.connected);
+    expect(key('storage.full'), findsNothing);
+    await goBack(tester);
     expect(_connection, findsNothing);
   });
 
@@ -340,6 +379,65 @@ void main() {
     core.phone.updateSecurity(encryption: EncryptionState.ready);
     await settle(tester);
     expect(notHeld, findsNothing);
+  });
+
+  testWidgets('says that the history is damaged, and leads on', (tester) async {
+    final core = await start(tester);
+    final damaged = key('banner.damaged');
+    core.phone
+      ..archive.value = _damaged
+      ..updateSecurity(
+        encryption: EncryptionState.notHeld,
+        alerts: [SecurityAlert.identityReplaced],
+      );
+    await settle(tester);
+    // Somebody else may have done it, which comes first.
+    expect(damaged, findsNothing);
+    core.phone.settle({SecurityAlert.identityReplaced});
+    await settle(tester);
+    expect(find.text('聊天记录坏了一部分，可以修复'), findsOneWidget);
+    await tapOn(tester, damaged);
+    expect(find.byType(RepairPage), findsOneWidget);
+    await goBack(tester);
+
+    // Whatever became of the account, that helps what is left of it here.
+    core.phone.endSession(SessionReason.deviceGone);
+    await settle(tester);
+    expect(damaged, findsOneWidget);
+  });
+
+  testWidgets('says what a repair has lost once nothing else matters', (
+    tester,
+  ) async {
+    final core = await start(tester);
+    final repaired = key('banner.repaired');
+    core.phone
+      ..archive.value = _repaired
+      ..updateSecurity(alerts: [SecurityAlert.updateNeeded]);
+    await become(tester, core, Connection.noNetwork);
+    await tester.pump(ConnectionWatch.patience);
+    expect(repaired, findsNothing);
+    expect(_connection, findsOneWidget);
+    await become(tester, core, Connection.connected);
+    expect(find.text('聊天记录修好了，有的没能找回'), findsOneWidget);
+    await tapOn(tester, repaired);
+    expect(find.byType(RepairPage), findsOneWidget);
+    await goBack(tester);
+    expect(repaired, findsNothing);
+    expect(key('banner.alert'), findsOneWidget);
+
+    for (final (reason, says) in [
+      (SessionReason.loggedOut, true),
+      // That may have been lost with the rest.
+      (SessionReason.logInAgain, false),
+    ]) {
+      core.phone
+        ..archive.value = _repaired
+        ..endSession(reason);
+      await settle(tester);
+      final readOnly = key('banner.readOnly');
+      expect(says ? repaired : readOnly, findsOneWidget, reason: '$reason');
+    }
   });
 
   testWidgets('the page that lists them all does not say one twice', (

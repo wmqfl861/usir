@@ -11,6 +11,8 @@ from urllib.parse import quote
 
 import pytest
 from synapse.api.errors import SynapseError
+from synapse.logging.context import make_deferred_yieldable
+from twisted.internet.defer import Deferred
 
 from usir_synapse import UsirModule
 from usir_synapse.common import constants
@@ -23,6 +25,7 @@ from usir_synapse.common.testing import (
     FakeRequest,
     FakeUser,
     resolve,
+    started,
 )
 from usir_synapse.common.tunables import TunableError
 from usir_synapse.governance import Governance
@@ -492,12 +495,80 @@ def test_an_app_that_asks_while_the_operator_suspends_undoes_nothing(admin: Admi
     assert admin.get(ALICE)[1]["account"]["note"] == "n"
 
 
+def test_who_restores_an_account_that_is_being_deactivated_hears_that_it_is_gone(
+    admin: Admin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Synapse needs a while for that, and nothing brings the account back."""
+    admin.suspend_until_the_appeal_is_over(ALICE, None)
+    accounts = admin.governance.accounts
+    deactivate, synapse = accounts._admin.deactivate, Deferred[None]()
+
+    async def slowly(user_id: str, *, erase: bool = False) -> None:
+        await make_deferred_yieldable(synapse)
+        await deactivate(user_id, erase=erase)
+
+    monkeypatch.setattr(accounts._admin, "deactivate", slowly)
+    deactivated = started(accounts.deactivate("ak", ALICE, None))
+    restored = started(accounts.unsuspend("bo", ALICE))
+    # Another account does not wait for this one.
+    assert admin.suspend(BOB)[0] == 200
+    assert not deactivated.called and not restored.called
+    synapse.callback(None)
+    assert resolve(deactivated)["state"] == "deactivated"
+    with pytest.raises(SynapseError) as refused:
+        resolve(restored)
+    assert refused.value.code == 404
+    assert ("bo", "account.unsuspend", ALICE, None) not in admin.actions()
+
+
+def test_an_app_that_asks_in_the_middle_of_a_suspension_hears_why(
+    admin: Admin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    accounts = admin.governance.accounts
+    put, database = accounts._sanctions.put, Deferred[None]()
+
+    async def slowly(row: Sanction, **along: Any) -> None:
+        await make_deferred_yieldable(database)
+        await put(row, **along)
+
+    monkeypatch.setattr(accounts._sanctions, "put", slowly)
+    suspended = started(accounts.suspend("ak", ALICE, "note", Told(**TOLD)))
+    asked = started(accounts.standing(ALICE))
+    seen = started(accounts.get(ALICE))
+    database.callback(None)
+    assert resolve(suspended)["told"] == resolve(seen)["told"] == TOLD
+    assert resolve(asked)["suspension"].items() >= TOLD.items()
+    assert admin.get(ALICE)[1]["account"]["note"] == "note"
+
+
 def test_a_suspension_lifted_outside_this_api_is_forgotten(admin: Admin) -> None:
     admin.suspend(ALICE, "note")
     resolve(admin.module.ctx.admin.set_suspended(ALICE, False))
     assert admin.listed("suspended")[1]["items"] == []
     st, res = admin.get(ALICE)
     assert st == 200 and res["account"]["state"] == "active" and "note" not in res["account"]
+
+
+def test_a_list_that_forgets_a_lifted_suspension_leaves_the_next_one_alone(
+    admin: Admin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin.suspend(ALICE, "note")
+    resolve(admin.module.ctx.admin.set_suspended(ALICE, False))
+    accounts = admin.governance.accounts
+    get, database = accounts._sanctions.get, Deferred[None]()
+
+    async def slowly_at_first(user_id: str) -> Sanction | None:
+        monkeypatch.setattr(accounts._sanctions, "get", get)
+        await make_deferred_yieldable(database)
+        return await get(user_id)
+
+    monkeypatch.setattr(accounts._sanctions, "get", slowly_at_first)
+    listed = started(accounts.page("suspended", None))
+    suspended = started(accounts.suspend("ak", ALICE, "again", Told(**TOLD)))
+    database.callback(None)
+    assert resolve(listed)["items"] == []
+    assert resolve(suspended)["note"] == "again"
+    assert admin.get(ALICE)[1]["account"]["note"] == "again"
 
 
 def test_an_interrupted_deactivation_is_finished(admin: Admin) -> None:

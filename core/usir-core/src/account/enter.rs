@@ -186,7 +186,7 @@ impl Inner {
             _ => {
                 let place = self.places.create(Kind::Archive).await?;
                 made.push(place.clone());
-                (place.slot().clone(), self.places.open_archive(&place).await?)
+                (place.slot().clone(), self.open_archive(&place).await?)
             }
         };
 
@@ -213,7 +213,7 @@ impl Inner {
                     .await?;
                 self.keep_key(key).await?;
             }
-            self.keep_device(&stores, &store_key, session).await?;
+            self.keep_device(&stores, &store_key, session, identity).await?;
             let setting = Mutation::SetSetting {
                 key: LOGIN_IDENTITY.to_owned(),
                 value: Some(serde_json::to_value(identity).expect("JSON")),
@@ -264,6 +264,9 @@ impl Inner {
             archive: Some(archive),
             login: Some(login),
             new_phone: None,
+            is_damaged: now.is_damaged,
+            losses: now.losses,
+            before_repair: None,
         };
         Ok(Entered {
             entry,

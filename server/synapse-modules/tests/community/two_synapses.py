@@ -6,21 +6,26 @@ environment, with PostgreSQL and the proxies, for every night.
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import shutil
 import sqlite3
+import ssl
 import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from signedjson.key import read_signing_keys
+from signedjson.sign import sign_json
 from wp2_synapse import Synapse, free_port, start, write_config
 
 from tests.restores import AFTER_RESTORE
@@ -31,9 +36,9 @@ HS1, HS2, HS3 = "hs1.usir.test", "hs2.usir.test", "hs3.usir.test"
 class Server:
     """One of them."""
 
-    def __init__(self, directory: Path, name: str) -> None:
+    def __init__(self, directory: Path, name: str, tunables: dict[str, Any] | None = None) -> None:
         directory.mkdir(parents=True)
-        self.name, self._directory = name, directory
+        self.name, self._directory, self._tunables = name, directory, tunables
         self._port, self.federation_port = free_port(), free_port()
         self.api = Synapse(f"http://127.0.0.1:{self._port}", directory / "homeserver.log")
         #: Where the others are.
@@ -43,7 +48,7 @@ class Server:
         _certificate(directory / "tls.pem")
 
     def start(self) -> None:
-        config = write_config(self._directory, self._port)
+        config = write_config(self._directory, self._port, tunables=self._tunables)
         self._process = start(self._directory, self._reachable(config), self.api)
 
     def _reachable(self, path: Path) -> Path:
@@ -83,6 +88,23 @@ class Server:
             self._process.terminate()
             self._process.wait(timeout=30)
             self._process = None
+
+    def ask(self, other: Server, path: str) -> tuple[int, Any]:
+        """What the other one answers to a question that this one signs."""
+        with (self._directory / "signing.key").open() as file:
+            [key] = read_signing_keys(file)
+        question = {"method": "GET", "uri": path, "origin": self.name, "destination": other.name}
+        key_id = f"{key.alg}:{key.version}"
+        signature = sign_json(question, self.name, key)["signatures"][self.name][key_id]
+        header = f'X-Matrix origin="{self.name}",key="{key_id}",sig="{signature}"'
+        anything = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        anything.check_hostname, anything.verify_mode = False, ssl.CERT_NONE
+        there = http.client.HTTPSConnection(
+            "127.0.0.1", other.federation_port, context=anything, timeout=30
+        )
+        there.request("GET", path, headers={"Authorization": header})
+        with there.getresponse() as response:
+            return response.status, json.load(response)
 
     # -- going back to a backup ----------------------------------------------------------
 
@@ -148,9 +170,9 @@ def _certificate(path: Path) -> None:
 
 
 @contextmanager
-def servers(directory: Path, *names: str) -> Iterator[list[Server]]:
+def servers(directory: Path, *names: str, **tunables: Any) -> Iterator[list[Server]]:
     """All of them are up until the block ends."""
-    several = [Server(directory / name, name) for name in names]
+    several = [Server(directory / name, name, tunables) for name in names]
     places = {one.name: f"localhost:{one.federation_port}" for one in several}
     for one in several:
         one.others = {name: place for name, place in places.items() if name != one.name}

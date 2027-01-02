@@ -1227,6 +1227,11 @@ impl Run {
         if let Some(end) = &community.end {
             let at = [None, Some(end.dissolved), Some(end.at)];
             let mut ways = Vec::from(at.map(|at| (CommunityState::Dissolved { at }, None)));
+            if let Some(also) = end.also {
+                // The operator's scheduled close wrote over the time the owner
+                // dissolved it by hand; the owner's phone may still show theirs.
+                ways.push((CommunityState::Dissolved { at: Some(also) }, None));
+            }
             // Whoever was not in, nor waiting, may not have heard of it.
             let own = end.others.get(me);
             ways.extend(own.map(|own| how_it_stands(own, me)).unwrap_or_default());
@@ -1238,8 +1243,10 @@ impl Run {
                 let waited = before.take_while(|it| matches!(it.membership, Membership::Invite | Membership::Knock));
                 ways.extend(waited.flat_map(|it| ways_of(it, me)));
             }
-            if *me == user(PEOPLE[CAROL]) && end.applicants.contains(me) {
-                // Their app takes an application back that is over by then.
+            if end.applicants.contains(me) && (*me == user(PEOPLE[CAROL]) || !community.has(space)) {
+                // Their app takes a pending application back when it is over by
+                // then and the phone did not hear how it ended: from another
+                // server, or once the community's server has forgotten it.
                 ways.push((CommunityState::Left, None));
             }
             return Truth::Other(ways);
@@ -1396,7 +1403,17 @@ fn ways_of(own: &There, me: &UserId) -> Vec<Way> {
             });
             bans.collect()
         }
-        Membership::Leave if itself => vec![(CommunityState::Left, None)],
+        Membership::Leave if itself => {
+            // Having left by their own hand, their phone shows `Left`. If they
+            // were only waiting and the app closed before that took on the
+            // screen, it keeps what it last showed and, having left, no longer
+            // syncs the space to hear otherwise.
+            let mut ways = vec![(CommunityState::Left, None)];
+            if let Some(before) = before.filter(|it| matches!(it.membership, Membership::Invite | Membership::Knock)) {
+                ways.extend(ways_of(before, me));
+            }
+            ways
+        }
         Membership::Leave => match (was, before) {
             // Whose ban is lifted is out as before it, or by it. They can have
             // left before they heard of it, for all that this phone knows.

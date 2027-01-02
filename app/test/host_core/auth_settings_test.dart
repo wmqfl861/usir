@@ -117,6 +117,19 @@ void main() {
     );
   });
 
+  test('without an account there is no archive to repair', () async {
+    final auth = core.auth();
+    const whole = ArchiveState(damaged: false);
+    expect(await auth.archiveState().first.timeout(_wait), whole);
+    final repair = await auth.repairArchive();
+    await expectLater(
+      repair.wait().timeout(_wait),
+      _fails(ErrorKind.unauthorized, 'USIR_CLIENT_NO_SESSION'),
+    );
+    await auth.markLossesSeen();
+    expect(await auth.archiveState().first.timeout(_wait), whole);
+  });
+
   test('a login that cannot be is refused before a server is asked', () async {
     final auth = core.auth();
     for (final server in ['', 'https://$_server/', 'a b']) {

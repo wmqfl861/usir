@@ -17,11 +17,23 @@ server:
 
 - the last events before the removal, as many as Synapse gives with one answer (20);
 - for ``GRANT_MS`` after that, these events one by one and the state of the room before them,
-  whose events have to be older than the removal.
+  whose events have to be older than the removal;
+- what allowed the removal: the levels, and that whoever made it is a member.
+
+A server whose user is taken out right after they came in does not have all of the room by then:
+Synapse answers a join without the list of members, and the other server asks for that next.
+Without the list it cannot check the removal and drops it, and the user stays in there on their
+own server. So for ``GRANT_MS`` after a join their server gets the state of the room before that
+join, whether they are still in there or not. It is what the answer to the join is made of.
+
+Whoever removed them may not have seen them come in. If the join was here in time, that removal is
+like any other. If it came too late it counts for nothing here, but Synapse has answered it, and
+they are in there on their own server. That hears of the removal only if it follows nothing else
+than the join did, and then of no more than that.
 
 It cannot go further back than that, nor see anything newer. Events that the room's history
-visibility keeps from the server come without their content, as always. ``reminders`` sends the
-removal once more to a server that lost it.
+visibility keeps from the server come without their content, as always. ``reminders`` and
+``introductions`` send the removal once more to a server that lost it.
 
 Pinned to Synapse 1.167; tests/e2e/wp2/test_missed_removals.py runs it on two servers.
 """
@@ -29,7 +41,8 @@ Pinned to Synapse 1.167; tests/e2e/wp2/test_missed_removals.py runs it on two se
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -66,15 +79,71 @@ async def _to_send(
     return list(await _visible_to(storage, target_server_name, local_server_name, events, **how))
 
 
+def _place(event: Any) -> int:
+    """Where this server stored it, in the order of all its events."""
+    return int(event.internal_metadata.stream_ordering or 0)
+
+
 @dataclass(frozen=True)
 class _Grant:
-    """What a server that asked about a removal may ask for next."""
+    """What a server may ask for because of a removal or a join."""
 
     until_ms: int
     #: The events it was told about, and those right before them.
     events: frozenset[str]
-    #: Where this server stored the removal, in the order of all its events.
-    removed: int
+    #: State events have to lie before this place.
+    before: int
+
+    def covers(self, event: Any) -> bool:
+        older = event.is_state() and 0 < _place(event) < self.before
+        return older or event.event_id in self.events
+
+
+class _Grants:
+    def __init__(self, clock_ms: Callable[[], int]) -> None:
+        self._clock_ms = clock_ms
+        #: By server and room, then by the removal or the join. Who got the latest is at the end.
+        self._held: OrderedDict[tuple[str, str], dict[str, _Grant]] = OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._held)
+
+    def add(self, server_name: str, cause: Any, grant: _Grant) -> None:
+        now, key = self._clock_ms(), (server_name, cause.room_id)
+        while self._held:
+            first = next(iter(self._held))
+            if self.of(*first):
+                break
+            del self._held[first]
+        others = {c: g for c, g in self._held.pop(key, {}).items() if g.until_ms > now}
+        self._held[key] = others | {cause.event_id: grant}
+
+    def of(self, server_name: str, room_id: str) -> list[_Grant]:
+        now = self._clock_ms()
+        held = self._held.get((server_name, room_id), {}).values()
+        return [grant for grant in held if grant.until_ms > now]
+
+    def may_ask_about(self, server_name: str, room_id: str, event_id: str) -> bool:
+        """Whether the server may ask about the room at this event."""
+        return any(event_id in grant.events for grant in self.of(server_name, room_id))
+
+
+@dataclass(frozen=True)
+class _Removal:
+    """What took a user out of a room, and what their server may hear of it."""
+
+    event: Any
+    #: How many of the events before it; None: as many as Synapse gives.
+    most: int | None
+    #: State events have to lie before this place.
+    before: int
+
+
+def _near(told: Iterable[Any]) -> frozenset[str]:
+    """The IDs of these events and of those right before them."""
+    return frozenset(
+        event_id for event in told for event_id in (event.event_id, *event.prev_event_ids())
+    )
 
 
 def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
@@ -91,8 +160,7 @@ def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
     state_ids, whole_state = server.on_state_ids_request, server.on_room_state_request
     auth_chain = server.on_event_auth
 
-    #: By server and room.
-    grants: dict[str, dict[str, _Grant]] = {}
+    grants = _Grants(clock.time_msec)
     #: The room and the server that is answered right now though nobody of it is in there.
     let_in: ContextVar[tuple[str, str] | None] = ContextVar("usir_let_in", default=None)
 
@@ -110,7 +178,7 @@ def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
         finally:
             let_in.reset(token)
 
-    async def removal_of(origin: str, room_id: str, event_ids: list[str]) -> Any | None:
+    async def removal_of(origin: str, room_id: str, event_ids: list[str]) -> _Removal | None:
         """The event asked about, if it took a user of that server out of the room."""
         if len(event_ids) != 1 or await store.is_host_joined(room_id, origin):
             return None
@@ -122,29 +190,64 @@ def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
             or event.content.get("membership") not in ("leave", "ban")
             or server_of(event.state_key) != origin
             or server_of(event.sender) == origin  # that server has its own events
+            or await store.is_partial_state_room(room_id)
+            or not await of_community(room_id)
         ):
             return None
         before = await store.get_event(event.unsigned.get("replaces_state") or "", allow_none=True)
-        if before is None or before.content.get("membership") != "join":
-            return None  # they were not in the room: an invitation or an application
-        if await store.is_partial_state_room(room_id) or not await of_community(room_id):
+        if before is not None and before.content.get("membership") == "join":
+            return _Removal(event, None, _place(event))
+        # Whoever wrote it did not see them in the room. Either they were not in there, or they
+        # came in just then.
+        join = await join_beside(origin, event)
+        if join is None:
             return None
-        return event
+        if not join.internal_metadata.is_soft_failed():
+            return _Removal(event, None, _place(event))
+        # It came too late. Synapse has answered it all the same: with what it follows.
+        if not {*event.prev_event_ids()} <= {*join.prev_event_ids()}:
+            return None
+        return _Removal(event, len(event.prev_event_ids()), await latest_of(event))
 
-    def grant(origin: str, room_id: str, removal: Any, told: list[Any]) -> None:
-        now = clock.time_msec()
-        for host, rooms in list(grants.items()):
-            grants[host] = {room: held for room, held in rooms.items() if held.until_ms > now}
-            if not grants[host]:
-                del grants[host]
-        near = {event.event_id for event in told}
-        near.update(before for event in told for before in event.prev_event_ids())
-        position = removal.internal_metadata.stream_ordering or 0
-        grants.setdefault(origin, {})[room_id] = _Grant(now + GRANT_MS, frozenset(near), position)
+    async def join_beside(origin: str, removal: Any) -> Any | None:
+        """The join of the same user that is as new as their removal and knows nothing of it
+        either: both replaced the same. None if they have left since."""
+        ids = await store.get_membership_event_ids_for_user(removal.state_key, removal.room_id)
+        join, replaced = None, removal.unsigned.get("replaces_state")
+        for event in sorted((await store.get_events(ids)).values(), key=_place):
+            if server_of(event.sender) != origin:
+                continue
+            if event.content.get("membership") != "join":
+                join = None
+            elif is_new(event) and event.unsigned.get("replaces_state") == replaced:
+                join = event
+        return join
 
-    def granted(origin: str, room_id: str) -> _Grant | None:
-        held = grants.get(origin, {}).get(room_id)
-        return held if held is not None and held.until_ms > clock.time_msec() else None
+    def is_new(join: Any) -> bool:
+        data = join.internal_metadata
+        return not data.is_outlier() and (data.received_ts or 0) > clock.time_msec() - GRANT_MS
+
+    async def latest_of(event: Any) -> int:
+        """The place of the last event that this one follows."""
+        followed = (await store.get_events(event.prev_event_ids())).values()
+        return max(map(_place, followed), default=0)
+
+    async def join_after(origin: str, room_id: str, event_id: str) -> Any | None:
+        """The join that follows this event, if a user of that server came in with it not long
+        ago. It counts even if it was too late: Synapse answers it all the same."""
+        followers = await store.get_events(await store.get_successor_events(event_id))
+        for event in followers.values():
+            if (
+                event.room_id == room_id
+                and event.type == plan.MEMBER
+                and event.content.get("membership") == "join"
+                and server_of(event.sender) == origin
+                and is_new(event)
+                and not await store.is_partial_state_room(room_id)
+                and await of_community(room_id)
+            ):
+                return event
+        return None
 
     async def on_get_missing_events(
         origin: str, room_id: str, earliest: list[str], latest: list[str], limit: int
@@ -152,23 +255,19 @@ def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
         removal = await removal_of(origin, room_id, latest)
         if removal is None:
             return list(await events_before(origin, room_id, earliest, latest, limit))
+        most = limit if removal.most is None else min(limit, removal.most)
         with letting_in(room_id, origin):
-            told = list(await events_before(origin, room_id, earliest, latest, limit))
-        grant(origin, room_id, removal, told)
+            told = list(await events_before(origin, room_id, earliest, latest, most))
+        grant = _Grant(clock.time_msec() + GRANT_MS, _near(told), removal.before)
+        grants.add(origin, removal.event, grant)
         logger.info("told another server what came before the removal of its member")
         return told
 
     async def get_persisted_pdu(origin: str, event_id: str) -> Any:
-        if origin in grants:
+        if grants:
             event = await store.get_event(event_id, allow_none=True, allow_rejected=True)
-            held = granted(origin, event.room_id) if event is not None else None
-            if held is not None and (
-                event_id in held.events
-                or (
-                    event.is_state()
-                    and 0 < (event.internal_metadata.stream_ordering or 0) < held.removed
-                )
-            ):
+            held = grants.of(origin, event.room_id) if event is not None else []
+            if any(grant.covers(event) for grant in held):
                 with letting_in(event.room_id, origin):
                     return await one_event(origin, event_id)
         return await one_event(origin, event_id)
@@ -177,13 +276,27 @@ def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
         answer: Callable[[str, str, str], Awaitable[T]],
     ) -> Callable[[str, str, str], Awaitable[T]]:
         async def on_request(origin: str, room_id: str, event_id: str) -> T:
-            held = granted(origin, room_id)
-            if held is None or event_id not in held.events:
-                return await answer(origin, room_id, event_id)
+            if not grants.may_ask_about(origin, room_id, event_id):
+                join = await join_after(origin, room_id, event_id)
+                if join is None:
+                    return await answer(origin, room_id, event_id)
+                until_ms = join.internal_metadata.received_ts + GRANT_MS
+                grant = _Grant(until_ms, _near([join]), await latest_of(join))
+                grants.add(origin, join, grant)
             with letting_in(room_id, origin):
                 return await answer(origin, room_id, event_id)
 
         return on_request
+
+    async def on_event_auth(origin: str, room_id: str, event_id: str) -> Any:
+        """What allowed an event. A server asks only this about a removal that follows the same
+        events as the join."""
+        if grants.may_ask_about(origin, room_id, event_id) or await removal_of(
+            origin, room_id, [event_id]
+        ):
+            with letting_in(room_id, origin):
+                return await auth_chain(origin, room_id, event_id)
+        return await auth_chain(origin, room_id, event_id)
 
     per_destination_queue.filter_events_for_server = _to_send
     guard.assert_host_in_room = assert_host_in_room
@@ -191,4 +304,4 @@ def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
     handler.get_persisted_pdu = get_persisted_pdu
     server.on_state_ids_request = about_the_state(state_ids)
     server.on_room_state_request = about_the_state(whole_state)
-    server.on_event_auth = about_the_state(auth_chain)
+    server.on_event_auth = on_event_auth
