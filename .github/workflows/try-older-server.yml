@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not to be merged: the last step of the nightly three-phones job by itself, with a newer old version.
+name: try older server
+
+on:
+  push:
+    branches: ["claude/wp0-try-older-server-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  phones:
+    name: ${{ matrix.behind }} is behind
+    strategy:
+      fail-fast: false
+      matrix:
+        behind: [hs1, hs2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_NET_RETRY: "10"
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: system libraries
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+      # The cache of the test job of core.yml, whose build has the same features and profile.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
+      # Docker Hub rejects the runners' own credentials at times; its images
+      # come anonymously and through Google's mirror of it (see the script).
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - name: build the core library, and start the dev environment meanwhile
+        run: |
+          tools/dev/env.sh up > "$RUNNER_TEMP/up.log" 2>&1 &
+          (cd core && cargo build --profile test --workspace --locked --features usir-matrix/devserver --lib) || built=$?
+          wait $! || started=$?
+          cat "$RUNNER_TEMP/up.log"
+          exit $(( ${built:-0} | ${started:-0} ))
+      - name: dependencies
+        id: packages
+        working-directory: app
+        run: flutter pub get
+      - name: a server that is behind (WP0)
+        timeout-minutes: 30
+        run: |
+          older=55a21ae45580096611c686b2e3a67c0efae285a9
+          git fetch --quiet --depth 1 origin "$older"
+          tests/e2e/wp0/older_server.sh "$older" ${{ matrix.behind }}
+      - name: once more, for longer
+        if: ${{ !cancelled() }}
+        run: tests/e2e/wp0/older_server.sh 55a21ae45580096611c686b2e3a67c0efae285a9 ${{ matrix.behind }} --worlds 4
