@@ -301,9 +301,15 @@ class Walk:
             found = page.get()
             if patience and not found["found"]:
                 return [{"id": "", "kind": "no beginning", "says": found["older"]}]
-            return [item for item in found["items"] if item["kind"] != "note"][1:]
+            return [item for item in found["items"][1:] if self._is_judged(item)]
 
         return items
+
+    def _is_judged(self, item: Item) -> bool:
+        """Not a line between the messages, and nothing that somebody said before
+        this walk: whoever had blocked them gets that after having been outside.
+        """
+        return item["kind"] != "note" and item.get("at", self._began_at) >= self._began_at
 
     def _is_of_this_walk(self, file: Item) -> bool:
         """One that the phone cannot read has no name."""
