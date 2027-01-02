@@ -23,7 +23,7 @@ const REQUEST: &str = "org.usir.community.key_request";
 const MAY_TAKE: Duration = Duration::from_secs(2 * 60);
 const AGAIN_AFTER: [Duration; 2] = [Duration::from_secs(24 * 60 * 60), Duration::from_secs(5 * 24 * 60 * 60)];
 
-/// How long the device of whoever wrote it knows who got the key.
+/// How long the device of whoever wrote it knows whom the key was for.
 const KEEPS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// A room key that a device lacks.
@@ -145,7 +145,7 @@ impl Server {
     }
 
     /// Gives the device that sent `request` those of the room keys of `me` that
-    /// its account got before, with the identity that it has now.
+    /// were for its account, with the identity that it has now.
     fn give_once_more(
         &mut self,
         me: &(UserId, DeviceId),
@@ -169,7 +169,7 @@ impl Server {
         let mut positions = Vec::new();
         for (position, session) in there.sessions.iter_mut().enumerate() {
             let is_asked_for = session.made_by.as_ref() == Some(me) && sessions.contains(&session.id());
-            let first = session.given.get(&(from.0.clone(), master_key.clone()));
+            let first = session.readers.get(&(from.0.clone(), master_key.clone()));
             let Some(first) = first.copied().filter(|_| is_asked_for) else {
                 continue;
             };

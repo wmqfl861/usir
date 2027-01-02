@@ -632,9 +632,9 @@ struct FakeSession {
     next_index: u32,
     /// The devices the key went to.
     keyed: BTreeSet<(UserId, DeviceId)>,
-    /// The accounts it went to while it was in use, each with its identity then
+    /// The accounts it was for while it was in use, each with its identity then
     /// and the first message.
-    given: BTreeMap<(UserId, MasterKey), u32>,
+    readers: BTreeMap<(UserId, MasterKey), u32>,
     /// The devices that have the key, with the first message index each
     /// one can decrypt.
     holders: BTreeMap<(UserId, DeviceId), u32>,
@@ -725,7 +725,7 @@ impl Room {
                 made_by: Some(device.clone()),
                 next_index: 0,
                 keyed: BTreeSet::new(),
-                given: BTreeMap::new(),
+                readers: BTreeMap::new(),
                 holders: BTreeMap::from([(device.clone(), 0)]),
                 seen: BTreeMap::new(),
                 shared_history: self.shares_history(),
@@ -1612,6 +1612,7 @@ impl Server {
             recipients.push(also.clone());
         }
         let withheld = room.withheld.clone();
+        let may_read = |user: &UserId| keyed(user) && !withheld.contains(user);
 
         // Every device of the recipients, and whether it gets the room key.
         let mut devices: Vec<((UserId, DeviceId), bool)> = Vec::new();
@@ -1621,7 +1622,7 @@ impl Server {
             };
             for device in account.devices.keys() {
                 let own = user == sender && Some(device) == sender_device;
-                let gets_key = own || (keyed(user) && !withheld.contains(user) && self.cross_signed(user, device));
+                let gets_key = own || (may_read(user) && self.cross_signed(user, device));
                 devices.push(((user.clone(), device.clone()), gets_key));
             }
         }
@@ -1638,14 +1639,16 @@ impl Server {
                     .needs_new_session(&me, &keyed_now)
                     .then(|| fake_public_key(self.next()));
                 let master_key = self.master_key(sender).filter(|_| self.cross_signed(sender, device));
-                let keyed_accounts: BTreeSet<(UserId, MasterKey)> = keyed_now
+                // With or without a device at the moment.
+                let readers: Vec<(UserId, MasterKey)> = recipients
                     .iter()
-                    .filter_map(|(user, _)| Some((user.clone(), self.master_key(user)?)))
+                    .filter(|user| may_read(user))
+                    .filter_map(|user| Some((user.clone(), self.master_key(user)?)))
                     .collect();
                 let (megolm, new_holders) = self.room_mut(room_id)?.encrypt(&me, master_key, &devices, fresh);
                 let session = &mut self.room_mut(room_id)?.sessions[megolm.session];
-                for account in keyed_accounts {
-                    session.given.entry(account).or_insert(megolm.index);
+                for reader in readers {
+                    session.readers.entry(reader).or_insert(megolm.index);
                 }
                 for holder in &new_holders {
                     self.tell_of_keys(holder, room_id, [megolm.session]);
@@ -3540,7 +3543,7 @@ impl FakeMatrix {
             made_by: None,
             next_index: 1,
             keyed: devices.iter().cloned().collect(),
-            given: BTreeMap::new(),
+            readers: BTreeMap::new(),
             holders: devices.iter().map(|device| (device.clone(), 0)).collect(),
             seen: BTreeMap::new(),
             shared_history: forged_in.shares_history(),

@@ -24,43 +24,65 @@ async fn next_phone(harness: &dyn MatrixHarness, first: &TestAccount) -> TestAcc
     next
 }
 
-/// Syncs the phone that asks and the one that answers in turns until `outcome`
-/// is there.
-async fn exchange<T>(
+/// Syncs `phones` in turns until `outcome` is there.
+async fn sync_all_until<T>(
     harness: &dyn MatrixHarness,
-    (asks, answers): (&TestAccount, &TestAccount),
+    phones: &[&TestAccount],
+    what: &str,
     mut outcome: impl AsyncFnMut() -> Option<T>,
 ) -> T {
     for _ in 0..harness.max_syncs() {
-        for phone in [asks, answers] {
+        for phone in phones {
             phone.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
         }
         if let Some(outcome) = outcome().await {
             return outcome;
         }
     }
-    panic!("{} got no room key in {} syncs", asks.user_id, harness.max_syncs());
+    panic!("nobody saw {what} in {} syncs", harness.max_syncs());
 }
 
-/// A phone takes the place of one that got lost. It cannot read what others
-/// wrote in a channel meanwhile, and asks them for the room keys: then it reads
-/// what the other one would have, and knows who wrote it. All that outlives the
-/// end of an app. What is written from then on has another key.
+/// The phone of an account is gone, and the next one is logged in but without
+/// the encryption identity yet. What others write in a channel then goes to no
+/// phone of this account. Once the next one has the identity, it asks the
+/// others for the room keys: it reads all of that, also what went to the first
+/// phone, and knows who wrote it. This outlives the end of an app on both
+/// sides. Nobody writes more with a room key that they gave like that.
 pub async fn a_new_phone_asks_for_the_room_keys_it_missed(harness: &dyn MatrixHarness) {
     let alice = cross_signed_account(harness).await;
     let bob = cross_signed_account(harness).await;
-    let room = encrypted_room(harness, &alice, &[&bob]).await;
-    set_rule(harness, &alice, &room, its_own_space(&room)).await;
-    let read = send_text(&alice, &room, "read").await;
-    reads(harness, &bob, &read, "read").await;
-    let missed = send_text(&alice, &room, "missed").await;
+    let carol = cross_signed_account(harness).await;
+    let room = encrypted_room(harness, &alice, &[&bob, &carol]).await;
+    let mut written = Vec::new();
+    for writer in [&alice, &carol] {
+        set_rule(harness, writer, &room, its_own_space(&room)).await;
+        let event = send_text(writer, &room, "to the first phone").await;
+        reads(harness, &bob, &event, "to the first phone").await;
+        written.push((event, "to the first phone"));
+    }
 
-    let next = next_phone(harness, &bob).await;
+    let keys = private_keys(&bob).await;
+    let next = harness.new_device(&bob).await;
+    next.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    bob.matrix.log_out().await.expect("log out");
+    for writer in [&alice, &carol] {
+        sync_all_until(harness, &[writer], "that bob has another phone", async || {
+            let devices = writer.matrix.devices(&bob.user_id).await.expect("the devices");
+            let devices = devices.into_iter().map(|device| device.device_id);
+            devices.eq([next.device_id()]).then_some(())
+        })
+        .await;
+        written.push((send_text(writer, &room, "to no phone").await, "to no phone"));
+    }
+
+    let taken = next.crypto.import_private_keys(&keys).await;
+    taken.expect("take the private keys");
     next.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
     let latest = next.matrix.fill_gap(&room, &TimelineGap::whole_timeline(), 10).await;
     let mut events = latest.expect("what was written").events;
-    events.retain(|event| [&read, &missed].contains(&&event.event_id));
-    assert_eq!(events.len(), 2);
+    events.retain(|event| written.iter().any(|(message, _)| *message == event.event_id));
+    let ids: Vec<_> = events.iter().map(|event| &event.event_id).collect();
+    assert_eq!(ids, written.iter().map(|(message, _)| message).collect::<Vec<_>>());
     let alice = harness.restart(alice).await;
     let next = harness.restart(next).await;
     for phone in [&alice, &next] {
@@ -75,29 +97,33 @@ pub async fn a_new_phone_asks_for_the_room_keys_it_missed(harness: &dyn MatrixHa
         (!open.iter().any(is_sealed)).then_some(open)
     };
     // One that is only late comes by itself.
-    for phone in [&next, &alice, &next] {
+    for phone in [&next, &alice, &carol, &next] {
         phone.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
     }
     assert_eq!(look_again().await, None);
 
     harness.pass(A_WHILE);
-    let open = exchange(harness, (&next, &alice), look_again).await;
-    for (event, text) in open.into_iter().zip(["read", "missed"]) {
-        assert_eq!(event.content["body"], text);
-        let writer = (Some(alice.device_id()), Some(master_key_of(&next, &alice).await));
-        assert_eq!(sender_of(event), writer);
+    let phones = [&next, &alice, &carol];
+    let open = sync_all_until(harness, &phones, "the room keys", look_again).await;
+    let writers = [&alice, &carol, &alice, &carol];
+    for ((event, (_, text)), writer) in open.into_iter().zip(&written).zip(writers) {
+        assert_eq!(event.content["body"], *text);
+        let wrote = (Some(writer.device_id()), Some(master_key_of(&next, writer).await));
+        assert_eq!(sender_of(event), wrote);
     }
 
-    let after = send_text(&alice, &room, "after").await;
-    reads(harness, &next, &after, "after").await;
-    let given = harness.session_of(&next, &room, &missed).await;
-    assert_ne!(harness.session_of(&next, &room, &after).await, given);
+    for (writer, (last, _)) in [&alice, &carol].into_iter().zip(&written[2..]) {
+        let after = send_text(writer, &room, "after").await;
+        reads(harness, &next, &after, "after").await;
+        let given = harness.session_of(&next, &room, last).await;
+        assert_ne!(harness.session_of(&next, &room, &after).await, given);
+    }
 }
 
-/// A phone gives a room key only to an account that got it when it was in use,
-/// while that is in the channel and has the encryption identity from then. A
-/// device that the server makes up gets none.
-pub async fn room_keys_go_to_nobody_who_had_none(harness: &dyn MatrixHarness) {
+/// A phone gives a room key only to an account that it was for when it was in
+/// use, while that is in the channel and has the encryption identity from then.
+/// A device that the server makes up gets none.
+pub async fn room_keys_go_only_to_those_they_were_for(harness: &dyn MatrixHarness) {
     let alice = cross_signed_account(harness).await;
     let bob = cross_signed_account(harness).await;
     let carol = cross_signed_account(harness).await;
@@ -141,7 +167,10 @@ pub async fn room_keys_go_to_nobody_who_had_none(harness: &dyn MatrixHarness) {
         let keys: Vec<(RoomId, RoomKeyId)> = keys.flatten().collect();
         keys.contains(&(room.clone(), RoomKeyId::new(session.clone())))
     };
-    exchange(harness, (&same, &alice), async || is_given(4).then_some(())).await;
+    sync_all_until(harness, &[&same, &alice], "the room key", async || {
+        is_given(4).then_some(())
+    })
+    .await;
     // It was the last one to ask. What failed is tried again.
     for phone in [&alice, &alice, &alice, &late, &gone, &replaced, &made_up] {
         phone.matrix.sync_once(harness.sync_timeout()).await.expect("sync");

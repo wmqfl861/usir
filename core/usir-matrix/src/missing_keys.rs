@@ -19,7 +19,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::lock::Mutex as AsyncMutex;
-use matrix_sdk::deserialized_responses::{TimelineEvent, TimelineEventKind};
+use matrix_sdk::deserialized_responses::{TimelineEvent, TimelineEventKind, UnableToDecryptReason};
 use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId, RoomId};
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
 use serde::{Deserialize, Serialize};
@@ -84,8 +84,12 @@ impl Missing {
         let TimelineEventKind::UnableToDecrypt { event, utd_info } = &event.kind else {
             return None;
         };
-        if !utd_info.reason.is_missing_room_key() {
-            return None;
+        match utd_info.reason {
+            // Also when the other phone told this one that it gives it none:
+            // that was before the account had vouched for this phone.
+            UnableToDecryptReason::MissingMegolmSession { .. } => {}
+            UnableToDecryptReason::UnknownMegolmMessageIndex => {}
+            _ => return None,
         }
         let event: Value = event.deserialize_as_unchecked().ok()?;
         let (session, index) = megolm_position(&event).ok()?;
@@ -350,7 +354,7 @@ pub(crate) fn came_in(member: &Value) -> Option<Timestamp> {
 mod tests {
     use std::sync::Arc;
 
-    use matrix_sdk::deserialized_responses::{UnableToDecryptInfo, UnableToDecryptReason};
+    use matrix_sdk::deserialized_responses::{UnableToDecryptInfo, WithheldCode};
     use matrix_sdk::ruma::{owned_room_id, owned_user_id, room_id};
     use matrix_sdk_base::crypto::olm::{InboundGroupSession, SenderData};
     use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
@@ -465,7 +469,10 @@ mod tests {
             let (mut bob, mut again, mut carol) =
                 (Writer::new("@bob:s"), Writer::new("@bob:s"), Writer::new("@carol:s"));
             let now = at(40 * DAY);
-            let bobs = [bob.writes_at(now), bob.writes_at(now), again.writes_at(now)];
+            let gives_none = UnableToDecryptReason::MissingMegolmSession {
+                withheld_code: Some(WithheldCode::Unverified),
+            };
+            let bobs = [bob.writes_at(now), bob.writes_at(now), again.writes(now, gives_none)];
             list.notes(&bobs, now).await;
             list.notes(&[carol.writes_at(now)], now.saturating_add(MINUTE)).await;
             assert_eq!(list.asks(now.saturating_add(MINUTE)).await, []);

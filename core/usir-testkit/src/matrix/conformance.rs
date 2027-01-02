@@ -354,7 +354,7 @@ macro_rules! matrix_conformance_tests {
             new_phones_of_the_peer_are_noticed,
             new_phones_from_before_a_rule_are_noticed,
             a_new_phone_asks_for_the_room_keys_it_missed,
-            room_keys_go_to_nobody_who_had_none,
+            room_keys_go_only_to_those_they_were_for,
             waiting_syncs_can_be_given_up,
             what_was_not_stored_comes_again,
             unstored_changes_of_the_rooms_come_again,
