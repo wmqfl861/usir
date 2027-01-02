@@ -151,7 +151,11 @@ impl Core {
         if !self.awaits_first_sync {
             self.note_accounts().await;
         }
-        let compared = self.record_key.as_ref().map(|key| key.found);
+        // The app may have ended before the engine heard of another one. To
+        // ask the server for it once a day is enough.
+        let kept = self.deps.identity.record_key_id().await.ok().flatten();
+        let is_kept = |known: &&RecordKey| kept.as_ref().is_none_or(|kept| *kept == known.kid);
+        let compared = self.record_key.as_ref().filter(is_kept).map(|key| key.found);
         let due = match compared.filter(|_| self.waiting_for_records().is_empty()) {
             Some(compared) => compared.saturating_add(COMPARE_AGAIN),
             None => self.now(),

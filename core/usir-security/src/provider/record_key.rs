@@ -16,6 +16,7 @@ use usir_types::{DeviceId, ErrorKind, MasterKey, Result, SecretBytes, UserId, Us
 use zeroize::Zeroizing;
 
 use super::{DeviceIdentity, MODULE, is_not_readable, master_key_bytes, not_reset};
+use crate::b64;
 use crate::contacts::{self, Signer};
 use crate::own::Own;
 use crate::record_key::{
@@ -251,6 +252,16 @@ impl DeviceIdentity {
         let kept = self.own_record_key(&mut memory, &owner).await?;
         let master_key = owner.master_key;
         Ok(kept.map(|key| BoundRecordKey { key, master_key }))
+    }
+
+    /// See [`IdentityProvider::record_key_id`](super::IdentityProvider::record_key_id).
+    /// Without the lock: whoever has that may be waiting for the server.
+    pub(super) async fn kept_key_id(&self) -> Result<Option<String>> {
+        let Some(owner) = self.account().await?.owner() else {
+            return Ok(None);
+        };
+        let kept = self.kept_record_key(&owner).await?;
+        Ok(kept.map(|key| b64::encode(&key.key_id())))
     }
 
     /// Whether this device lacks a record key that the one which gave it the

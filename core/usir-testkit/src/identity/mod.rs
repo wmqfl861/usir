@@ -2587,6 +2587,12 @@ impl IdentityProvider for FakeIdentity {
         Err(no_record_key())
     }
 
+    async fn record_key_id(&self) -> Result<Option<String>> {
+        let owner = self.record_key_account().await?.owner();
+        let kept = owner.and_then(|owner| self.kept_record_key(&owner));
+        Ok(kept.map(|key| b64url(&key_id(&key))))
+    }
+
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value> {
         if record.get("room_id").and_then(Value::as_str) != Some(room.as_str()) || !within_limits(record) {
             return Err(UsirError::new(

@@ -1051,6 +1051,10 @@ impl IdentityProvider for Network {
         self.pass(Call::CheckContact, self.identity.check_contact(user)).await
     }
 
+    async fn record_key_id(&self) -> Result<Option<String>> {
+        self.identity.record_key_id().await
+    }
+
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value> {
         self.seals.fetch_add(1, Ordering::Relaxed);
         self.check_record_key()?;

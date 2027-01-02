@@ -979,6 +979,10 @@ impl IdentityProvider for DeviceIdentity {
         self.read_record_key(recovery).await
     }
 
+    async fn record_key_id(&self) -> Result<Option<String>> {
+        self.kept_key_id().await
+    }
+
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Json) -> Result<Json> {
         let invalid = |error: SealError| UsirError::invalid_input(error.to_string());
         let record = Value::from_json(record).ok_or_else(|| invalid(SealError::NotARecord))?;

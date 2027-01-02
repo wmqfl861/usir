@@ -240,6 +240,7 @@ macro_rules! identity_conformance_tests {
             the_record_key_from_before_a_reset_counts_as_none,
             a_record_key_of_a_newer_app_is_left_alone,
             another_record_key_is_an_event,
+            a_phone_knows_the_number_of_its_record_key,
             sealed_records_open_only_for_the_same_account_room_and_purpose,
             a_new_key_has_a_notice_once_it_is_declared,
             a_contact_is_looked_at_again_when_its_notice_comes,
@@ -4571,6 +4572,43 @@ pub async fn another_record_key_is_an_event<H: IdentityHarness>(harness: &H) {
         other.identity.receive_record_key(&password).await.unwrap();
         assert_eq!(drain(&mut others), expected);
     }
+}
+
+/// Whoever was not there to hear of another record key compares the number of
+/// the one that the phone keeps with what their records name.
+pub async fn a_phone_knows_the_number_of_its_record_key<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let room = RoomId::new("!room:hs1.usir.test");
+    let record = json!({ "v": 1, "room_id": room.as_str() });
+    let number = async |phone: &Phone<'_, H>| phone.identity.record_key_id().await.unwrap();
+    let sealed_with = async |phone: &Phone<'_, H>| {
+        let sealed = phone.identity.seal(CTX, &room, &record).await.unwrap();
+        sealed["kid"].as_str().map(str::to_owned)
+    };
+
+    let alice = setup.key_account(345).await;
+    assert_eq!(number(&alice).await, None);
+    alice.identity.set_up_record_key(None).await.unwrap();
+    let first = sealed_with(&alice).await;
+    assert!(first.is_some() && number(&alice).await == first);
+    // Another phone made a new one: this one goes by what it has until it
+    // reads that.
+    setup.harness.reset_record_key(&alice.identity).await;
+    assert_eq!(number(&alice).await, first);
+    // One from before a rotation counts as none.
+    setup.rotate(&alice).await;
+    assert_eq!(number(&alice).await, None);
+    alice.identity.set_up_record_key(None).await.unwrap();
+    let second = sealed_with(&alice).await;
+    assert!(second != first && number(&alice).await == second);
+
+    let bob = setup.regular_account("bob", 346).await;
+    let password = passphrase("the recovery password of Bob");
+    bob.client.enable_recovery(&password).await.unwrap();
+    assert_eq!(number(&bob).await, None);
+    bob.identity.set_up_record_key(Some(&password)).await.unwrap();
+    assert!(number(&bob).await.is_some());
+    assert_eq!(number(&bob).await, sealed_with(&bob).await);
 }
 
 /// A sealed record opens only for the account, the room and the purpose it

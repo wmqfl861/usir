@@ -978,6 +978,26 @@ fn a_key_identitys_phone_looks_again_when_it_is_told() {
     });
 }
 
+/// The app starts with what the phone keeps: nobody waits for a server then,
+/// nor for somebody else who does.
+#[test]
+fn the_number_of_the_record_key_needs_no_server() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(463).await;
+        alice.identity.set_up_record_key(None).await.unwrap();
+        let kid = sealed_with(&alice.identity).await;
+        let again = restarted(&alice.identity);
+        harness.network.requests();
+        let _reads_the_secret_storage = again.record_key.lock().await;
+        let number = tokio::time::timeout(Duration::from_secs(10), again.record_key_id());
+        let number = number.await.expect("an answer while the other one waits");
+        assert_eq!(number.unwrap().map(Json::from), Some(kid));
+        assert_eq!(harness.network.requests(), [""; 0]);
+    });
+}
+
 /// Whoever keeps something for the phones of an account hears that they
 /// changed: those of a contact, and those of the account itself.
 #[test]
