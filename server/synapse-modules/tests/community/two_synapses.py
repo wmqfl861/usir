@@ -10,6 +10,7 @@ import http.client
 import json
 import re
 import shutil
+import signal
 import sqlite3
 import ssl
 import subprocess
@@ -85,9 +86,9 @@ class Server:
         path.write_text(json.dumps(config))
         return path
 
-    def stop(self) -> None:
+    def stop(self, *, how: signal.Signals = signal.SIGTERM) -> None:
         if self._process is not None:
-            self._process.terminate()
+            self._process.send_signal(how)
             self._process.wait(timeout=30)
             self._process = None
 
