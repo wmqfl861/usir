@@ -195,6 +195,7 @@ class _MemberPageState extends State<MemberPage> {
             context,
             community,
             member.displayName,
+            account: member.userId,
             // Somebody who is not in the community yet did nothing in it.
             reports: !member.invited,
             readOnly: readOnly,
@@ -229,6 +230,7 @@ class _MemberPageState extends State<MemberPage> {
           context,
           community,
           widget.name,
+          account: null,
           reports: true,
           readOnly: readOnly,
         ),
@@ -236,11 +238,13 @@ class _MemberPageState extends State<MemberPage> {
     );
   }
 
-  /// What the user can do against somebody who bothers them.
+  /// What the user can do against somebody who bothers them, whose [account]
+  /// this phone may not know.
   Widget _against(
     BuildContext context,
     CommunityView community,
     String? name, {
+    required String? account,
     required bool reports,
     required bool readOnly,
   }) => Column(
@@ -276,6 +280,7 @@ class _MemberPageState extends State<MemberPage> {
                       _block,
                       _target,
                       name: memberName(context, name),
+                      userId: account,
                     )
                   : null,
             ),

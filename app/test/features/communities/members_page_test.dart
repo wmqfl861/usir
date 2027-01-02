@@ -345,6 +345,15 @@ void main() {
       expect(find.text('已拉黑'), findsOneWidget);
     });
 
+    testWidgets('is blocked by an admin who reads what that costs', (
+      tester,
+    ) async {
+      final inside = communities(role: CommunityRole.admin);
+      await open(tester, 'cleo', inside: inside, chatting: chats());
+      await tapOn(tester, key('member.block'));
+      expect(find.textContaining('对方也在你管理的“周末爬山”里。'), findsOneWidget);
+    });
+
     testWidgets('is verified in person', (tester) async {
       const person = DemoPerson.mika;
       await pumpPage(

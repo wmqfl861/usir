@@ -8,6 +8,7 @@ import '../../shell/core_scope.dart';
 import '../../shell/user_action.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
+import 'managed_communities.dart';
 
 // What the user can do with a private chat on more than one page. Each
 // function asks first where something is lost, runs on an action of the
@@ -26,23 +27,26 @@ Future<bool> blockPeer(
   action,
   chatName(context, chat),
   (chats) => chats.blockPeer(chatId: chat.chatId),
+  userId: chat.peerUserId,
   also: also,
 );
 
 /// Blocks somebody that there may be no chat with, such as a member of a
-/// community, who has the [name] there. The question ends with [also], as in
-/// [blockPeer].
+/// community, who has the [name] there, and the account [userId] if this phone
+/// may know it. The question ends with [also], as in [blockPeer].
 Future<bool> blockAccount(
   BuildContext context,
   UserAction action,
   ChatTarget target, {
   required String name,
+  String? userId,
   String? also,
 }) => _block(
   context,
   action,
   name,
   (chats) => chats.blockAccount(target: target),
+  userId: userId,
   also: also,
 );
 
@@ -51,13 +55,20 @@ Future<bool> _block(
   UserAction action,
   String name,
   Future<void> Function(ChatsApi chats) block, {
+  required String? userId,
   String? also,
 }) async {
   final texts = MessagesLocalizations.of(context);
+  String? managed;
+  // On the action, so that a second tap meanwhile does not ask twice.
+  final isKnown = await action.run(() async {
+    managed = await managedCommunitiesText(context, userId);
+  });
+  if (!isKnown || !context.mounted) return false;
   final sure = await confirm(
     context,
     title: texts.messagesBlockTitle(name),
-    text: [texts.messagesBlockText, ?also].join('\n\n'),
+    text: [texts.messagesBlockText, ?managed, ?also].join('\n\n'),
     confirmLabel: texts.messagesBlockConfirm,
     danger: true,
   );

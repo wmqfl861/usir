@@ -58,7 +58,7 @@ class _BlockedPageState extends State<BlockedPage> {
             return PagePlaceholder(
               icon: Icons.block,
               title: texts.messagesBlockedEmpty,
-              text: texts.messagesBlockText,
+              text: texts.messagesBlockedNoneText,
             );
           }
           // The core library gives them in no order.
@@ -74,12 +74,23 @@ class _BlockedPageState extends State<BlockedPage> {
                 itemCount: sorted.length + 1,
                 itemBuilder: (context, index) => index == 0
                     ? Padding(
-                        padding: _unblock.error == null
-                            ? EdgeInsets.zero
-                            : const EdgeInsets.all(Gaps.l),
-                        child: ActionError(
-                          action: _unblock,
-                          describe: chatErrorText,
+                        padding: const EdgeInsets.all(Gaps.l),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: Gaps.l,
+                          children: [
+                            Text(
+                              texts.messagesBlockedAfter,
+                              style: Theme.of(context).textTheme.bodyMedium!
+                                  .copyWith(
+                                    color: UsirColors.of(context).muted,
+                                  ),
+                            ),
+                            ActionError(
+                              action: _unblock,
+                              describe: chatErrorText,
+                            ),
+                          ],
                         ),
                       )
                     : _row(context, sorted[index - 1]),
