@@ -44,7 +44,7 @@ impl Online {
             match &started {
                 // Nothing has changed until the user is verified.
                 Ok(ResetStarted::NeedsReauth(_)) => changing.did_not(),
-                _ => changing.is_over().await,
+                _ => changing.end().await,
             }
             started
         });
@@ -75,7 +75,7 @@ impl Operation for Reset {
         let finish = self.calls.clone().with(|modules| async move {
             let changing = modules.keys_may_change();
             let finished = modules.identity.finish_reset(&self.pending, credential).await;
-            changing.is_over().await;
+            changing.end().await;
             finished
         });
         finish.await

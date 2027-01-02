@@ -79,7 +79,7 @@ impl KeysMayChange {
     }
 
     /// It is over, and how safe the account is says so at once.
-    pub(super) async fn is_over(self) {
+    pub(super) async fn end(self) {
         let security = self.security.clone();
         drop(self);
         security.look().await;
