@@ -592,9 +592,10 @@ Json _community(CommunityView community) => {
     CommunityState_Applied() => 'applied',
     _ => 'outside',
   },
+  // Those that the user is in.
   'channels': {
     for (final channel in community.channels)
-      if (channel.roomId != null)
+      if (channel.access is ChannelAccess_Joined)
         channel.key: {'room': channel.roomId, 'unread': channel.unread},
   },
 };

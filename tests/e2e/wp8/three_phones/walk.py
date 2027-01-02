@@ -58,6 +58,7 @@ IN = {
     "approve": "approves {} for",
     "unban": "lifts the ban of {} from",
     "change": "lets {} write in",
+    "leave": "goes on leaving",
 }
 #: What becomes of the line of a phone, without any sign of it from the phone's system.
 LINES: dict[str, Callable[[Line, random.Random], None]] = {
@@ -742,8 +743,12 @@ class Walk:
             # shows at the end, when nobody is cut off.
             has_heard = (community, who) in self._have_heard
             may_be_in = self._came_of.get((community, who), "refused") in ("refused", "cut off")
-            if (has_heard or (may_be_in and had_time)) and is_in(self._phone(who), community):
-                self._is_back(community, who)
+            if is_in(self._phone(who), community):
+                if has_heard or (may_be_in and had_time):
+                    self._is_back(community, who)
+            elif not has_heard and may_be_in and (why == "left" or had_time):
+                # It stopped half-way: they are out of some channels only (#1681).
+                return who, "leave", {}
             return None
         self._have_heard.add((community, who))
         if state == "applied":
@@ -1275,7 +1280,8 @@ def _line(item: Item, unsure: set[str]) -> str:
     """What has to be the same on all phones, but for what it quotes of `unsure`."""
     line = f"{_says(item)[:200]} at {item.get('at')}"
     if "quote" in item:
-        quote = (item["quote"] or "recalled")[:60]
+        # Those of pictures and voice messages have no words.
+        quote = (item["quote"] or "recalled")[:60].removesuffix("null")
         if quote.startswith("recalled") or any(says.startswith(quote) for says in unsure):
             quote = "something taken back"
         line += f" about {quote}"
