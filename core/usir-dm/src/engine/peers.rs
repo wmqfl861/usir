@@ -223,6 +223,16 @@ impl Core {
         }
     }
 
+    /// Checks `peer` when a chat with it waits for that and nothing else goes
+    /// on with it: the app was closed before this phone could, or a backup
+    /// brought the chat as it was on the other phone.
+    pub fn go_on_checking(&mut self, peer: &UserId) {
+        let waits = |chat: &Chat| chat.checked == Timestamp::UNIX_EPOCH || chat.standing == Standing::Updating;
+        if self.with_peer(peer).iter().any(|id| waits(&self.chats[id])) {
+            self.look_again(peer);
+        }
+    }
+
     /// Whether `peer` has had the time to publish the declaration of its new
     /// identity, so that the next check that does not find it is a warning.
     pub fn is_overdue(&self, peer: &UserId) -> bool {
@@ -352,8 +362,10 @@ impl Core {
                 self.set_rule(&id).await;
                 continue;
             }
-            let is_active = chat.state == ChatState::Active;
+            let (is_active, checked) = (chat.state == ChatState::Active, chat.checked);
             let is_new = chat.go_by(registration.clone());
+            // What the user confirms is what that check has found.
+            chat.checked = checked;
             chat.stands(Standing::Proceed, now);
             self.unsaved.insert(Kept::Chat(id.clone()));
             if is_new && is_active {

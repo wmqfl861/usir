@@ -385,7 +385,8 @@ pub(crate) struct Chat {
     /// shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks_since: Option<Timestamp>,
-    /// When the peer's identity was last checked.
+    /// When the peer's identity was last checked against the registration;
+    /// [`Timestamp::UNIX_EPOCH`] for never.
     pub checked: Timestamp,
     /// Since when this phone sees that the peer is changing its identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -703,8 +704,10 @@ impl Chat {
     pub fn go_by(&mut self, registration: Registration) -> bool {
         let is_new = self.master_key().is_some_and(|key| *key != registration.master_key);
         if is_new {
-            // The devices of the other identity do not count.
+            // The devices of the other identity do not count, and the last
+            // check says nothing about this one.
             self.requested.clear();
+            self.checked = Timestamp::UNIX_EPOCH;
         }
         self.registration = Some(registration);
         // Until now no request went out.

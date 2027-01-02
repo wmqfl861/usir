@@ -3417,6 +3417,13 @@ impl FakeMatrix {
         self.lock().is_backed_up(user, version, room, event)
     }
 
+    /// Test control: whether `secret` opens the key of key backup version
+    /// `version` of `user` in secret storage. A device that has just started
+    /// one may not have put its key there yet.
+    pub fn opens_key_backup(&self, user: &UserId, version: &str, secret: &RecoverySecret) -> Result<bool> {
+        self.lock().opens_key_backup(user, version, secret)
+    }
+
     /// Test control: key backup version `version` of `user` is deleted, as
     /// another client of the account could; `M_NOT_FOUND` when the server
     /// has no such version. Its number is not given again.

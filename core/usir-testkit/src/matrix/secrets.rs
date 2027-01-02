@@ -2042,13 +2042,7 @@ impl Server {
     ) -> Result<u64> {
         let account = self.accounts.get(user).ok_or_else(unknown_token)?;
         let (current, _) = account.key_backups.current().ok_or_else(no_backup)?;
-        let copies = self.copies(user, BACKUP);
-        let mut stored = Vec::new();
-        for key_id in copies.keys() {
-            let vault = self.opened_by(user, std::slice::from_ref(key_id), secret)?;
-            let text = vault.and_then(|vault| vault.decrypt(BACKUP, &copies).ok()?);
-            stored.extend(text.map(|text| backup_public_key(&String::from_utf8_lossy(&text))));
-        }
+        let stored = self.stored_backup_keys(user, secret)?;
         let versions = &self.accounts[user].key_backups.versions;
         let is_stored = |kept: &KeyBackup| stored.contains(&kept.public_key);
         let version = (current.saturating_sub(EARLIER_KEY_BACKUPS)..=current)
@@ -2060,6 +2054,26 @@ impl Server {
         }
         let restored = self.take_room_keys(user, device, version)?;
         Ok(u64::try_from(restored.len()).unwrap_or(u64::MAX))
+    }
+
+    /// The public keys of the key backups whose private keys `secret` opens in
+    /// secret storage.
+    fn stored_backup_keys(&self, user: &UserId, secret: &RecoverySecret) -> Result<Vec<String>> {
+        let copies = self.copies(user, BACKUP);
+        let mut stored = Vec::new();
+        for key_id in copies.keys() {
+            let vault = self.opened_by(user, std::slice::from_ref(key_id), secret)?;
+            let text = vault.and_then(|vault| vault.decrypt(BACKUP, &copies).ok()?);
+            stored.extend(text.map(|text| backup_public_key(&String::from_utf8_lossy(&text))));
+        }
+        Ok(stored)
+    }
+
+    pub(super) fn opens_key_backup(&self, user: &UserId, version: &str, secret: &RecoverySecret) -> Result<bool> {
+        let stored = self.stored_backup_keys(user, secret)?;
+        let versions = &self.account(user)?.key_backups.versions;
+        let kept = version.parse().ok().and_then(|number: u64| versions.get(&number));
+        Ok(kept.is_some_and(|kept| stored.contains(&kept.public_key)))
     }
 
     /// Gives `device` the sessions of key backup version `version` that it

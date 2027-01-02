@@ -180,6 +180,16 @@ pub(super) fn how_far(walks: u64, steps: u64) -> (Range<u64>, u64) {
     (from..from + number("WALKS", walks), number("STEPS", steps))
 }
 
+/// The walks of `seeds` look at nothing unless each of the `kinds` of things
+/// has happened in one of them. One alone, which somebody takes once more to
+/// see what becomes of it, need not have all of them.
+pub(super) fn all_happened(kinds: &[&str], did: &BTreeMap<&str, usize>, seeds: &Range<u64>) {
+    for kind in kinds {
+        let is_there = did.contains_key(kind) || seeds.end - seeds.start == 1;
+        assert!(is_there, "{kind}: never happened");
+    }
+}
+
 /// A recovery key or a password that the user has.
 struct Secret {
     text: String,
@@ -806,8 +816,7 @@ fn whatever_happens_the_account_comes_back() {
         }
     }
     println!("{seeds:?}, {steps} steps each: {did:#?}");
-    // Every kind of thing happened, or the walks look at nothing.
-    for what in [
+    let kinds = [
         "done",
         "broke off",
         "typed once, although it broke off",
@@ -819,7 +828,6 @@ fn whatever_happens_the_account_comes_back() {
         "imported",
         "of an earlier identity",
         "missing",
-    ] {
-        assert!(did.contains_key(what), "{what} never happened");
-    }
+    ];
+    all_happened(&kinds, &did, &seeds);
 }

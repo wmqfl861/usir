@@ -111,7 +111,7 @@ impl DeviceIdentity {
             Some(_) => Some(self.own_session().await?),
             None => None,
         };
-        let recovered = match self.hold_identity(own.as_deref(), opener).await? {
+        let mut recovered = match self.hold_identity(own.as_deref(), opener).await? {
             Holding::Before => None,
             Holding::Recovered(outcome) => Some(outcome),
             Holding::Not(set_up) => {
@@ -132,7 +132,8 @@ impl DeviceIdentity {
         // too, and has steps of its own for that.
         let is_rotated = own.as_deref().is_some_and(Own::is_rotated);
         if !is_rotated && !done.room_keys && self.go_on_with_left_reset().await? {
-            done = self.done(&owner).await?;
+            // What was there before that says nothing any more.
+            (done, recovered) = (self.done(&owner).await?, None);
         }
         let mut set_up = Ok(SetUp::Ready);
         if let Some(own) = &own {
