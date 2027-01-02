@@ -121,6 +121,8 @@ def main():
     parser.add_argument("--name", required=True)
     parser.add_argument("--steps", type=int, required=True)
     parser.add_argument("--worlds", type=int, default=2)
+    parser.add_argument("--bbr", action="store_true", help="once more with servers that send as BBR does")
+    parser.add_argument("--places", default="ada and ben,open general,closed general")
     arguments, how = parser.parse_known_args()
     chance = random.Random(7)
     home = Path("/tmp/badnet")
@@ -130,8 +132,14 @@ def main():
     say("everybody is there")
     places = {place.name: place for place in world.places.values()}
     good = True
-    for level in ([], how):
-        say(f"== {arguments.name}:", *(level or ["a good network"]))
+    for level, is_bbr in [([], False), (how, False)] + [(how, True)] * arguments.bbr:
+        say(f"== {arguments.name}:", *(level or ["a good network"]), "- with BBR" if is_bbr else "")
+        if is_bbr:
+            for server in ("hs1", "hs2"):
+                names = ["docker", "inspect", "-f", "{{.State.Pid}}", f"usir-dev-{server}-ingress-1"]
+                pid = subprocess.run(names, check=True, capture_output=True, text=True).stdout.strip()
+                inside = ["nsenter", "-t", pid, "-n", "sysctl", "-w"]
+                subprocess.run([*inside, "net.ipv4.tcp_congestion_control=bbr"], check=True)
         for phone in world.phones.values():
             phone.quit()
         network(level)
@@ -155,15 +163,13 @@ def main():
                 return {"kind": "file", "path": str(path), "name": f"{path.name}.bin"}
             return make
 
-        for name in ("ada and ben", "open general", "closed general"):
+        for name in arguments.places.split(","):
             it = Measured(world, places[name], "ada", "ben")
             good &= it.several("texts", 12, 120, lambda n: {"kind": "text", "text": f"text {time.time_ns()}"})
-            good &= it.several("pictures", 3, 400, picture)
-            good &= it.several("files of 300 kB", 2, 400, file(300_000))
+            good &= it.several("pictures", 6, 400, picture)
+            good &= it.several("files of 300 kB", 4, 400, file(300_000))
             if name != "closed general":
                 good &= it.several("a file of 4 MB", 1, 1200, file(4_000_000))
-        state = world.phones["ada"].call("shown", place=places["open general"].calls["ada"])["items"]
-        say("  pictures weigh", [it.get("size") for it in state if it["kind"] == "image"][-3:])
         began = time.monotonic()
         dora = Phone(arguments.phone, arguments.library, home / f"new-{bool(level)}", "dora", "hs1.usir.test")
         dora.start()
@@ -177,6 +183,8 @@ def main():
     for phone in world.phones.values():
         phone.quit()
 
+    if not arguments.steps:
+        arguments.worlds = 0
     say("== they walk at random")
     problems = []
 

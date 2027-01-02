@@ -14,10 +14,10 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - {name: far, steps: 60, how: "limit 1000 delay 75ms 10ms 25% loss 1%"}
-          - {name: evening, steps: 60, how: "limit 1000 delay 125ms 20ms 25% loss 5%"}
-          - {name: bad, steps: 40, how: "limit 1000 delay 150ms 40ms 25% loss 12%"}
-          - {name: thin, steps: 30, how: "limit 80 delay 200ms loss 1% rate 200kbit"}
+          - {name: evening-bbr, steps: 0, how: "--bbr --places 'open general' limit 1000 delay 125ms 20ms 25% loss 5%"}
+          - {name: far-bbr, steps: 0, how: "--bbr --places 'open general' limit 1000 delay 75ms 10ms 25% loss 1%"}
+          - {name: evening-rack, steps: 0, rack: true, how: "--places 'ada and ben' limit 1000 delay 125ms 20ms 25% loss 5%"}
+          - {name: far-rack, steps: 0, rack: true, how: "--places 'ada and ben' limit 1000 delay 75ms 10ms 25% loss 1%"}
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
@@ -41,6 +41,13 @@ jobs:
           restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: pull Docker Hub images anonymously through mirror.gcr.io
         run: tools/dev/ci-docker-mirror.sh
+      - name: find losses by time as well
+        if: matrix.rack
+        run: |
+          sed -i 's/        .with_sctp_weighted_fair_queueing(true)/&\n        .with_sctp_rack_tlp(true)/' core/usir-p2p/src/webrtc/peer.rs
+          git diff core | cat
+      - name: servers can send as BBR does
+        run: sudo modprobe tcp_bbr && sysctl net.ipv4.tcp_available_congestion_control
       - name: build the core library, and start the dev environment meanwhile
         run: |
           tools/dev/env.sh up > "$RUNNER_TEMP/up.log" 2>&1 &
