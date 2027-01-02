@@ -239,7 +239,7 @@ void main() {
   testWidgets('tries again when nothing came', (tester) async {
     final directory = MockDirectoryApi(cards: _cards(1), available: false);
     await pumpPage(tester, having(directory), page);
-    expect(find.text('社群目录现在连不上，过一会儿再试。'), findsOneWidget);
+    expect(find.textContaining('现在用不了社群目录'), findsOneWidget);
     directory.available = true;
     await tapOn(tester, key('page.retry'));
     expect(card(0), findsOneWidget);

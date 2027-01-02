@@ -195,10 +195,10 @@ abstract class DirectoryLocalizations {
   /// **'继续找'**
   String get directoryGoOn;
 
-  /// Error when the public communities are searched.
+  /// Error when the public communities are searched. The server answers the same when the directory is out of reach and when it has none. The link goes into the search field at the top of the page.
   ///
   /// In zh, this message translates to:
-  /// **'社群目录现在连不上，过一会儿再试。'**
+  /// **'现在用不了社群目录。可能是暂时连不上，也可能是你的服务器没有连接目录。有社群的链接，可以粘贴到上面打开。'**
   String get directoryUnavailable;
 
   /// Heading of the tags of a public community on its page; tapping one looks for others with the same tag.
