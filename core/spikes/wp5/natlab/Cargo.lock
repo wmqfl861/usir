@@ -2550,6 +2550,7 @@ dependencies = [
  "bytes",
  "futures",
  "hkdf",
+ "rtc",
  "rtc-ice",
  "rtc-shared",
  "sha2",
