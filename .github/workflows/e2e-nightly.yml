@@ -814,12 +814,18 @@ jobs:
         working-directory: core
         # Most of the time a walk waits, so there are twelve at once.
         run: |
-          test=whatever_happens_the_two_can_talk
-          seq 0 11 | xargs -P 12 -I{} sh -c '
-            WALK_FROM=$((GITHUB_RUN_NUMBER * 100000 + {} * 1000)) WALKS=40 STEPS=18 \
-              cargo test --locked -p usir-core --lib '$test' > "$RUNNER_TEMP/walks.{}" 2>&1 ||
-              { tail -n 500 "$RUNNER_TEMP/walks.{}"; exit 1; }'
+          walks() {
+            WALK_FROM=$((GITHUB_RUN_NUMBER * 100000 + $1 * 1000)) WALKS=40 STEPS=18 \
+              cargo test --locked -p usir-core --lib whatever_happens_the_two_can_talk > "$RUNNER_TEMP/walks.$1" 2>&1
+          }
+          all=()
+          for n in {0..11}; do walks "$n" & all+=("$!"); done
+          failed=0
+          for n in "${!all[@]}"; do
+            wait "${all[n]}" || { failed=1; tail -n 500 "$RUNNER_TEMP/walks.$n"; }
+          done
           grep -h "test result" "$RUNNER_TEMP"/walks.*
+          exit "$failed"
 
   # WP1: servers of older versions, set up like the official one, with everything on them that
   # users and the operator put there, upgraded by the operator's command: the newest version,
