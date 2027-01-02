@@ -9,7 +9,8 @@
 # Runs app/integration_test/system_ios_test.dart through tools/ci/device-test.sh.
 # The app may use the microphone, add to the photos and open its links. Each
 # time the test prints a step, this does what comes from outside the app, or
-# looks at what has become of it.
+# looks at what has become of it. The Mac gets more addresses meanwhile, for
+# which this uses sudo.
 
 set -euo pipefail
 
@@ -23,12 +24,17 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 # shellcheck source=tests/e2e/wp9/names.sh
 . "$root/tests/e2e/wp9/names.sh"
 app="$app_id"
+# More that the phone has: one that it loses on the way, and two in one local network. The test
+# knows them, too.
+address=10.9.8.7
+near=(10.9.7.7 10.9.7.8)
 screen="$(mktemp)"
 test=
 
 cleanup() {
   rm -f "$screen"
   if [ -n "$test" ]; then kill "$test" 2>/dev/null || true; fi
+  for one in "$address" "${near[@]}"; do sudo ifconfig lo0 -alias "$one" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 
@@ -98,6 +104,7 @@ do_step() {
       fi
       xcrun simctl launch "$simulator" "$app"
       ;;
+    lose-address) sudo ifconfig lo0 -alias "$address" ;;
     see-photo)
       [ "$(photos)" -eq $((photos + 1)) ] || fail 'the picture is not among the photos'
       ;;
@@ -126,6 +133,8 @@ for _ in 1 2; do
   : >"$log"
   xcrun simctl uninstall "$simulator" "$app" 2>/dev/null || true
   photos="$(photos)"
+  sudo ifconfig lo0 alias "$address" netmask 255.255.255.255
+  for one in "${near[@]}"; do sudo ifconfig lo0 alias "$one" netmask 255.255.255.0; done
   (cd "$root/app" && exec ../tools/ci/device-test.sh "$simulator" integration_test/system_ios_test.dart "$log") &
   test=$!
   done=0

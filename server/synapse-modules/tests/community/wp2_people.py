@@ -57,10 +57,6 @@ PATIENCE_S = 60
 LOOKS = 12
 
 
-class NotTheirs(Wrong):
-    """The server let somebody do what they may not do."""
-
-
 class People:
     def __init__(self, server: Server, seed: int, seats: int, say: Callable[[str], None]) -> None:
         self.server, self.seats, self.say = server, seats, say
@@ -121,7 +117,10 @@ class People:
             if c.rests:
                 raise Wrong(f"{self.asked} was answered with {status}")
             if at_once and not may:
-                raise NotTheirs(f"{self.asked} was answered with {status}")
+                wrong = f"{self.asked} was answered with {status}"
+                if c.not_theirs is None:
+                    raise Wrong(wrong)
+                c.not_theirs.append(wrong)
         c.by = self.asker
         return status == 200
 
@@ -616,10 +615,11 @@ class People:
             self.server.start()
         self.steps += sum(somebody.steps - self.steps for somebody, _ in hands)
         c.join_hands([mine for _, mine in hands])
-        for error in wrong:
-            # Somebody can have got the right to do it in the same moment.
-            if not (c.taken and isinstance(error, NotTheirs)):
-                raise error
+        if wrong:
+            raise wrong[0]
+        # Somebody can have got the right to do it in the same moment.
+        if not c.taken and (not_theirs := [line for _, mine in hands for line in mine.not_theirs]):
+            raise Wrong(not_theirs[0])
 
     def settle(self, c: Community) -> None:
         """Wait for the reconciler; then all has to be as decided."""
