@@ -89,9 +89,13 @@ class Message:
     by: str
     #: Whether the phone has taken it in. One that was killed before it answered may have.
     is_sure: bool = False
-    #: Whether it was taken back or deleted: "no", "yes", or "perhaps".
-    is_gone: str = "no"
-    #: When that was, as `time.monotonic` tells it, and who did it.
+    #: When it was sent, which every phone says alike, once somebody has taken it back or deleted
+    #: it: there can be several with the same content.
+    sent_at: float | None = None
+    #: What came of that, "yes", "no" when it was refused, or "perhaps": for each time, as two
+    #: can do it at the same time.
+    went: list[str] = field(default_factory=list)
+    #: When the last time was, as `time.monotonic` tells it, and who did it.
     gone_at: float = 0
     gone_by: str = ""
     #: Who may lack it. All the others, when Ada had put its writer out of the community: their
@@ -102,6 +106,11 @@ class Message:
     #: others hear of it in a notice, whose key they only get from somebody else later. And
     #: whoever has blocked the one who took it back or deleted it.
     may_keep: set[str] = field(default_factory=set)
+
+    @property
+    def is_gone(self) -> str:
+        """Whether it was taken back or deleted: "no", "yes", or "perhaps"."""
+        return next((outcome for outcome in ("yes", "perhaps") if outcome in self.went), "no")
 
 
 class Walk:
@@ -538,23 +547,29 @@ class Walk:
         if (found := self._find(phone, _has(how))) is None:
             return
         place, item = found
-        # They are counted, so which one of several with the same content this is does not
-        # matter. One that may never have gone out comes last, or one too many had to be there.
-        same = [
-            it
-            for it in self.messages
-            if (it.place, it.says, it.is_gone) == (place.name, _says(item), "no")
-        ]
+        same = [it for it in self.messages if (it.place, it.says) == (place.name, _says(item))]
+        # Somebody may be doing that just now, or was refused before. Which one it is of several
+        # with the same content does not matter, as they are counted. One that may never have gone
+        # out comes last, or one too many had to be there.
+        known = [it for it in same if it.sent_at == item["at"]]
+        others = [it for it in same if it.is_gone == "no"]
         nobody = Message(place.name, _says(item), phone.name)
-        message = max(same, key=lambda it: it.is_sure, default=nobody)
-        message.is_gone, message.gone_at = "perhaps", time.monotonic()
+        message = max(
+            known or others, key=lambda it: (it.sent_at is None, it.is_sure), default=nobody
+        )
+        if message.is_gone == "no":
+            message.may_keep = set()
+        message.sent_at, message.gone_at = item["at"], time.monotonic()
         message.gone_by = phone.name
-        message.may_keep = self._blockers_of(phone, place) | self._those_without_key(place)
+        message.may_keep |= self._blockers_of(phone, place) | self._those_without_key(place)
         if message.by != phone.name and self._may_be_none(phone.name, place.community):
             message.may_keep |= self._elsewhere(phone.name)
+        attempt = len(message.went)
+        message.went.append("perhaps")
 
         def then(outcome: str) -> None:
-            message.is_gone = {"done": "yes", "refused": "no", "cut off": "perhaps"}[outcome]
+            went = {"done": "yes", "refused": "no", "cut off": "perhaps"}[outcome]
+            message.went[attempt] = went
 
         what = f"{how}s in {place.name}: {message.says[:70]}"
         self._do(phone, what, how, then, place=place.calls[phone.name], message=item["id"])
@@ -1053,7 +1068,7 @@ class Walk:
         has not heard of it yet gives them no key to what it sends.
         """
         spans = self._got_in.get((place.community or "", who), [])
-        return any(begin < at < end + 5_000 for begin, end in spans)
+        return any(begin < at < end + 1000 * HEARS_IN for begin, end in spans)
 
     def _let_everybody_in(self, who_of_them: list[tuple[str, str]]) -> None:
         """Has those come back who are not in a community or may not write there."""
