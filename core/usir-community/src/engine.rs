@@ -164,7 +164,7 @@ use usir_types::{
     ServerApi, Timestamp, UserId, UsirError,
 };
 
-use crate::codes::{ALREADY_MEMBER, BANNED, IDENTITY_CHANGED};
+use crate::codes::{ALREADY_MEMBER, BANNED, CHANNEL_NOT_HERE, IDENTITY_CHANGED};
 use crate::events::{
     self, ApplicationClosed, ApplicationOutcome, ChannelKind, ChannelMarker, PendingInvite, RejectReason,
 };
@@ -921,6 +921,17 @@ fn not_invitable(code: &'static str, why: &str) -> UsirError {
 /// was removed or banned, while they went out.
 fn gone() -> UsirError {
     UsirError::not_found("the member is no longer in the community")
+}
+
+/// Why a channel invitation stops for now: the channel's room has not
+/// reached this device yet ([`Engine::own_channel`]). Unlike a stop of the
+/// member's own, the batch retries this soon, as a sync may bring the room.
+fn channel_not_here() -> UsirError {
+    UsirError::new(
+        ErrorKind::NotFound,
+        CHANNEL_NOT_HERE,
+        "a channel's room is not here yet",
+    )
 }
 
 /// The batch of a member that `error` stopped before it came to their first
@@ -3022,6 +3033,17 @@ impl Engine {
             return Ok(());
         };
         let mut inner = self.lock();
+        if error.code == CHANNEL_NOT_HERE {
+            // A channel's room has not synced to this device yet: look again
+            // as a sync may bring it (a few hundred milliseconds), doubling
+            // toward the usual minute only if it keeps not coming, so a room
+            // that never arrives does not wake the device without end.
+            let stops = inner.backoff.get(&key).map_or(0, |(n, _)| *n).saturating_add(1);
+            let factor = 1u32.checked_shl(stops.saturating_sub(1)).unwrap_or(u32::MAX);
+            let at = now.saturating_add(LOOK_AGAIN.saturating_mul(factor).min(RETRY_AFTER));
+            inner.backoff.insert(key, (stops, at));
+            return Ok(());
+        }
         if passes_soon(error) {
             let at = now.saturating_add(RETRY_AFTER);
             inner.continue_after = Some(inner.continue_after.map_or(at, |t| t.max(at)));
@@ -3175,7 +3197,17 @@ impl Engine {
                 if !self.is_running(space) {
                     return Err(not_allowed());
                 }
-                if self.own_channel(space, &room).await?.kind != kind {
+                let channel = match self.own_channel(space, &room).await {
+                    Ok(channel) => channel,
+                    // The room may simply not have reached this device yet
+                    // (`own_channel` leaves its creation out of `created`
+                    // then): tell the batch to look again soon instead of
+                    // waiting out a person-related backoff. A room this device
+                    // does know but that is no channel of ours keeps its error.
+                    Err(error) if self.lock().created.contains_key(&room) => return Err(error),
+                    Err(_) => return Err(channel_not_here()),
+                };
+                if channel.kind != kind {
                     return Err(UsirError::not_found("the room is another kind of channel"));
                 }
                 if !share {
