@@ -1290,7 +1290,9 @@ pub trait MatrixGateway: Send + Sync {
     ///
     /// A phone with too little space left for what may come asks the server
     /// nothing, and this fails with
-    /// [`STORAGE_FULL`](crate::archive::codes::STORAGE_FULL).
+    /// [`STORAGE_FULL`](crate::archive::codes::STORAGE_FULL). Once a sync has
+    /// failed with that for want of more, the phone has to have so much more
+    /// than then, or some minutes have to pass.
     ///
     /// Whoever starts a sync waits for its end: when its future is dropped
     /// while it is at the server's answer, what that has is missing until the

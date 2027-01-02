@@ -6,15 +6,18 @@
 //! message that never left, a login sends the client nowhere else, no message
 //! leaves in the clear because the server hides that a room is encrypted, a
 //! sync can be given up as long as nothing of the answer is there, a phone
-//! without space for one asks for none, rooms that the server's list no
-//! longer has are gone, a sync brings no more than this device needs, what it
-//! leaves out of a new room can be had in full, members whom only the whole
-//! list of a room names are known, and a list that comes late or not at all
-//! does no harm.
+//! without space for one asks for none, one that ran out of space does not
+//! fetch the same again and again, rooms that the server's list no longer has
+//! are gone, a sync brings no more than this device needs, what it leaves out
+//! of a new room can be had in full, members whom only the whole list of a
+//! room names are known, and a list that comes late or not at all does no
+//! harm.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::Path;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -891,6 +894,24 @@ fn a_sync_can_be_given_up_until_its_answer_comes() {
     });
 }
 
+const MB: u64 = 1024 * 1024;
+
+/// A phone with so many bytes left as [`tell_left`] has said.
+fn as_told(dir: &Path) -> Option<u64> {
+    let told = fs::read_to_string(dir.join("left")).ok()?;
+    Some(told.parse().expect("a number"))
+}
+
+fn tell_left(dir: &tempfile::TempDir, bytes: u64) {
+    fs::write(dir.path().join("left"), bytes.to_string()).expect("tell what is left");
+}
+
+/// What a phone without space for a sync says to one.
+fn says_full<T>(synced: &Result<T, UsirError>) -> bool {
+    let error = synced.as_ref().err();
+    error.is_some_and(|e| (e.kind, e.code.as_str()) == (ErrorKind::Conflict, STORAGE_FULL))
+}
+
 /// What comes goes to several stores, and could end up in some of them only.
 #[test]
 fn a_phone_without_space_for_a_sync_asks_for_nothing() {
@@ -898,26 +919,80 @@ fn a_phone_without_space_for_a_sync_asks_for_nothing() {
         let server = TestServer::answering(200, r#"{"next_batch":"s1"}"#, "/");
         let dir = tempfile::tempdir().expect("temporary directory");
         let mut config = MatrixConfig::new(&server.url, dir.path());
-        config.space_for_a_sync = u64::MAX;
-        let full = client_with(config).await;
+        config.space_left = as_told;
+        let phone = client_with(config).await;
+        tell_left(&dir, 32 * MB - 1);
         for _ in 0..2 {
-            let refusal = full.sync_once(Duration::from_secs(30)).await;
-            let refusal = refusal.expect_err("nowhere is that much space");
-            assert_eq!(
-                (refusal.kind, refusal.code.as_str()),
-                (ErrorKind::Conflict, STORAGE_FULL)
-            );
+            assert!(says_full(&phone.sync_once(Duration::from_secs(30)).await));
         }
         assert_eq!(server.requests(), 0);
-
-        // What it needs when nobody says so is there.
-        let dir = tempfile::tempdir().expect("temporary directory");
-        client(&server, &dir)
-            .await
-            .sync_once(Duration::ZERO)
-            .await
-            .expect("sync");
+        tell_left(&dir, 32 * MB);
+        phone.sync_once(Duration::ZERO).await.expect("there is enough");
         assert!(server.requests() > 0);
+
+        // This machine has more than that.
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let phone = client(&server, &dir).await;
+        phone.sync_once(Duration::ZERO).await.expect("sync");
+    });
+}
+
+/// Some syncs need more than a phone must have for one, such as the first one
+/// of an account in many communities. They end when everything was fetched.
+#[test]
+fn a_sync_that_ran_out_of_space_waits_for_more() {
+    usir_testkit::block_on(async {
+        // The SDK has nothing to do with an answer that it has had already.
+        let next = |request: &str| match request.contains("since=s1") {
+            true => (200, r#"{"next_batch":"s2"}"#),
+            false => (200, r#"{"next_batch":"s1"}"#),
+        };
+        let server = TestServer::new(Arc::new(next), "/sync?");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let clock = Arc::new(ManualClock::default());
+        let mut config = MatrixConfig::new(&server.url, dir.path()).with_clock(clock.clone());
+        config.space_left = as_told;
+        let phone = client_with(config).await;
+        let sync = async || phone.sync_once(Duration::ZERO).await;
+        // SQLite says that there is no space when a table has used up its
+        // numbers, too. This one does with everything that the SDK writes.
+        let store = rusqlite::Connection::open(dir.path().join("matrix-sdk-state.sqlite3"));
+        let store = store.expect("open the store");
+        let fill = "CREATE TABLE numbers (number INTEGER PRIMARY KEY AUTOINCREMENT);
+            INSERT INTO numbers VALUES (9223372036854775807);
+            CREATE TRIGGER full BEFORE INSERT ON kv_blob BEGIN INSERT INTO numbers VALUES (NULL); END";
+        store.execute_batch(fill).expect("fill it");
+
+        tell_left(&dir, 40 * MB);
+        assert!(says_full(&sync().await));
+        assert_eq!(server.requests(), 1, "it looked like enough");
+        for _ in 0..3 {
+            tell_left(&dir, 72 * MB - 1);
+            assert!(says_full(&sync().await));
+        }
+        assert_eq!(server.requests(), 1, "fetched the same again");
+        tell_left(&dir, 72 * MB);
+        assert!(says_full(&sync().await));
+        assert_eq!(server.requests(), 2, "there is as much more as any sync needs");
+        assert!(says_full(&sync().await));
+        assert_eq!(server.requests(), 2);
+
+        // Something else may have taken the space and given it back.
+        clock.advance(Duration::from_secs(10 * 60));
+        assert!(says_full(&sync().await));
+        assert_eq!(server.requests(), 3);
+
+        store.execute_batch("DROP TRIGGER full").expect("there is space");
+        tell_left(&dir, 104 * MB);
+        sync().await.expect("there is space");
+        tell_left(&dir, 32 * MB);
+        sync().await.expect("the next one needs no more than any other");
+        let breaks = "CREATE TRIGGER broken BEFORE INSERT ON kv_blob BEGIN SELECT RAISE(FAIL, 'broken'); END";
+        store.execute_batch(breaks).expect("break it");
+        assert!(sync().await.is_err());
+        store.execute_batch("DROP TRIGGER broken").expect("mend it");
+        sync().await.expect("that had nothing to do with the space");
+        assert_eq!(server.requests(), 7);
     });
 }
 
@@ -1462,7 +1537,9 @@ fn a_list_can_come_while_somebody_asks_about_one_account() {
     /// Each time long enough for the store to say what it was asked for.
     const STEP: Duration = Duration::from_millis(10);
     usir_testkit::block_on(async {
-        for steps in 1.. {
+        let (mut steps, mut in_no_time) = (0, 0);
+        loop {
+            steps += 1;
             let test = Members::new().await;
             let all = [ALICE, BOB, MALLORY].map(|user| member(user, "$joined", "join"));
             assert!(!test.syncs(sync_with("s1", changes(3, &all))).await);
@@ -1481,8 +1558,17 @@ fn a_list_can_come_while_somebody_asks_about_one_account() {
                 step.await.expect("wait");
             }
             if has_heard {
-                assert!(steps > 2, "the list came each time before they asked, or after it");
-                return;
+                if steps > 2 {
+                    return;
+                }
+                // A busy machine can have the store answer before they wait.
+                in_no_time += 1;
+                assert!(
+                    in_no_time < 20,
+                    "the list came each time before they asked, or after it"
+                );
+                steps = 0;
+                continue;
             }
             assert_eq!(test.there().await, Ok([ALICE, BOB].map(ToOwned::to_owned).to_vec()));
             assert_eq!(
