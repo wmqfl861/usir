@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait_crate::async_trait;
+use rtc::peer_connection::configuration::setting_engine::{IceSpedMode, SctpSnapMode};
 use rtc_ice::mdns::MulticastDnsMode;
 use tokio::sync::mpsc;
 use usir_types::signaling::MAX_CANDIDATE_CHARS;
@@ -306,8 +307,18 @@ fn setting_engine(loopback: bool, relay_only: bool) -> SettingEngine {
             Some(ICE_KEEPALIVE_INTERVAL),
         )
         .with_relay_acceptance_min_wait(Some(relay_wait))
+        // The handshake of DTLS goes along with the checks of ICE, and that of
+        // SCTP with the descriptions. That saves round trips, and packets: one
+        // that is lost takes a second or more to come again. With a peer that
+        // does not say that it can do this, one comes after the other.
+        .with_ice_sped(IceSpedMode::Negotiated)
+        .with_sctp_snap(SctpSnapMode::Enabled)
         // What waits on the channel for files does not hold up a message.
         .with_sctp_weighted_fair_queueing(true)
+        // Nothing comes after the last message that would tell of its loss, so
+        // it goes again by time, and not only after the second that SCTP waits
+        // at least.
+        .with_sctp_rack_tlp(true)
         .build()
 }
 

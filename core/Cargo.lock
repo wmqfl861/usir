@@ -5197,6 +5197,7 @@ dependencies = [
  "futures",
  "hkdf",
  "reqwest",
+ "rtc",
  "rtc-ice",
  "rtc-shared",
  "serde_json",

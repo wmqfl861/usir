@@ -266,6 +266,9 @@ async fn descriptions_carry_no_candidates_and_the_caller_sends_its_own_only_afte
         assert!(!sdp.contains("a=candidate"), "{sdp}");
         assert!(sdp.contains("a=fingerprint:sha-256 "));
         assert!(sdp.contains("webrtc-datachannel"));
+        // Both say that the handshakes go along with the rest. An answer says
+        // so only when the offer did, so this is what the two agreed on.
+        assert!(goes_along(sdp), "{sdp}");
     }
     // Alice's candidates follow bob's answer in the order of the network.
     let log = pair.network.sent();
@@ -283,6 +286,71 @@ async fn descriptions_carry_no_candidates_and_the_caller_sends_its_own_only_afte
         assert!(line.starts_with("candidate:") && line.contains(" typ host"), "{line}");
         assert!(remote_candidate_allowed(line, true));
     }
+}
+
+/// Whether the handshakes of DTLS and SCTP go along with the checks of ICE and
+/// with the descriptions, as far as this description says.
+fn goes_along(sdp: &str) -> bool {
+    let options = sdp.lines().filter_map(|line| line.strip_prefix("a=ice-options:"));
+    let dtls = options.flat_map(str::split_whitespace).any(|option| option == "sped");
+    dtls && sdp.lines().any(|line| line.starts_with("a=sctp-init:"))
+}
+
+/// An App from before this was possible, and implementations that know
+/// nothing of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_a_peer_that_cannot_do_it_one_handshake_comes_after_the_other() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let alice_device = target("alice", "PHONE");
+    let mut bob = Phone::new(&network, &clock, target("bob", "PHONE"), 2);
+    let alice_signaling = Arc::new(Tampering(network.device(alice_device.clone()), |body| {
+        if let SignalBody::Offer(offer) = body {
+            let lines: Vec<String> = offer
+                .sdp
+                .split("\r\n")
+                .filter(|line| !line.starts_with("a=sctp-init:"))
+                .map(|line| match line.strip_prefix("a=ice-options:") {
+                    Some(options) => {
+                        let known: Vec<&str> = options.split_whitespace().filter(|option| *option != "sped").collect();
+                        format!("a=ice-options:{}", known.join(" "))
+                    }
+                    None => line.to_owned(),
+                })
+                .collect();
+            offer.sdp = lines.join("\r\n");
+        }
+    }));
+    let alice = WebRtcConnector::with_settings(
+        alice_device,
+        alice_signaling,
+        Arc::new(StaticIceServers::default()),
+        clock.clone(),
+        Arc::new(SeededRng::new(1)),
+        loopback_settings(),
+    );
+    let calling = alice.connect(request(&bob.device, false)).await.unwrap();
+    let offer = bob.next_offer().await;
+    let answering = bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .unwrap();
+    let (a, b) = within(10, async { (calling.connected().await, answering.connected().await) }).await;
+    let (a, b) = (a.expect("alice's channel"), b.expect("bob's channel"));
+    within(5, a.send(b"hello bob".to_vec())).await.unwrap();
+    assert_eq!(within(5, b.recv()).await.unwrap().unwrap(), b"hello bob");
+    within(5, b.send(b"hello alice".to_vec())).await.unwrap();
+    assert_eq!(within(5, a.recv()).await.unwrap().unwrap(), b"hello alice");
+
+    let SignalBody::Offer(offer) = &offer.signal.body else {
+        panic!("alice starts with the offer: {offer:?}");
+    };
+    let answer = sent_by(&network, &bob.device, &calling.session_id()).into_iter().next();
+    let Some(SignalBody::Answer(answer)) = answer else {
+        panic!("bob starts with the answer: {answer:?}");
+    };
+    assert!(!goes_along(&offer.sdp) && !goes_along(&answer.sdp));
 }
 
 /// Nobody has to read what comes for a file for the messages to go on.
