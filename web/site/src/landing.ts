@@ -4,11 +4,13 @@
 // app: a chat opens the links that came in it by itself, and lets them open no other app.
 // The page reads the link in the browser and shows what it is for, offers to open it in
 // the app, to download the app and to copy the link, and says what to do where the app
-// does not open. Nothing leaves the browser: the page sends no request of its own, and
-// the identifiers after "#" never reach the website.
+// does not open. On a computer it draws the link of a community as a QR code for the
+// phone. Nothing leaves the browser: the page sends no request of its own, and the
+// identifiers after "#" never reach the website.
 
 import { LINK_SCHEME, WEBSITE_DOMAIN } from "../../shared/constants.ts";
 import { type ParsedLink, parseWebLink } from "./links.ts";
+import { codeBox, codePath, qrCode } from "./qr.ts";
 import { DOWNLOAD_PATH, HOME_PATH, LANDING, LANG_TAG, pickLanguage } from "./strings.ts";
 import { type Device, shownIn } from "./where.ts";
 
@@ -32,6 +34,17 @@ function element(doc: Document, id: string): HTMLElement {
     throw new Error(`the page has no #${id}`);
   }
   return found;
+}
+
+/** Shows the QR code of a text, or none; returns whether there is one to see. */
+function drawCode(code: HTMLElement, label: string, text: string | null): boolean {
+  const squares = text === null ? null : qrCode(text);
+  const drawing = code.querySelector("svg");
+  drawing?.setAttribute("aria-label", label);
+  drawing?.setAttribute("viewBox", codeBox(squares ?? []));
+  drawing?.querySelector("path")?.setAttribute("d", codePath(squares ?? []));
+  code.hidden = squares === null;
+  return squares !== null;
 }
 
 /**
@@ -73,7 +86,17 @@ export function renderLanding(doc: Document, place: Place, browser: Browser): Pa
     open.removeAttribute("href");
   }
   subject.hidden = !valid;
+  // What is copied; it shows when the browser does not let the page do that.
+  link.textContent = valid ? `${address}${place.hash}` : "";
+  link.hidden = true;
+  // Never the code of an account: scanned in the app's check in person, it would vouch
+  // for an account that only the sender of the link says is somebody's.
+  const forPhone = valid && parsed.kind === "community" && where === "computer";
+  const coded = drawCode(element(doc, "code"), words.code, forPhone ? link.textContent : null);
   first.textContent = valid && where !== "browser" ? words.first[where] : "";
+  if (coded) {
+    first.textContent = words.scan;
+  }
   first.hidden = first.textContent === "";
   open.textContent = words.open;
   // Where it is certain that nothing would happen, there is no button for it.
@@ -82,9 +105,6 @@ export function renderLanding(doc: Document, place: Place, browser: Browser): Pa
   copy.hidden = !valid;
   note.textContent = valid && (where === "browser" || where === "computer") ? words.noApp : "";
   note.className = "note";
-  // What is copied; it shows when the browser does not let the page do that.
-  link.textContent = valid ? `${address}${place.hash}` : "";
-  link.hidden = true;
   (element(doc, "home") as HTMLAnchorElement).href = HOME_PATH[language];
   download.href = DOWNLOAD_PATH[language];
   download.textContent = words.download;

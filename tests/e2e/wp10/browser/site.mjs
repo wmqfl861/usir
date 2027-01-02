@@ -20,10 +20,11 @@
 // breaks the pages' content security policy, sets a cookie or fills web storage, that
 // no page can be framed, and that /u and /c read all 65 web vectors of
 // contracts/testvectors/links/links.json the way the core library does, copy the link,
-// and say what to do inside WeChat and where no app opens. USIR_SITE_DIST
-// names another build to check; USIR_E2E_CHROMIUM a Chromium to use instead of
-// Playwright's own. Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on
-// any failure.
+// and say what to do inside WeChat and where no app opens, and that a computer, and no
+// phone, gets a QR code of the link of a community and of the download page.
+// USIR_SITE_DIST names another build to check; USIR_E2E_CHROMIUM a Chromium to use
+// instead of Playwright's own. Prints PASS or FAIL per check and ALL PASS at the end;
+// exits 1 on any failure.
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -32,7 +33,8 @@ import { APP_ID, OFFICIAL_SERVER_NAME, WEBSITE_DOMAIN } from "../../../../web/sh
 import { OPENS_WITHIN_MS } from "../../../../web/site/src/landing.ts";
 import { LANDING } from "../../../../web/site/src/strings.ts";
 import { WECHAT } from "../../../../web/site/test/agents.ts";
-import { SOURCE, TEXT_PAGES } from "../../../../web/site/tools/pages.ts";
+import { readCode, squaresOf } from "../../../../web/site/test/qr-reader.ts";
+import { renderPage, SOURCE, sitePages, TEXT_PAGES } from "../../../../web/site/tools/pages.ts";
 import { createSiteServer } from "../../../../web/site/tools/serve.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -62,6 +64,16 @@ const results = [];
 function check(name, ok) {
   results.push(ok);
   console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
+}
+
+/** What the page's QR code says to a phone that is held in front of it, null without one. */
+async function scan(page) {
+  const code = page.locator(".code svg");
+  if (!(await code.isVisible())) {
+    return null;
+  }
+  const path = await code.locator("path").getAttribute("d");
+  return readCode(squaresOf(path, await code.getAttribute("viewBox")));
 }
 
 if (!existsSync(`${DIST}/u.html`)) {
@@ -224,6 +236,7 @@ try {
   // /u and /c.
   await visit(`/u#${USER_LINK}`);
   check("/u: shows the account of a user link", (await page.textContent("#subject")) === USER);
+  check("/u on a computer: no QR code of an account", (await scan(page)) === null);
   check(
     "/u: offers to open the same link in the app",
     (await page.getAttribute("#open", "href")) === `usir://u#${USER_LINK}`,
@@ -240,6 +253,29 @@ try {
   check(
     "/c: shows the server of a community link",
     (await page.textContent("#subject")) === "hs1.usir.test",
+  );
+  check(
+    "/c on a computer: the link as a QR code for the phone",
+    (await scan(page)) === `https://${WEBSITE_DOMAIN}/c#hs1.usir.test/${SPACE}`,
+  );
+  // The download page once there is an app to get, which the default build says nothing of.
+  const offered = sitePages({
+    serverName: OFFICIAL_SERVER_NAME,
+    api: API,
+    downloads: { appStore: "https://apps.apple.com/app/id6451234567" },
+  }).find(({ path }) => path === "/download");
+  const css = readFileSync(`${ROOT}web/site/src/styles.css`, "utf8");
+  const body = renderPage(offered, { css, icon: "", scripts: {} });
+  const openDownload = async (tab) => {
+    const address = `${BASE}/download`;
+    await tab.route(address, (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body }));
+    await tab.goto(address);
+    await tab.unroute(address);
+  };
+  await openDownload(page);
+  check(
+    "/download on a computer: its own address as a QR code for the phone",
+    (await scan(page)) === `https://${WEBSITE_DOMAIN}/download`,
   );
 
   let agree = 0;
@@ -303,6 +339,7 @@ try {
         (await tab.isHidden("#first")) && (await tab.isVisible("#open")),
       );
     }
+    check(`/c ${name}: no QR code`, (await scan(tab)) === null);
     await tab.click("#copy");
     await tab.getByText(words.copied, { exact: true }).waitFor();
     const other = await handset.newPage();
@@ -322,6 +359,11 @@ try {
       );
     }
     check(`/c ${name}: breaks no part of its policy and throws nothing`, broken.length === 0);
+    await openDownload(other);
+    check(
+      `/download ${name}: no QR code of the page that is there already`,
+      (await other.isVisible("#iphone")) && (await scan(other)) === null,
+    );
     await handset.close();
   }
 

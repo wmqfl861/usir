@@ -66,6 +66,7 @@
 | T17 | 应用关联文件写宽了，别的地址也交给 App，或者别的 App 也能认领 | 失误 | 只写三个整段路径，只写我们的包名和证书；值还没有时不生成 | `well-known.test.ts`“gives iOS the three whole paths, no wildcards”“names the Android app by its package and certificates only” |
 | T18 | 换着写法取到不该给的文件 | W | 一个地址对一个文件，按收到的原样比对，不解码；其余的都是 404 | `rules.test.ts` 把同一批地址拿去问两边：“answers what it does not have with the 404 page”，和入口代理的规则逐个一致 |
 | T19 | 项目方的真实姓名和邮箱进了公开的仓库，历史里抹不掉；以后换成公司，旧的还查得到 | 失误 | 单独放在官方服务器上的一个文件里（`publish-site --facts`），仓库里的那一份每一样都只写着“待定”，填了真的测试就不过。没有填好的页面注明是草稿，每次放上官网时都列出来 | `facts.test.ts`“has none of them: its history is public, and who runs a server is up to that server”“are drafts while a fact in them is to be decided, and not once it is there”；`deploy/test_site.py::test_the_facts_are_kept_apart_from_the_texts`、`test_the_pages_that_are_still_drafts_are_named` |
+| T20 | 发来一个带假主公钥的联系人链接，让人在官网上把它变成二维码，再用 App 的“当面核对”去扫：隔着网络就算当面核对过了（相机分不出屏幕上是对方的手机还是网页，见 [links.md](../../contracts/formats/links.md) 的“当面核对和迁移的页面只用相机”） | W | 电脑上只给社群的链接画二维码，联系人的链接不画，只请人发到手机上打开：点开的链接不改变核对状态 | `landing.test.ts`“the link of an account has no code: scanned in person it would pass for the account's own” |
 
 ## 接受的剩余风险
 
