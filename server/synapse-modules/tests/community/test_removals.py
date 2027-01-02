@@ -19,9 +19,10 @@ from wp2_fakes import FakeEvent
 
 from usir_synapse.common.testing import FakeClock, resolve, started
 from usir_synapse.community import removals
+from usir_synapse.community.remote import server_of
 
 HS1, HS2, HS3 = "hs1.usir.test", "hs2.usir.test", "hs3.usir.test"
-OWNER, SERVICE = f"@owner:{HS1}", f"@usir-service:{HS1}"
+OWNER, SERVICE, ANN = f"@owner:{HS1}", f"@usir-service:{HS1}", f"@ann:{HS1}"
 RITA, TOM = f"@rita:{HS2}", f"@tom:{HS3}"
 ROOM, OTHER = "!room", "!other"
 MEMBER, MESSAGE = "m.room.member", "m.room.message"
@@ -73,6 +74,20 @@ class Server:
 
     def get_federation_server(self) -> Any:
         return self.server
+
+    def get_state_handler(self) -> Any:
+        return SimpleNamespace(get_hosts_in_room_at_events=self.hosts_at)
+
+    async def hosts_at(self, room_id: str, event_ids: list[str]) -> frozenset[str]:
+        """Whose users are in there right after this event."""
+        [event_id] = event_ids
+        members: dict[str | None, Any] = {}
+        for event in self.lines[room_id]:
+            if event.type == MEMBER:
+                members[event.state_key] = event.content["membership"]
+            if event.event_id == event_id:
+                break
+        return frozenset(server_of(str(u)) for u, now in members.items() if now == "join")
 
     async def is_host_joined(self, room_id: str, host: str) -> bool:
         return (room_id, host) in self.there
@@ -683,3 +698,73 @@ def test_what_is_over_is_forgotten() -> None:
         "!room1": ["$e4", "$e6"],
         "!room3": ["$e5"],
     }
+
+
+class AllHaveLeft:
+    """Two of this server were in a room with Rita and Tom, and have left one after the other.
+    Synapse does not know any more who else is in there."""
+
+    def __init__(self) -> None:
+        self.synapse = Server()
+        for user in (RITA, TOM, OWNER, ANN):
+            self.synapse.member(user, user, "join")
+        self.toms = self.synapse.member(TOM, TOM, "leave")
+        self.said = self.synapse.messages(30)
+        self.anns = self.synapse.member(ANN, ANN, "leave")
+        self.leave = self.synapse.member(OWNER, OWNER, "leave")
+        self.synapse.there.remove((ROOM, HS1))
+
+
+@pytest.mark.parametrize("of_a_community", [True, False])
+def test_who_is_in_a_room_hears_that_the_last_ones_of_this_server_left(
+    of_a_community: bool,
+) -> None:
+    left = AllHaveLeft()
+    synapse, near = left.synapse, left.said[1 - MOST :]
+    if not of_a_community:
+        synapse.communities.clear()
+    assert refused(synapse.server.on_state_ids_request(HS2, ROOM, near[0]))
+    assert synapse.ask(HS2, ROOM, left.leave) == [*near, left.anns]
+    for about in (near[0], left.anns):
+        assert resolve(synapse.server.on_state_ids_request(HS2, ROOM, about)) == f"about {about}"
+    assert refused(synapse.server.on_state_ids_request(HS2, ROOM, left.said[0]))
+    assert resolve(synapse.server.on_event_auth(HS2, ROOM, left.leave)) == f"about {left.leave}"
+
+
+def who_was_gone_by_then(left: AllHaveLeft) -> tuple[str, str]:
+    return HS3, left.leave
+
+
+def who_wants_to_know_something_else(left: AllHaveLeft) -> tuple[str, str]:
+    return HS2, left.said[-1]
+
+
+def who_asks_about_the_leave_of_somebody_else(left: AllHaveLeft) -> tuple[str, str]:
+    return HS2, left.toms
+
+
+def who_asks_while_others_of_this_server_are_in_there(left: AllHaveLeft) -> tuple[str, str]:
+    left.synapse.there.add((ROOM, HS1))
+    return HS2, left.anns
+
+
+def who_asks_before_this_server_knows_the_room(left: AllHaveLeft) -> tuple[str, str]:
+    left.synapse.partial.add(ROOM)
+    return HS2, left.leave
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        who_was_gone_by_then,
+        who_wants_to_know_something_else,
+        who_asks_about_the_leave_of_somebody_else,
+        who_asks_while_others_of_this_server_are_in_there,
+        who_asks_before_this_server_knows_the_room,
+    ],
+)
+def test_nobody_else_hears_what_came_before_it(question: Any) -> None:
+    left = AllHaveLeft()
+    origin, latest = question(left)
+    assert refused(left.synapse.handler.on_get_missing_events(origin, ROOM, [], [latest], MOST))
+    assert refused(left.synapse.server.on_event_auth(origin, ROOM, latest))
