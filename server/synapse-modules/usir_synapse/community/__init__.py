@@ -221,11 +221,13 @@ class Community:
         self.store = Store(ctx.api)
         self.rooms = ModuleRooms(ctx.api)
         self.remote = RemoteRooms(ctx.api, ctx.api.server_name, ctx.clock_ms)
+        self.under_way = crossings.JoinsUnderWay(ctx.clock_ms)
         self.applications = ApplicationNotices(
             self.rooms,
             ctx.admin.event,
             service_user_id=ctx.service.user_id,
             server_allowed=ctx.policy.server_allowed,
+            joining=self.under_way.wait_ms,
             later=ctx.tasks.later,
         )
         self.knocks = Knocks(self.rooms, self.store, service_user_id=ctx.service.user_id)
@@ -246,7 +248,6 @@ class Community:
             ),
             left_elsewhere=self.departures.out,
         )
-        self.under_way = crossings.JoinsUnderWay(ctx.clock_ms)
         self.recovery = Recovery(
             getattr(ctx.api, "_hs", None),
             self.store,

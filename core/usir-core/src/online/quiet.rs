@@ -290,8 +290,9 @@ impl QuietKeeper {
             return;
         }
         let mut contact = self.contact.clone();
-        // The first time that the server allows, and when to try again.
-        let (mut allowed, mut due) = (self.clock.now(), self.clock.now());
+        // The first time that the server allows, and when to try again. Not by
+        // the time of day, which the user can set meanwhile.
+        let (mut allowed, mut due) = (self.clock.uptime(), self.clock.uptime());
         loop {
             let is_there = select! {
                 still_open = contact.changed() => match still_open {
@@ -303,12 +304,12 @@ impl QuietKeeper {
                     false
                 }
             };
-            if self.clock.now() < due {
+            if self.clock.uptime() < due {
                 continue;
             }
             if let Err(refusal) = self.tell().await {
                 account.refused(turn.device(), &refusal).await;
-                let now = self.clock.now();
+                let now = self.clock.uptime();
                 let asked = Duration::from_millis(refusal.retry_after_ms.unwrap_or_default());
                 allowed = now.saturating_add(asked);
                 due = allowed.max(now.saturating_add(if is_there { PAUSE } else { Duration::ZERO }));

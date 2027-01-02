@@ -657,6 +657,24 @@ def test_announcements_of_blocked_servers_are_refused(net: Any) -> None:
     assert network.sent == []
 
 
+def test_a_server_blocked_since_its_announcement_is_not_asked(net: Any) -> None:
+    _, hs2, network, _ = net
+    assert announce(hs2, announcement())[0] == 200
+    resolve(hs2.governance.blocked.put(HERE, None, 1))
+    network.settle()
+    assert network.sent == []
+
+
+def test_announcements_are_limited_per_address_whatever_they_say(
+    net: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, hs2, _, _ = net
+    monkeypatch.setattr(handover, "INBOUND_LIMIT", Limit(per_second=1.0, burst=3))
+    wrong = announcement(pickup_token="short")
+    assert [announce(hs2, wrong)[0] for _ in range(4)] == [400, 400, 400, 429]
+    assert announce(hs2, wrong, "203.0.113.66")[0] == 400
+
+
 def test_a_report_already_here_is_not_fetched_again(net: Any) -> None:
     hs1, hs2, network, _ = net
     report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
