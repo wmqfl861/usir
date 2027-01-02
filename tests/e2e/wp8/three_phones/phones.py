@@ -9,12 +9,15 @@ own, which does what it is told and can be killed at any moment.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
+
+from lines import Line
 
 #: How long a phone may take for one thing, in seconds. Most take milliseconds; what goes
 #: to a server that cannot be reached gives up after half a minute.
@@ -59,9 +62,19 @@ class Answer:
 class Phone:
     """One phone, whose account and messages stay in `home` when it is killed."""
 
-    def __init__(self, program: Path, library: Path, home: Path, name: str, server: str) -> None:
+    def __init__(
+        self,
+        program: Path,
+        library: Path,
+        home: Path,
+        name: str,
+        server: str,
+        line: Line | None = None,
+    ) -> None:
         self.name = name
         self.server = server
+        #: What it reaches the servers over, if that can be bad.
+        self.line = line
         self.home = home / name
         self.home.mkdir(parents=True, exist_ok=True)
         #: Where the app puts the copies of what the user sends.
@@ -100,7 +113,11 @@ class Phone:
         self.starts += 1
         with self._stderr.open("ab") as stderr:
             self._process = subprocess.Popen(
-                self._command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr
+                self._command,
+                env=os.environ | (self.line.environment if self.line else {}),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=stderr,
             )
         opened = Answer(f"{self.name} opens the app")
         self._waiting = {0: opened}

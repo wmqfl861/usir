@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from lines import Line
 from phones import CoreError, Phone, eventually
 
 #: The mail of both servers ends up here (Mailpit).
@@ -49,11 +50,14 @@ class World:
     `home`, for as many walks as there are.
     """
 
-    def __init__(self, program: Path, library: Path, home: Path) -> None:
+    def __init__(
+        self, program: Path, library: Path, home: Path, *, has_lines: bool = False
+    ) -> None:
         servers = {"ada": "hs1.usir.test", "ben": "hs2.usir.test", "cleo": "hs1.usir.test"}
         self.home = home
         self.phones = {
-            name: Phone(program, library, home, name, server) for name, server in servers.items()
+            name: Phone(program, library, home, name, server, Line() if has_lines else None)
+            for name, server in servers.items()
         }
         self.places: dict[str, Place] = {}
         #: The accounts, by who has them.
@@ -97,7 +101,7 @@ class World:
     # Everything here is what the user does in the app, too.
 
     def _make(self) -> dict[str, Any]:
-        users = {phone.name: self._sign_up(phone) for phone in self.phones.values()}
+        users = {phone.name: sign_up(phone) for phone in self.phones.values()}
         ada, *others = self.phones.values()
         communities = {}
         for kind, mode in (("open", "open"), ("closed", "approval")):
@@ -132,13 +136,14 @@ class World:
             )
         return {"communities": communities, "chats": chats}
 
-    @staticmethod
-    def _sign_up(phone: Phone) -> str:
-        address = f"{phone.name}-{time.time_ns()}@example.org"
-        phone.call("code", server=phone.server, address=address)
-        phone.call("log in", code=eventually("the mail with the code", lambda: _code(address)))
-        eventually("the login", lambda: is_connected(phone))
-        return phone.call("state")["user"]
+
+def sign_up(phone: Phone) -> str:
+    """Somebody new gets an account on the server of their phone. Gives their user ID."""
+    address = f"{phone.name}-{time.time_ns()}@example.org"
+    phone.call("code", server=phone.server, address=address)
+    phone.call("log in", code=eventually("the mail with the code", lambda: _code(address)))
+    eventually("the login", lambda: is_connected(phone))
+    return phone.call("state")["user"]
 
 
 def is_connected(phone: Phone) -> bool:

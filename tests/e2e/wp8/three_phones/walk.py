@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pictures
+from lines import Line
 from phones import Answer, CoreError, Killed, Phone, eventually
 from world import Place, World, community_of, is_connected, is_in
 
@@ -57,6 +58,14 @@ IN = {
     "approve": "approves {} for",
     "unban": "lifts the ban of {} from",
     "change": "lets {} write in",
+}
+#: What becomes of the line of a phone, without any sign of it from the phone's system.
+LINES: dict[str, Callable[[Line, random.Random], None]] = {
+    "is slow": lambda it, by: it.is_slow(by.choice([5_000, 30_000, 150_000]), by.uniform(0, 1)),
+    "is silent for a while": lambda it, by: it.is_silent(by.uniform(2, 40)),
+    "breaks all connections": lambda it, _: it.cuts_all(),
+    "loses all connections": lambda it, _: it.loses_all(),
+    "is good": lambda it, _: it.is_good(),
 }
 #: The items that are no messages with something in them.
 EMPTY = ("note", "recalled")
@@ -140,6 +149,9 @@ class Walk:
             self._put_out: 4,
             self._let_in: 9,
         }
+        has_lines = all(phone.line for phone in world.phones.values())
+        if has_lines and self.random.random() < 0.5:
+            self._steps[self._change_the_line] = 10
 
     def say(self, *words: Any) -> None:
         self.log.append(f"{time.monotonic() - self._began:6.1f} {' '.join(map(str, words))}")
@@ -168,6 +180,7 @@ class Walk:
 
     def _begin(self) -> None:
         # Another walk may have broken off.
+        self._have_good_lines()
         everybody = itertools.product(self.world.communities.values(), ("ben", "cleo"))
         self._let_everybody_in(list(everybody))
         for place in self._places():
@@ -460,6 +473,16 @@ class Walk:
         kind = self.random.choice(["wifi", "cellular"]) if phone.online else "none"
         self._do(phone, f"has the network {kind}", "network", kind=kind)
 
+    def _change_the_line(self, phone: Phone) -> None:
+        how = self.random.choice([*LINES, "is good"])
+        self.say(f"the line of {phone.name} {how}")
+        LINES[how](phone.line, self.random)
+
+    def _have_good_lines(self) -> None:
+        for phone in self.world.phones.values():
+            if phone.line:
+                phone.line.is_good()
+
     def _kill(self, phone: Phone) -> None:
         self.say(phone.name, "is killed")
         phone.kill()
@@ -709,6 +732,7 @@ class Walk:
 
     def _end(self) -> None:
         self.say("everybody comes back")
+        self._have_good_lines()
         for phone in self.world.phones.values():
             if not phone.runs:
                 phone.start()
