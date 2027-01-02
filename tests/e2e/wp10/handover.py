@@ -502,7 +502,11 @@ st, res = req(
         "pickup_token": secrets.token_urlsafe(32)[:43],
     },
 )
-check("the directory answers a forged announcement at once", (st, res) == (202, {"v": 1}), "")
+check(
+    "the directory answers a forged announcement at once",
+    (st, res) == (202, {"v": 1, "known": False}),
+    got(st, res),
+)
 time.sleep(3)
 check(
     "and keeps nothing of it",
