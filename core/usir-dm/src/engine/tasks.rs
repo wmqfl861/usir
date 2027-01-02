@@ -94,9 +94,16 @@ pub(super) enum Task {
 }
 
 impl Task {
-    /// Whether it can be stopped in the middle ([`Tasks::cancel`]).
     fn is_upload(&self) -> bool {
         matches!(self, Self::Upload(..))
+    }
+
+    /// Whether a run of it ends in the middle when nobody wants it any more
+    /// ([`Tasks::cancel`]): an upload, which would go on for long, and a
+    /// request, which would reach the peer behind the next one and push that
+    /// one aside.
+    fn can_stop(&self) -> bool {
+        matches!(self, Self::Upload(..) | Self::SendRequest(_))
     }
 
     fn is_fetch(&self) -> bool {
@@ -245,7 +252,7 @@ impl Tasks {
     /// What the task needs is there now, or it is for something else now: if
     /// there is such a task, it is due at `now` as if it had never failed,
     /// but not before the time the server asked to wait for. A run under way
-    /// counts no more, and an upload ends.
+    /// counts no more, and ends if it can stop.
     pub fn start_over(&mut self, task: &Task, now: Timestamp) {
         if let Some(entry) = self.entries.get_mut(task) {
             let not_before = entry.not_before;
@@ -257,7 +264,7 @@ impl Tasks {
     }
 
     /// Forgets the task. When it runs now, that run is told apart from a
-    /// later one of the same task; an upload ends with this.
+    /// later one of the same task; one that can stop ends with this.
     pub fn cancel(&mut self, task: &Task) {
         self.entries.remove(task);
     }
@@ -324,7 +331,7 @@ impl Tasks {
         run: &Run,
         step: BoxFuture<'static, Outcome<Finding>>,
     ) -> BoxFuture<'static, Outcome<Finding>> {
-        let Some(entry) = self.current(run).filter(|_| run.task.is_upload()) else {
+        let Some(entry) = self.current(run).filter(|_| run.task.can_stop()) else {
             return step;
         };
         let (stopper, goes_on) = Stopper::new(step);
