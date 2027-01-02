@@ -475,10 +475,10 @@ impl FakeServer {
         self.matrix.lose_answer_after(answered);
     }
 
-    /// Test control: once it has answered as many more of these requests, the
+    /// Test control: once as many more of these requests have got to it, the
     /// server cannot be reached until [`Self::set_reachable`] says so.
-    pub fn set_unreachable_after(&self, answered: NonZeroU32) {
-        self.matrix.set_unreachable_after(answered);
+    pub fn set_unreachable_after(&self, requests: NonZeroU32) {
+        self.matrix.set_unreachable_after(requests);
     }
 
     /// Test control: while it is `slow`, a takeover that is completed is over

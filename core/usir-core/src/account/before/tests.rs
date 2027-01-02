@@ -280,11 +280,12 @@ async fn who_is_alone_need_not_wait_for_the_end_of_the_takeover() {
         let (phone, mut account, old) = to_log_in_again(&world).await;
         let server = world.server.clone();
         phone.set_hook(move |step| {
-            // The first answer is the list of the devices.
-            match step {
-                "have logged in" if is_heard => server.lose_answer_after(1),
-                "have logged in" => server.set_unreachable_after(NonZeroU32::MIN),
-                _ => {}
+            if step == "have logged in" {
+                // The first answer is the list of the devices. The phone asks
+                // again as soon as it is logged in.
+                server.lose_answer_after(1);
+                let requests = if is_heard { 2 } else { 1 };
+                server.set_unreachable_after(NonZeroU32::new(requests).unwrap());
             }
             Then::GoOn
         });

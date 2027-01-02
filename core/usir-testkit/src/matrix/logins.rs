@@ -40,7 +40,7 @@ pub(super) struct Network {
     wrong_date: bool,
     /// How many requests get their answer before one does not.
     lose_answer_after: Option<u32>,
-    /// How many get theirs before the server is gone.
+    /// How many get to the server before it is gone.
     down_after: Option<u32>,
     pub(super) slow_to_log_in: bool,
     /// How many requests have gone to the server, whether it was there or not.
@@ -66,15 +66,15 @@ impl Network {
     /// The server's answer comes back, if the way is still there.
     pub(super) fn bring_answer(&mut self) -> Result<()> {
         self.is_there()?;
+        self.down_after = self.down_after.map(|left| left - 1);
+        if self.down_after == Some(0) {
+            (self.down, self.down_after) = (true, None);
+        }
         let left = self.lose_answer_after.take();
         if left == Some(0) {
             return Err(UsirError::network("the answer was lost"));
         }
         self.lose_answer_after = left.map(|left| left - 1);
-        self.down_after = self.down_after.map(|left| left - 1);
-        if self.down_after == Some(0) {
-            (self.down, self.down_after) = (true, None);
-        }
         Ok(())
     }
 }
@@ -233,8 +233,8 @@ impl FakeMatrix {
     }
 
     /// See [`crate::server_api::FakeServer::set_unreachable_after`].
-    pub(crate) fn set_unreachable_after(&self, answered: NonZeroU32) {
-        self.lock().network.down_after = Some(answered.get());
+    pub(crate) fn set_unreachable_after(&self, requests: NonZeroU32) {
+        self.lock().network.down_after = Some(requests.get());
     }
 
     /// The device that `access_token` belongs to.
