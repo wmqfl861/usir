@@ -134,7 +134,12 @@ Future<void> scrollTo(WidgetTester tester, Finder finder) async {
   final page = find.byType(Scrollable).first;
   tester.state<ScrollableState>(page).position.jumpTo(0);
   await tester.pump();
-  await tester.scrollUntilVisible(finder, 200, scrollable: page);
+  try {
+    await tester.scrollUntilVisible(finder, 200, scrollable: page);
+  } on StateError {
+    if (finder.evaluate().isEmpty) _failFor(tester, finder);
+    rethrow;
+  }
 }
 
 /// Types [text] into the field that [finder] finds, once it is there and its
@@ -151,6 +156,9 @@ Future<void> typeWhenFound(
   await tester.enterText(finder, text);
   await tester.pump();
 }
+
+/// Whether the test runs on a phone, with the core library of the app's package.
+final onPhone = Platform.isAndroid || Platform.isIOS;
 
 /// Loads the core library built for this machine. The bindings would look
 /// in rust/target/release/, so the path is given explicitly:

@@ -29,9 +29,11 @@
 #            packages: how the phone tells of messages while the app is open,
 #            in the background and not running (tests/e2e/wp9/ios_notice.sh),
 #            what a phone keeps of the app that is gone (ios_storage.sh there),
-#            the package for simulators, an unsigned archive with a check of
-#            what it has and asks for (app/ios/check_release.py), and the
-#            license check of its Swift packages. GitHub is short of these
+#            the app with real servers, which run as programs of the same
+#            machine (ios_server.sh there), the package for simulators, an
+#            unsigned archive with a check of what it has and asks for
+#            (app/ios/check_release.py), and the license check of its Swift
+#            packages. GitHub is short of these
 #            machines at times and gives a job up that has waited 15 minutes
 #            for one; ios-again then does the same steps
 #   report   opens the issues: one for a commit that fails, and one for a
@@ -323,7 +325,7 @@ jobs:
     # With Xcode 26: Apple takes no app built with an older one
     # (https://developer.apple.com/news/upcoming-requirements?id=07242025a).
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps: &ios_steps
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
@@ -413,9 +415,29 @@ jobs:
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           tests/e2e/wp9/ios_storage.sh "$SIMULATOR"
+      # The app with real servers. These are programs of the Mac, which runs no containers here.
+      - uses: actions/setup-python@v6
+        if: env.PACKAGES == 'true'
+        with:
+          python-version: "3.13"
+      - name: what the servers need
+        if: env.PACKAGES == 'true'
+        timeout-minutes: 15
+        run: |
+          programs() { HOMEBREW_NO_AUTO_UPDATE=1 brew install caddy coturn mailpit postgresql@18; }
+          # A download breaks off once in a while.
+          programs || programs || programs
+          echo "$(brew --prefix postgresql@18)/bin" >> "$GITHUB_PATH"
+          pip install -r server/synapse-modules/requirements-dev.txt
+      - name: the app on a real server
+        if: env.PACKAGES == 'true'
+        timeout-minutes: 60
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          tests/e2e/wp9/ios_server.sh "$SIMULATOR" "$RUNNER_TEMP/server.log"
       - name: test logs
         if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/system.log"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/system.log" "$RUNNER_TEMP"/server.log*
       - name: simulator log
         if: (failure() || cancelled()) && env.SIMULATOR != ''
         run: |
@@ -438,6 +460,7 @@ jobs:
             ${{ runner.temp }}/selfcheck.log
             ${{ runner.temp }}/smoke.log
             ${{ runner.temp }}/system.log
+            ${{ runner.temp }}/server.log*
             ${{ runner.temp }}/simulator.log
           if-no-files-found: ignore
           retention-days: 7
@@ -505,7 +528,7 @@ jobs:
     # not list it (seen in run 51056809203).
     if: always() && needs.ios.result == 'abandoned'
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps: *ios_steps
 
   report:
