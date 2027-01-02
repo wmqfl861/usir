@@ -118,6 +118,56 @@ async fn a_message_opens_when_its_key_comes() {
     assert_eq!((&now[0].id, now[0].timestamp), (&before[0].id, before[0].timestamp));
 }
 
+/// Whoever lets the account in again hands the keys over with the invitation:
+/// the phone has them before a sync says that the account is there. If much was
+/// said since, the sync does not even say how it came in.
+#[tokio::test]
+async fn what_waits_for_its_key_opens_when_the_account_comes_back() {
+    for (was_closed, said_since) in [(false, 1), (true, 1), (false, 12), (true, 12)] {
+        let community = Community::new(true).await;
+        let (mut alice, bob) = (community.member("alice").await, community.member("bob").await);
+        bob.says("one").await;
+        alice.sync().await;
+        // From when she is out of the community on nobody gives her a key, and
+        // a moment later she is out of the channel, too.
+        alice.matrix.leave(&community.space).await.unwrap();
+        bob.sync().await;
+        bob.says("two").await;
+        alice.matrix.leave(&community.room).await.unwrap();
+        alice.sync().await;
+        bob.says("three").await;
+        assert_eq!(alice.stands().await.0, ["one", "KeyMissing"]);
+
+        if was_closed {
+            alice = community.reopen(alice).await;
+        }
+        let mut keys = alice.matrix.room_keys();
+        community.server.force_join(&community.space, &alice.me).unwrap();
+        bob.sync().await;
+        let since = Timestamp::from_millis(0);
+        let invited = bob.matrix.invite_with_history(&community.room, &alice.me, since, None);
+        invited.await.unwrap();
+        alice.sync().await;
+        alice.matrix.join(&community.room).await.unwrap();
+        alice.opens(&mut keys).await;
+        bob.sync().await;
+        let later: Vec<_> = (0..said_since).map(|at| format!("later {at}")).collect();
+        for body in &later {
+            bob.says(body).await;
+        }
+        alice.sync().await;
+        if said_since == 1 {
+            // Without anything else from the server.
+            assert_eq!(alice.stands().await.0[..2], ["one", "two, HandedOver"], "{was_closed}");
+        }
+        alice.fills(&alice.gap_after("one").await).await;
+        let mut all = vec!["one", "two, HandedOver", "three, HandedOver"];
+        all.extend(later.iter().map(String::as_str));
+        assert_eq!(alice.stands().await.0, all, "{was_closed}");
+        assert_eq!(alice.waits().await, 0);
+    }
+}
+
 #[tokio::test]
 async fn it_turns_out_later_whose_a_message_is() {
     let community = Community::new(true).await;
