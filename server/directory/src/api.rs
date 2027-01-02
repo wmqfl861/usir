@@ -441,7 +441,8 @@ async fn submit(
     let wait = Duration::from_millis(state.server.submit_wait_ms);
     match tokio::time::timeout(wait, pull).await {
         Ok(Ok(Ok(processed))) => match processed.answer() {
-            Ok(result) => {
+            Ok(None) => {}
+            Ok(Some(result)) => {
                 let body = Json(json!({"v": 1, "result": result}));
                 return Ok((StatusCode::ACCEPTED, body).into_response());
             }
