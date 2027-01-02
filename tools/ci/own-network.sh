@@ -47,6 +47,11 @@ sudo iptables -t nat -A POSTROUTING -s "$INSIDE" ! -o usir0 -j MASQUERADE
 sudo iptables -A FORWARD -i usir0 -j ACCEPT
 sudo iptables -A FORWARD -o usir0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 
+# install.sh has the machine send with BBR. The machine's own network may always choose it,
+# any other only what the machine allows.
+sudo modprobe tcp_bbr
+sudo sysctl -qw net.ipv4.tcp_allowed_congestion_control="reno cubic bbr"
+
 # Names. The resolvers in /etc/resolv.conf are on the runner's loopback addresses.
 # The namespace has a loopback of its own, where none of them answers, so it goes
 # on to the next in the file: the one that systemd-resolved asks itself. For the
