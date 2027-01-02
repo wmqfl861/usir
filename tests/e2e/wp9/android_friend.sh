@@ -128,7 +128,7 @@ open_link "$community"
 tap 'Go on'
 await Birds
 tap_below Join
-until_true 60 shows_line 'Anyone can join; not encrypted' || fail 'not in the community'
+until_true 60 shows_line 'About this community' || fail 'not in the community'
 open_link "$person"
 tap 'Go on'
 tap_below 'Start a private chat'

@@ -101,6 +101,46 @@ Future<Duration> recordUntil(
   return length;
 }
 
+/// A connection that the app has with itself, from one address of the phone to
+/// another one.
+class OwnConnection {
+  OwnConnection._(Socket here, this._there) {
+    void end([Object? _]) {
+      if (!isOver) _end.complete();
+    }
+
+    here.listen(
+      (bytes) => _heard.value += bytes.length,
+      onError: end,
+      onDone: end,
+    );
+    addTearDown(here.destroy);
+    addTearDown(_there.destroy);
+  }
+
+  static Future<OwnConnection> between(String from, String to) async {
+    final server = await ServerSocket.bind(to, 0);
+    final there = server.first;
+    final here = await Socket.connect(to, server.port, sourceAddress: from);
+    return OwnConnection._(here, await there);
+  }
+
+  final Socket _there;
+  final _heard = ValueNotifier(0);
+  final _end = Completer<void>();
+
+  bool get isOver => _end.isCompleted;
+
+  /// Somebody has ended it by now, or does so at once.
+  Future<void> ends() => _end.future.timeout(const Duration(seconds: 10));
+
+  Future<void> works() async {
+    final before = _heard.value;
+    _there.add([1]);
+    await until(_heard, (heard) => heard > before);
+  }
+}
+
 Future<void> wait(int milliseconds) =>
     Future<void>.delayed(Duration(milliseconds: milliseconds));
 
