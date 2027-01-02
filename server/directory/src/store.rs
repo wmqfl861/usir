@@ -27,6 +27,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (4, include_str!("../migrations/0004_limits.sql")),
     (5, include_str!("../migrations/0005_reasons.sql")),
     (6, include_str!("../migrations/0006_told.sql")),
+    (7, include_str!("../migrations/0007_pulls.sql")),
 ];
 
 /// Advisory lock key that serialises migrations between processes.
@@ -35,6 +36,8 @@ const MIGRATION_LOCK: i64 = 0x7573_6972_6469_7231; // "usirdir1"
 /// until it is written, a change of the list takes it alone. So nothing that was
 /// checked against the old list appears after the change has gone through the entries.
 const REFUSED_LOCK: i64 = 0x7573_6972_6469_7232; // "usirdir2"
+/// The same for the keywords.
+const KEYWORDS_LOCK: i64 = 0x7573_6972_6469_7233; // "usirdir3"
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -116,18 +119,25 @@ macro_rules! entry_columns {
     };
 }
 
+/// Columns read into a [`Claimed`].
+macro_rules! claimed_columns {
+    () => {
+        "server_name, space_id, status, attempts, unreachable_since_ts, approved_hash, \
+         last_ok_ts, latest_pull"
+    };
+}
+
 /// Claims fetches that are due and `$which`.
 macro_rules! claim_due {
     ($which:literal) => {
         concat!(
-            "UPDATE entries SET next_fetch_ts = $1 + $2 \
+            "UPDATE entries SET next_fetch_ts = $1 + $2, latest_pull = nextval('pull_numbers') \
              WHERE (server_name, space_id) IN ( \
                  SELECT server_name, space_id FROM entries \
                  WHERE next_fetch_ts IS NOT NULL AND next_fetch_ts <= $1 AND ",
             $which,
-            " LIMIT $3 FOR UPDATE SKIP LOCKED) \
-             RETURNING server_name, space_id, status, attempts, unreachable_since_ts, \
-                 approved_hash, last_ok_ts"
+            " LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING ",
+            claimed_columns!()
         )
     };
 }
@@ -160,15 +170,6 @@ macro_rules! decision {
 
 /// The entry of the log for a decision that changes nothing but the note.
 const NOTE: &str = "listing.note";
-
-/// Condition of the updates that write the result of a pull: communities that
-/// an operator removed, or whose server was refused, while the pull ran are
-/// left alone.
-macro_rules! fetch_guard {
-    () => {
-        "server_name = $1 AND space_id = $2 AND status NOT IN ('removed', 'rejected_server')"
-    };
-}
 
 fn entry_from_row(row: &PgRow) -> Result<Entry, sqlx::Error> {
     let status: String = row.try_get("status")?;
@@ -318,6 +319,8 @@ pub struct Claimed {
     /// The community was listed at some point, so the entry is kept (with
     /// its operator decisions) instead of being forgotten.
     pub ever_listed: bool,
+    /// The number of the latest pull that was asked for. Of a claimed one it is its own.
+    pub pull: i64,
 }
 
 fn claimed_from_row(row: &PgRow) -> Result<Claimed, sqlx::Error> {
@@ -331,7 +334,21 @@ fn claimed_from_row(row: &PgRow) -> Result<Claimed, sqlx::Error> {
         unreachable_since_ts: row.try_get("unreachable_since_ts")?,
         approved_hash: row.try_get("approved_hash")?,
         ever_listed: last_ok_ts.is_some(),
+        pull: row.try_get("latest_pull")?,
     })
+}
+
+/// A pull that came in: what its result is decided on. Nobody changes the entry or the
+/// keywords until the result is written.
+pub struct Arrival {
+    tx: Transaction<'static, Postgres>,
+    /// The entry as it is now: another pull or an operator may have changed it since this
+    /// one began.
+    pub entry: Claimed,
+    pub keywords: Vec<String>,
+    /// The number of this pull.
+    pull: i64,
+    next_fetch_ts: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -474,9 +491,11 @@ impl Store {
                 if pending >= pending_limit {
                     return Ok(SubmitResult::TooManyPending);
                 }
+                // What pulls find out that are older than the entry is not for it.
                 sqlx::query(
                     "INSERT INTO entries (server_name, space_id, status, submitted_ts, status_ts, \
-                     next_fetch_ts) VALUES ($1, $2, 'pending', $3, $3, $3)",
+                     next_fetch_ts, shown_pull) \
+                     VALUES ($1, $2, 'pending', $3, $3, $3, nextval('pull_numbers'))",
                 )
                 .bind(server_name)
                 .bind(space_id)
@@ -485,24 +504,23 @@ impl Store {
                 .await?;
             }
         }
-        let Some(lease_ms) = lease_ms else {
-            tx.commit().await?;
-            return Ok(SubmitResult::Queued);
-        };
-        let row = sqlx::query(
-            "UPDATE entries SET next_fetch_ts = $3 + $4 WHERE server_name = $1 AND space_id = $2 \
-             RETURNING server_name, space_id, status, attempts, unreachable_since_ts, approved_hash, \
-                 last_ok_ts",
-        )
+        let row = sqlx::query(concat!(
+            "UPDATE entries SET next_fetch_ts = COALESCE($3, next_fetch_ts), \
+             latest_pull = nextval('pull_numbers') \
+             WHERE server_name = $1 AND space_id = $2 RETURNING ",
+            claimed_columns!()
+        ))
         .bind(server_name)
         .bind(space_id)
-        .bind(now)
-        .bind(lease_ms)
+        .bind(lease_ms.map(|lease_ms| now + lease_ms))
         .fetch_one(&mut *tx)
         .await?;
         let claimed = claimed_from_row(&row)?;
         tx.commit().await?;
-        Ok(SubmitResult::Claimed(claimed))
+        Ok(match lease_ms {
+            Some(_) => SubmitResult::Claimed(claimed),
+            None => SubmitResult::Queued,
+        })
     }
 
     /// Claims up to `limit` due fetches of one group, the longest due first. A claim
@@ -560,102 +578,37 @@ impl Store {
         Ok(())
     }
 
-    /// Writes the result of a pull. Communities that an operator removed, or
-    /// whose server was refused, while the pull ran are left alone.
-    pub async fn apply(
-        &self,
-        server_name: &str,
-        space_id: &str,
-        now: i64,
-        update: FetchUpdate,
-    ) -> Result<(), sqlx::Error> {
-        match update {
-            FetchUpdate::Good {
-                card,
-                status,
-                review_reason,
-                next_fetch_ts,
-            } => {
-                let (tokens, name_tokens) = card_tokens(&card);
-                let hash = content_hash(&card);
-                sqlx::query(concat!(
-                    "UPDATE entries SET status = $3, card = $4, tokens = $5, name_tokens = $6, \
-                     member_count = $7, updated_ts = $8, content_hash = $9, review_reason = $10, \
-                     last_error = NULL, last_ok_ts = $11, next_fetch_ts = $12, attempts = 0, \
-                     unreachable_since_ts = NULL, \
-                     status_ts = CASE WHEN status = $3 THEN status_ts ELSE $11 END WHERE ",
-                    fetch_guard!()
-                ))
-                .bind(server_name)
-                .bind(space_id)
-                .bind(status.as_str())
-                .bind(Json(&card))
-                .bind(&tokens)
-                .bind(&name_tokens)
-                .bind(card.member_count)
-                .bind(card.updated_ts)
-                .bind(&hash)
-                .bind(review_reason)
-                .bind(now)
-                .bind(next_fetch_ts)
-                .execute(&self.pool)
-                .await?;
-            }
-            FetchUpdate::Delist { reason } => {
-                sqlx::query(concat!(
-                    "UPDATE entries SET status = 'delisted', status_ts = $3, last_error = $4, \
-                     next_fetch_ts = NULL, tokens = '{}', name_tokens = '{}', attempts = 0, \
-                     unreachable_since_ts = NULL WHERE ",
-                    fetch_guard!()
-                ))
-                .bind(server_name)
-                .bind(space_id)
-                .bind(now)
-                .bind(reason)
-                .execute(&self.pool)
-                .await?;
-            }
-            FetchUpdate::Drop => {
-                sqlx::query(concat!(
-                    "DELETE FROM entries WHERE ",
-                    fetch_guard!(),
-                    " AND status = 'pending'"
-                ))
-                .bind(server_name)
-                .bind(space_id)
-                .execute(&self.pool)
-                .await?;
-            }
-            FetchUpdate::Unreachable {
-                status,
-                attempts,
-                unreachable_since_ts,
-                next_fetch_ts,
-                reason,
-            } => {
-                let delisting = status == Status::Unreachable;
-                sqlx::query(concat!(
-                    "UPDATE entries SET status = $3, attempts = $4, unreachable_since_ts = $5, \
-                     next_fetch_ts = $6, last_error = $7, \
-                     status_ts = CASE WHEN status = $3 THEN status_ts ELSE $8 END, \
-                     tokens = CASE WHEN $9 THEN '{}'::text[] ELSE tokens END, \
-                     name_tokens = CASE WHEN $9 THEN '{}'::text[] ELSE name_tokens END WHERE ",
-                    fetch_guard!()
-                ))
-                .bind(server_name)
-                .bind(space_id)
-                .bind(status.as_str())
-                .bind(attempts)
-                .bind(unreachable_since_ts)
-                .bind(next_fetch_ts)
-                .bind(reason)
-                .bind(now)
-                .bind(delisting)
-                .execute(&self.pool)
-                .await?;
-            }
-        }
-        Ok(())
+    /// A pull has come in. None when it is too late: one that began later has brought an
+    /// answer already, an operator removed the community or refused its server meanwhile,
+    /// or the entry is gone.
+    pub async fn arrive(&self, claimed: &Claimed) -> Result<Option<Arrival>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+            .bind(KEYWORDS_LOCK)
+            .execute(&mut *tx)
+            .await?;
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            claimed_columns!(),
+            ", next_fetch_ts FROM entries \
+             WHERE server_name = $1 AND space_id = $2 AND shown_pull < $3 \
+             AND status NOT IN ('removed', 'rejected_server') FOR UPDATE"
+        ))
+        .bind(&claimed.server_name)
+        .bind(&claimed.space_id)
+        .bind(claimed.pull)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        Ok(Some(Arrival {
+            entry: claimed_from_row(&row)?,
+            keywords: keywords(&mut tx).await?,
+            tx,
+            pull: claimed.pull,
+            next_fetch_ts: row.try_get("next_fetch_ts")?,
+        }))
     }
 
     pub async fn entry(
@@ -946,9 +899,7 @@ impl Store {
     }
 
     pub async fn keywords(&self) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar("SELECT keyword FROM keywords ORDER BY keyword")
-            .fetch_all(&self.pool)
-            .await
+        keywords(&mut *self.pool.acquire().await?).await
     }
 
     /// Replaces the keywords. Listed communities that now match one move to
@@ -959,6 +910,10 @@ impl Store {
         by: Operator<'_>,
     ) -> Result<(), sqlx::Error> {
         let mut change = self.change(by).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(KEYWORDS_LOCK)
+            .execute(&mut *change.tx)
+            .await?;
         sqlx::query("DELETE FROM keywords")
             .execute(&mut *change.tx)
             .await?;
@@ -1041,7 +996,7 @@ impl Store {
         .await?;
         sqlx::query(
             "UPDATE entries SET status = 'pending', status_ts = $2, next_fetch_ts = $2, \
-             attempts = 0, unreachable_since_ts = NULL \
+             attempts = 0, unreachable_since_ts = NULL, latest_pull = nextval('pull_numbers') \
              WHERE status = 'rejected_server' AND NOT (server_name = ANY($1))",
         )
         .bind(&refused)
@@ -1122,7 +1077,7 @@ impl Store {
                 decision!(
                     "'pending'",
                     "told = NULL, heard_ts = NULL, next_fetch_ts = $3, attempts = 0, \
-                     unreachable_since_ts = NULL,"
+                     unreachable_since_ts = NULL, latest_pull = nextval('pull_numbers'),"
                 ),
             ),
             (true, _) => (NOTE, decision!("status", "")),
@@ -1217,6 +1172,123 @@ impl Store {
     }
 }
 
+impl Arrival {
+    /// Whether the community is to be pulled again since this pull began.
+    fn is_asked_again(&self) -> bool {
+        self.entry.pull != self.pull
+    }
+
+    /// When the next pull is due. One that was asked for meanwhile comes no later than it
+    /// would have.
+    fn next_fetch_ts(&self, next_fetch_ts: Option<i64>) -> Option<i64> {
+        let asked = self.next_fetch_ts.filter(|_| self.is_asked_again());
+        [asked, next_fetch_ts].into_iter().flatten().min()
+    }
+
+    /// Writes the result. The status of the entry from now on, or None once it is
+    /// forgotten.
+    pub async fn write(
+        mut self,
+        now: i64,
+        update: FetchUpdate,
+    ) -> Result<Option<Status>, sqlx::Error> {
+        let status = match update {
+            FetchUpdate::Good {
+                card,
+                status,
+                review_reason,
+                next_fetch_ts,
+            } => {
+                let (tokens, name_tokens) = card_tokens(&card);
+                let hash = content_hash(&card);
+                sqlx::query(
+                    "UPDATE entries SET status = $3, card = $4, tokens = $5, name_tokens = $6, \
+                     member_count = $7, updated_ts = $8, content_hash = $9, review_reason = $10, \
+                     last_error = NULL, last_ok_ts = $11, next_fetch_ts = $12, attempts = 0, \
+                     unreachable_since_ts = NULL, shown_pull = $13, \
+                     status_ts = CASE WHEN status = $3 THEN status_ts ELSE $11 END \
+                     WHERE server_name = $1 AND space_id = $2",
+                )
+                .bind(&self.entry.server_name)
+                .bind(&self.entry.space_id)
+                .bind(status.as_str())
+                .bind(Json(&card))
+                .bind(&tokens)
+                .bind(&name_tokens)
+                .bind(card.member_count)
+                .bind(card.updated_ts)
+                .bind(&hash)
+                .bind(review_reason)
+                .bind(now)
+                .bind(self.next_fetch_ts(Some(next_fetch_ts)))
+                .bind(self.pull)
+                .execute(&mut *self.tx)
+                .await?;
+                Some(status)
+            }
+            FetchUpdate::Delist { reason } => {
+                sqlx::query(
+                    "UPDATE entries SET status = 'delisted', status_ts = $3, last_error = $4, \
+                     next_fetch_ts = $5, tokens = '{}', name_tokens = '{}', attempts = 0, \
+                     unreachable_since_ts = NULL, shown_pull = $6 \
+                     WHERE server_name = $1 AND space_id = $2",
+                )
+                .bind(&self.entry.server_name)
+                .bind(&self.entry.space_id)
+                .bind(now)
+                .bind(reason)
+                .bind(self.next_fetch_ts(None))
+                .bind(self.pull)
+                .execute(&mut *self.tx)
+                .await?;
+                Some(Status::Delisted)
+            }
+            // The next one may still find it listed.
+            FetchUpdate::Drop if self.is_asked_again() => Some(self.entry.status),
+            FetchUpdate::Drop => {
+                sqlx::query("DELETE FROM entries WHERE server_name = $1 AND space_id = $2")
+                    .bind(&self.entry.server_name)
+                    .bind(&self.entry.space_id)
+                    .execute(&mut *self.tx)
+                    .await?;
+                None
+            }
+            // Says nothing about the listing, so an older answer than this still counts.
+            FetchUpdate::Unreachable {
+                status,
+                attempts,
+                unreachable_since_ts,
+                next_fetch_ts,
+                reason,
+            } => {
+                let delisting = status == Status::Unreachable;
+                sqlx::query(
+                    "UPDATE entries SET status = $3, attempts = $4, unreachable_since_ts = $5, \
+                     next_fetch_ts = $6, last_error = $7, \
+                     status_ts = CASE WHEN status = $3 THEN status_ts ELSE $8 END, \
+                     tokens = CASE WHEN $9 THEN '{}'::text[] ELSE tokens END, \
+                     name_tokens = CASE WHEN $9 THEN '{}'::text[] ELSE name_tokens END \
+                     WHERE server_name = $1 AND space_id = $2",
+                )
+                .bind(&self.entry.server_name)
+                .bind(&self.entry.space_id)
+                .bind(status.as_str())
+                .bind(attempts)
+                .bind(unreachable_since_ts)
+                .bind(self.next_fetch_ts(next_fetch_ts))
+                .bind(reason)
+                .bind(now)
+                .bind(delisting)
+                .execute(&mut *self.tx)
+                .await?;
+                Some(status)
+            }
+        };
+        self.tx.commit().await?;
+        Ok(status)
+    }
+}
+
 /// Whether an entry of the list refuses this server.
 async fn refused(connection: &mut PgConnection, server_name: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM rejected_servers WHERE entry = ANY($1))")
@@ -1273,6 +1345,12 @@ impl Change<'_> {
         }
         Ok(())
     }
+}
+
+async fn keywords(connection: &mut PgConnection) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT keyword FROM keywords ORDER BY keyword")
+        .fetch_all(connection)
+        .await
 }
 
 /// Moves listed communities that match a keyword to review.

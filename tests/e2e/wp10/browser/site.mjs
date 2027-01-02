@@ -50,6 +50,7 @@ const SECRETS = [USER, KEY, CURRENT, SPACE.slice(1), STATE, TOKEN];
 // What the deletion page gets back from Google or Apple, in the same shape.
 const REAUTH_ID = "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA";
 const ID_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJkZWxldGUifQ.ZGVsZXRlLXNpZ25hdHVyZQ";
+const LONG_ID = `@u7piaemik4wvnvybm:${"longname".repeat(7)}.usir.test`;
 /** The official server of the default build (web/site/tools/config.ts). */
 const API = `https://${OFFICIAL_SERVER_NAME}`;
 
@@ -356,6 +357,32 @@ try {
       toApi.length === 1,
   );
   await page.unroute(`${API}/**`);
+
+  // To the end, on a small phone and with a long account ID.
+  const small = await browser.newContext({
+    locale: "zh-CN",
+    viewport: { width: 320, height: 640 },
+  });
+  const onSmall = await small.newPage();
+  await onSmall.route(`${API}/**`, async (route) => {
+    const verified = { credential: REAUTH_ID, user_id: LONG_ID, expires_ts: Date.now() + 300_000 };
+    await route.fulfill({
+      contentType: "application/json",
+      headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" },
+      body: JSON.stringify(route.request().url().endsWith("/verify") ? { v: 1, ...verified } : {}),
+    });
+  });
+  await onSmall.goto(`${BASE}/delete-account#state=${REAUTH_ID}&id_token=${ID_TOKEN}`);
+  const fits = () => onSmall.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  await onSmall.waitForSelector("#confirm-go", { state: "visible" });
+  const asked = (await onSmall.textContent("#account")) === LONG_ID && (await fits());
+  await onSmall.click("#confirm-go");
+  await onSmall.waitForSelector("#done", { state: "visible" });
+  check(
+    "/delete-account: names a long account ID before and after, and still fits a small phone",
+    asked && (await onSmall.textContent("#done-text")).includes(LONG_ID) && (await fits()),
+  );
+  await small.close();
 
   // Across all of the above.
   check(
