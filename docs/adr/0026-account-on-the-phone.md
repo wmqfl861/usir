@@ -57,8 +57,8 @@
 ### 数据坏了
 
 12. 存档打不开时，按 ADR 0014 一样也不动，状态是 `ArchiveUnavailable`，用户仍然看得到是哪个账号。文件坏了的，先请用户整理（ADR 0014 第 10 条）：读得出的都留下，登录照旧，模块自己记的东西丢了时才要重新登录一次（`LogInAgain`）。密钥身份的钥匙还在的，也可以用它重新登录，登录成功以后才删掉坏的存档。
-13. SDK 的数据库或者它的秘密坏了、丢了时，只有登录受影响，消息照常读得到。它有四个数据库，分两种：
-    - **状态、事件缓存、媒体这三个，里面只有同步带来的东西，服务器能再给一遍。** 坏了的，App 自己删掉它们，设备带着原来的密钥接着用，下一次同步从头开始（C2 `Devices::mend`）。用户什么也不用做，也不告诉用户。打开 App 时发现的当场就换；用着的时候，每次同步都因为它失败（`USIR_MATRIX_STORES_DAMAGED`），就停下这次登录，换好了再接着来（`Account::mend`，`core/usir-core/src/account/mending.rs`），10 分钟里最多一次：手机的存储一直坏下去的，换几次也没有用，从头同步又很费流量。
+13. SDK 的数据库或者它的秘密坏了、丢了时，只有登录受影响，消息照常读得到。它有三个数据库，分两种：
+    - **状态、媒体这两个，里面只有同步带来的东西，服务器能再给一遍。** 坏了的，App 自己删掉它们，设备带着原来的密钥接着用，下一次同步从头开始（C2 `Devices::mend`）。用户什么也不用做，也不告诉用户。打开 App 时发现的当场就换；用着的时候，每次同步都因为它失败（`USIR_MATRIX_STORES_DAMAGED`），就停下这次登录，换好了再接着来（`Account::mend`，`core/usir-core/src/account/mending.rs`），10 分钟里最多一次：手机的存储一直坏下去的，换几次也没有用，从头同步又很费流量。
     - **加密库里是这台设备的密钥，没有谁能再给一遍。** 它坏了，或者打开它的秘密丢了，用户重新登录一次（`LogInAgain`）。所以先把加密库整个读一遍（`PRAGMA quick_check`），一页不坏才去删那三个，不然什么也不动。删以前等到谁也没有开着它们：SDK 的客户端放下以后，连接在后台才关，最后关上的一个会照名字删掉旁边的 `-wal` 和 `-shm`，那时可能已经是新的了。也先收回 `sdk-version` 那个记号：App 重新打开以前来了推送，读推送的那一边不去碰这些数据库，通知里只是没有内容。这一条不写进 `account.json`，因为数据库可能只是一时打不开，下次启动会再试。
 
     从头开始的那次同步和新设备的第一次一样：每个房间给现在的状态和最后 10 条，存档里已经有的不会重复，中间缺的留一个缺口，用户翻到那里时再取。它不说谁的设备变了，所以这时把认识的人的设备全都重新问一遍（`look_at_all_devices`，`core/usir-matrix/src/client.rs`），不然对方在这期间换的新手机收不到密钥。已经收到、还没有存好的那些发给这台设备的消息，记在加密库里，还在。
@@ -106,14 +106,14 @@
 
 - 登录和退出的每一步，存取秘密、打开数据库、向服务器登录，之前和之后各断一次电：把那一刻的目录和秘密抄下来，重新打开。登录要么是原来的样子，要么已经成了，不成的能再登录一次，不会把自己当成另一台手机；退出以后，钥匙和不该留的目录都没有了。
 - 安全存储和数据库各在一处写不进，`account.json` 写不进，服务器的回答丢了，存档和设备的各种损坏，手机还没有解锁，每样一个用例。
-- 数据库坏了一页（第 13 条）：真的 SDK 数据库，把状态、事件缓存、媒体里的一页写成零，换好以后设备的密钥还是原来的，同步从头开始；加密库里坏了一页的，什么也没有删（`core/usir-matrix/tests/requests.rs` 的 `a_device_goes_on_without_its_damaged_stores`）。还有人开着的，等他关上才删（`core/usir-matrix/src/mend.rs` 的 `a_store_goes_when_nobody_has_it_open_any_more`）。整个 App 正聊着天时坏了，两边接着说，一条不丢、不重复，用户看到的状态没有变过；加密库也坏了的，请用户重新登录（`core/usir-core/src/online/tests/mending.rs`）。换过以后知道对方的新手机，在假的和真的服务器上跑同一条（`a_mended_device_goes_on`）。
+- 数据库坏了一页（第 13 条）：真的 SDK 数据库，把状态、媒体里的一页写成零，换好以后设备的密钥还是原来的，同步从头开始；加密库里坏了一页的，什么也没有删（`core/usir-matrix/tests/requests.rs` 的 `a_device_goes_on_without_its_damaged_stores`）。还有人开着的，等他关上才删（`core/usir-matrix/src/mend.rs` 的 `a_store_goes_when_nobody_has_it_open_any_more`）。整个 App 正聊着天时坏了，两边接着说，一条不丢、不重复，用户看到的状态没有变过；加密库也坏了的，请用户重新登录（`core/usir-core/src/online/tests/mending.rs`）。换过以后知道对方的新手机，在假的和真的服务器上跑同一条（`a_mended_device_goes_on`）。
 - 钥匙（`core/usir-core/src/account/key/tests.rs`、`login/key/tests.rs`）：凭钥匙登录的每一步各断一次电，重新打开以后，要么账号和钥匙都在，要么都不在；登录在各处失败，原来在等的留着，带来的不留；接管没有成，钥匙还在等，接着登录不用人机验证。
 - 注销账号（`core/usir-core/src/login/deletion/tests.rs`、`core/usir-core/src/online/tests.rs`）：回答丢了、服务器连不上，以后再问，或者由同步先听到，中间关过 App 的也一样；服务器拒绝的、过了五分钟还认得这台手机的、另一台手机正在接管的、要重新登录的，都不当成注销，消息还在。
 - 登录做到一半（`core/usir-core/src/login/kept/tests.rs`）：等验证码时、在 Google 和 Apple 那里时各关一次 App，再打开都接得上，几次的验证码都算数，回答可以是打开 App 的那个链接；关掉之前认过一个回答的，第二个不算；过期的、已经登录着账号的、退出登录以后的都不接着做，也不留在手机上；安全存储写不进、读不出、删不掉、内容坏了的，各一个用例。
 - 重新登录时接过以前的密钥：登录的每一步各断一次电，以前的登录一次也不少；别的手机正用着账号的、用过又退出的，设备被人移除的，用户退出、注销的，放弃接管的，各一个用例（`core/usir-core/src/account/before/tests.rs`）；接到一半断网、关掉 App，能从头再来（`core/usir-security/src/provider/tests/logging_in_again.rs`、`core/usir-core/src/online/tests/logging_in_again.rs`）；两台真的服务器上，聊着天的两个人都要重新登录，登录以后接着聊，谁也没有看到提醒（`core/usir-core/tests/devserver/logging_in_again.rs`）。
 - 真的开发服务器上，注册、重启、换手机、放弃接管各走一遍（`core/usir-core/tests/devserver/account.rs`）；密钥身份从做钥匙、核对备份到注册，凭 12 个词换手机，凭密钥文件登录回来（`core/usir-core/tests/devserver/keys.rs`）。
 
-升级 SDK 时看三处：四个数据库的文件名（`core/usir-matrix/src/mend.rs`），状态、事件缓存和媒体里有没有多出服务器不能再给的东西，第一次同步以后它问不问认识的人的设备。
+升级 SDK 时看三处：三个数据库的文件名（`core/usir-matrix/src/mend.rs`），状态和媒体里有没有多出服务器不能再给的东西，第一次同步以后它问不问认识的人的设备。
 
 ### 剩下的缺口
 
