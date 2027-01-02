@@ -13,9 +13,10 @@ finished before the channel was up; connectivity and handshake from the
 answer to the channel; the total from the offer to the channel; the first
 frame there and back, and a file with FILE_KB, from the open channel on.
 
-The results of `lab.sh chats` get a table of their own: how long a message
-took from one phone to the other, over all runs of a case. With two sets of
-results, every cell has the value of both.
+The results of `lab.sh chats` get tables of their own: how long a message
+took from one phone to the other, over all runs of a case, and how long a
+file did, with how much of the files went to the server and came from there.
+With two sets of results, every cell has the value of both.
 """
 
 import argparse
@@ -113,9 +114,29 @@ CHATS: dict[str, Callable[[Records], str]] = {
 }
 
 
-def read(paths: list[str]) -> tuple[dict[str, Records], dict[str, Records]]:
-    """The trials of connecting and the messages of the chats, by case."""
-    connecting, chats = defaultdict(list), defaultdict(list)
+def arrived(records: Records) -> list[int]:
+    return [r["file_ms"] for r in records if r["file_ms"] is not None]
+
+
+def part(field: str) -> Callable[[Records], str]:
+    """How much went one way of the server, of all that the files have."""
+    return lambda records: f"{sum(r[field] for r in records) / sum(r['file_kb'] for r in records):.0%}"
+
+
+FILES: dict[str, Callable[[Records], str]] = {
+    "文件": lambda records: str(len(records)),
+    "没有到": lambda records: str(len(records) - len(arrived(records))),
+    "用时": lambda records: spread(arrived(records)),
+    "最慢": lambda records: slowest(arrived(records)),
+    "从服务器来的": lambda records: str(sum(r["came_from"] == "server" for r in records)),
+    "往服务器传了": part("up_kb"),
+    "从服务器取了": part("down_kb"),
+}
+
+
+def read(paths: list[str]) -> tuple[dict[str, Records], dict[str, Records], dict[str, Records]]:
+    """The trials of connecting, the messages of the chats and their files, by case."""
+    connecting, chats, files = defaultdict(list), defaultdict(list), defaultdict(list)
     for path in paths:
         with open(path) as handle:
             for line in handle:
@@ -124,7 +145,9 @@ def read(paths: list[str]) -> tuple[dict[str, Records], dict[str, Records]]:
                     connecting[record["case"]].append(record)
                 elif "took_ms" in record:
                     chats[record["case"]].append(record)
-    return connecting, chats
+                elif "file_ms" in record:
+                    files[record["case"]].append(record)
+    return connecting, chats, files
 
 
 def table(columns: dict[str, Callable[[Records], str]], sets: list[dict[str, Records]]) -> None:
@@ -149,9 +172,10 @@ def main() -> None:
     parser.add_argument("--after", nargs="+", default=[])
     args = parser.parse_args()
     sets = [read(paths) for paths in (args.before, args.results + args.after) if paths]
-    connecting = [connecting for connecting, _ in sets]
+    connecting, chats, files = ([found[kind] for found in sets] for kind in range(3))
     table(CONNECTING, connecting)
-    table(CHATS, [chats for _, chats in sets])
+    table(CHATS, chats)
+    table(FILES, files)
     trials = [record for cases in connecting for records in cases.values() for record in records]
     differing = sum(r["kind"] != r["their_kind"] for r in trials if r.get("their_kind"))
     if differing:
