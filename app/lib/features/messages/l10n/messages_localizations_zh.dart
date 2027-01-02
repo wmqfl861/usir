@@ -125,7 +125,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesNoNotices => '没有通知';
 
   @override
-  String get messagesNoNoticesHint => '私聊请求、入群申请、举报、身份变化和运营者的公告会出现在这里。';
+  String get messagesNoNoticesHint => '私聊请求、入群申请、举报、举报的结果和身份变化会出现在这里。';
 
   @override
   String get messagesNoticeRequest => '私聊请求';
@@ -143,7 +143,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesNoticeIdentity => '对方的身份对不上';
 
   @override
-  String get messagesNoticeAnnouncement => '服务器公告';
+  String get messagesNoticeReportDecided => '运营者处理了你的举报';
 
   @override
   String messagesNoticeAbout(String what, String whom) {

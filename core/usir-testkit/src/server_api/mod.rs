@@ -63,7 +63,7 @@ use usir_types::server_api::{
     LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OperatorContact,
     OwnDataPage, OwnReports, Reachability, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated,
     RelayCredentials, ReportOperator, ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServerLimits,
-    ServerRetention, ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
+    ServerRetention, ServiceLogin, ServiceNonce, Standing, Suspension, Takeover, codes,
 };
 use usir_types::{
     CommunityRef, DeviceId, ErrorKind, EventId, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
@@ -1533,8 +1533,13 @@ impl ServerApi for FakeServerApi {
         self.reported(cursor).map(Some)
     }
 
-    async fn suspension(&self) -> Result<Option<Suspension>> {
-        self.as_account(|state, _, user, _| Ok(state.suspensions.get(user).cloned()))
+    async fn standing(&self) -> Result<Standing> {
+        self.as_account(|state, _, user, _| {
+            Ok(Standing {
+                suspension: state.suspensions.get(user).cloned(),
+                report_decided: state.report_decided(user),
+            })
+        })
     }
 
     async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {

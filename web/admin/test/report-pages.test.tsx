@@ -12,6 +12,7 @@ import { ReportsPage } from "../src/report-pages.tsx";
 import { REPORT_REASONS, type Report, type ReportSummary } from "../src/reports.ts";
 import {
   ADMIN_TEXT,
+  ADVICE_TEXT,
   COMMON_TEXT as C,
   EVIDENCE_LABELS,
   FILE_TEXT as F,
@@ -437,9 +438,13 @@ describe("looking a report up by its number", () => {
     await shows(R.details);
     lookUp(ID);
     await shows(R.id(ID));
+    // What to do about it, as long as nobody has dealt with it.
+    const { act: whatToDo } = ADVICE_TEXT.reasons.harassment;
+    expect(root.querySelector(".advice")?.textContent).toContain(whatToDo);
     click(button(C.resolve));
     click(button(C.confirm));
     await shows(R.resolvedAt(formatTime(resolution.ts)));
+    expect(root.querySelector(".advice")).toBeNull();
     expect(articles()[0]).toContain(` · ${C.resolved} · `);
 
     server.answer("GET", `${API}/reports?state=open`, 200, page([]));

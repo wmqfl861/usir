@@ -60,7 +60,7 @@ You can report in the app:
 - A whole community: choose “Report this community” on its profile page.
 - A member of a community or a message in it: open the member's profile, or press and hold the message, and choose “Report”. The owner and the admins of the community get it.
 
-People look at all reports that come to us, and at “Harm to minors” first. We usually deal with a report within 24 hours, and within 7 days when we have to look further into it. If your account is on the official server, “Reports to operators” under “Me” shows whether we have dealt with your report and whether action was taken.
+People look at all reports that come to us, and at “Harm to minors” first. We usually deal with a report within 24 hours, and within 7 days when we have to look further into it. If your account is on the official server, the app tells you under “Notices” once we have dealt with your report, and “Reports to operators” under “Me” shows whether action was taken.
 
 If you do not want to hear from somebody any more, block them. Who gets a report and what they can see is in the [privacy policy](/en/privacy#reports). Do not use reports to make trouble for people who keep the rules.
 

@@ -138,11 +138,9 @@ void main() {
             DemoCommunity.values.map((community) => community.id),
             contains(notice.subjectId),
           );
-        case NoticeKind.operatorAnnouncement:
-          expect(
-            demoAnnouncements().where((a) => a.unread).map((a) => a.id),
-            contains(notice.subjectId),
-          );
+        case NoticeKind.reportDecided:
+          // The page that it leads to has all the reports.
+          expect(notice.subjectId, isEmpty);
       }
     }
   });

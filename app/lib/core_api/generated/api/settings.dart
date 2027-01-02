@@ -55,8 +55,7 @@ abstract class SettingsApi implements RustOpaqueInterface {
   /// The account's server: what this phone last heard of it first, then
   /// every change; `None` without an account, or before it has heard
   /// anything. The core library asks the server when the app comes to the
-  /// foreground, at most every few minutes. An announcement that the user
-  /// has not seen is also a notice (`NoticeKind::OperatorAnnouncement`).
+  /// foreground, at most every few minutes.
   Stream<ServerInfo?> server();
 
   /// Sets [`Settings::accept_nudges`]. It holds on this phone at once, also

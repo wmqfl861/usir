@@ -194,10 +194,12 @@ String communityErrorText(BuildContext context, UsirError error) {
 String memberErrorText(BuildContext context, UsirError error) {
   final texts = CommunitiesLocalizations.of(context);
   return switch (error.code) {
-    // The second is what the core library says before it sends anything.
+    // The second is what the core library says before it sends anything, and
+    // the third what the server says about a file.
     'M_FORBIDDEN' ||
-    'USIR_MATRIX_OUTSIDE_COMMUNITY' => texts.communitiesErrorNotAllowed,
-    'USIR_CHANNEL_MAY_BE_SENT' => texts.communitiesErrorMayBeSent,
+    'USIR_MATRIX_OUTSIDE_COMMUNITY' ||
+    UsirErrorCodes.mediaNotAllowed => texts.communitiesErrorNotAllowed,
+    mayBeSentCode => texts.communitiesErrorMayBeSent,
     _ => communityErrorText(context, error),
   };
 }

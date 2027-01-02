@@ -35,7 +35,7 @@ use usir_types::server_api::{
     Deletion, DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus,
     LoginGuard, LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, OwnDataPage, OwnReports,
     Reachability, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials,
-    ReportOperator, ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension,
+    ReportOperator, ReportReceipt, ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Standing,
     Takeover, codes,
 };
 use usir_types::{
@@ -642,11 +642,11 @@ impl ServerApi for HttpServer {
             .await
     }
 
-    async fn suspension(&self) -> Result<Option<Suspension>> {
-        let standing = self.as_account::<standing::Standing, _>(Method::GET, "account/standing", None);
+    async fn standing(&self) -> Result<Standing> {
+        let standing = self.as_account::<standing::AccountStanding, _>(Method::GET, "account/standing", None);
         match standing.await {
             // The server is older than this interface.
-            Err(error) if error.code == M_UNRECOGNIZED => Ok(None),
+            Err(error) if error.code == M_UNRECOGNIZED => Ok(Standing::default()),
             standing => standing,
         }
     }

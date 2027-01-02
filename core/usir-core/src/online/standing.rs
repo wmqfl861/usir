@@ -6,13 +6,16 @@
 //! when the server has refused something for that. When a suspension begins
 //! or ends, what works for the account is made anew
 //! ([`Modules::suspended`](super::Modules::suspended)).
+//!
+//! The same answer says when they last decided about a report of the user's
+//! ([`Modules::report_decided`](super::Modules::report_decided)).
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::watch;
-use usir_types::Clock;
 use usir_types::clock::timeout;
+use usir_types::{Clock, Timestamp};
 
 use super::set_up::Contact;
 use crate::account::{Account, Login};
@@ -30,10 +33,12 @@ const PAUSE_IN_DOUBT: Duration = Duration::from_secs(60);
 const LIMIT: Duration = Duration::from_secs(10);
 
 /// Asks the server of `login` when it is time to, each time that it turns out
-/// to be there, and tells `account`.
+/// to be there, and tells `account`, and `decided` when the operator last
+/// decided about a report.
 pub(super) async fn keep_up(
     login: Login,
     account: Account,
+    decided: watch::Sender<Option<Timestamp>>,
     mut contact: watch::Receiver<Contact>,
     clock: Arc<dyn Clock>,
 ) {
@@ -58,15 +63,16 @@ pub(super) async fn keep_up(
         if waited.is_some_and(|waited| waited < pause) {
             continue;
         }
-        let answer = timeout(&*clock, LIMIT, login.server.suspension()).await;
+        let answer = timeout(&*clock, LIMIT, login.server.standing()).await;
         asked = Some(clock.now());
         if in_doubt {
             doubted = asked;
         }
         match answer {
-            Ok(Ok(suspension)) => {
+            Ok(Ok(standing)) => {
                 (has_answered, in_doubt) = (true, false);
-                account.set_suspension(&login.device_id, suspension).await;
+                decided.send_replace(standing.report_decided);
+                account.set_suspension(&login.device_id, standing.suspension).await;
             }
             Ok(Err(e)) => account.refused(&login.device_id, &e).await,
             Err(_) => {}

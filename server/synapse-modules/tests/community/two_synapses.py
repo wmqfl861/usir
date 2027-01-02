@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Two real servers that know each other, for WP2's tests: ``wp2_synapse`` twice, without
-containers, in a few seconds. tests/e2e/wp2 has the same on the development environment, with
-PostgreSQL and the proxies, for every night.
+"""Two real servers that know each other, or more, for WP2's tests: ``wp2_synapse`` several
+times, without containers, in a few seconds. tests/e2e/wp2 has the same on the development
+environment, with PostgreSQL and the proxies, for every night.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from wp2_synapse import Synapse, free_port, start, write_config
 
 from tests.restores import AFTER_RESTORE
 
-HS1, HS2 = "hs1.usir.test", "hs2.usir.test"
+HS1, HS2, HS3 = "hs1.usir.test", "hs2.usir.test", "hs3.usir.test"
 
 
 class Server:
@@ -36,7 +36,7 @@ class Server:
         self.name, self._directory = name, directory
         self._port, self.federation_port = free_port(), free_port()
         self.api = Synapse(f"http://127.0.0.1:{self._port}", directory / "homeserver.log")
-        #: Where the other one is.
+        #: Where the others are.
         self.others: dict[str, str] = {}
         self._process: subprocess.Popen[bytes] | None = None
         self._backup: Path = directory / "backup"
@@ -148,15 +148,16 @@ def _certificate(path: Path) -> None:
 
 
 @contextmanager
-def two_servers(directory: Path) -> Iterator[tuple[Server, Server]]:
-    """Both are up until the block ends."""
-    one, other = Server(directory / "hs1", HS1), Server(directory / "hs2", HS2)
-    one.others = {HS2: f"localhost:{other.federation_port}"}
-    other.others = {HS1: f"localhost:{one.federation_port}"}
+def servers(directory: Path, *names: str) -> Iterator[list[Server]]:
+    """All of them are up until the block ends."""
+    several = [Server(directory / name, name) for name in names]
+    places = {one.name: f"localhost:{one.federation_port}" for one in several}
+    for one in several:
+        one.others = {name: place for name, place in places.items() if name != one.name}
     try:
-        one.start()
-        other.start()
-        yield one, other
+        for one in several:
+            one.start()
+        yield several
     finally:
-        one.stop()
-        other.stop()
+        for one in several:
+            one.stop()

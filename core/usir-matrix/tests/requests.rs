@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use matrix_sdk::reqwest::Url;
 use serde_json::{Value, json};
+use tokio::net::TcpSocket;
 use usir_matrix::selfcheck::ask_versions;
 use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
@@ -793,9 +794,11 @@ async fn the_self_check_asks_for_the_versions() {
     let server = TestServer::answering(404, NOT_FOUND, "/");
     ask_versions(&server.url).await.expect("the server answers");
 
-    let nobody = TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port");
+    // Nobody listens on this port, and as long as it is taken none of the other
+    // tests gets it.
+    let taken = TcpSocket::new_v4().expect("a socket");
+    taken.bind((Ipv4Addr::LOCALHOST, 0).into()).expect("a free port");
+    let nobody = taken.local_addr().expect("its address");
     let err = ask_versions(&format!("http://{nobody}"))
         .await
         .expect_err("nobody listens");

@@ -78,6 +78,10 @@ pub struct Modules {
     /// What the server says about itself, as far as this phone has ever
     /// heard. Asked for again every few minutes.
     pub server_info: watch::Receiver<Option<ServerInfo>>,
+    /// When the operator of the server last decided about a report of the
+    /// user's, as far as the server has said since these work. Asked for
+    /// again every few minutes.
+    pub report_decided: watch::Receiver<Option<Timestamp>>,
     /// The operator of the server has suspended the account: nothing is sent
     /// for the user, also not what waits. The server refuses what reaches it,
     /// and the modules leave alone what would go past it. Stays as it is for
@@ -224,6 +228,7 @@ impl AtWork {
         let connector: Arc<dyn Connector> = Arc::new(connector);
 
         let (server_says, server_info) = watch::channel(own_server::last_known(&archive).await);
+        let (decided_says, report_decided) = watch::channel(None);
         let delivery = delivery(server_info.borrow().as_ref());
         let info = server_info.clone();
         let relay_file_limit = move || relay_file_limit(info.borrow().as_ref());
@@ -342,6 +347,7 @@ impl AtWork {
         others.spawn(standing::keep_up(
             login.clone(),
             work.account.clone(),
+            decided_says,
             contact.subscribe(),
             clock.clone(),
         ));
@@ -395,6 +401,7 @@ impl AtWork {
                 login,
                 archive,
                 server_info,
+                report_decided,
                 suspended,
                 profile,
                 quiet,
