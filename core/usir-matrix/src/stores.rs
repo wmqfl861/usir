@@ -10,6 +10,8 @@
 //! - [`KeyRuleStateStore`] stores the list of all members of a room, which
 //!   the SDK asks the server for, without those of whom a sync has told in
 //!   the meantime ([`crate::lists::Told`]);
+//! - [`KeyRuleStateStore`] lets no sync fail because of the names that the SDK
+//!   gives to rooms ([`crate::taking_in`]);
 //! - [`KeyRuleCryptoStore`] checks `save_changes` before it stores an
 //!   outbound room key with to-device messages waiting to carry it, and
 //!   refuses the save when one of those devices is not allowed, for which it
@@ -139,9 +141,9 @@ impl StateStore for KeyRuleStateStore {
     }
 
     async fn save_changes(&self, changes: &StateChanges) -> Result<(), Self::Error> {
-        self.told
-            .save(&self.inner, changes, self.rules.own_user().as_deref())
-            .await
+        let own_user = self.rules.own_user();
+        let save = self.told.save(&self.inner, changes, own_user.as_deref());
+        taking_in::store_rooms(changes, save).await
     }
 
     async fn get_presence_event(&self, user_id: &UserId) -> Result<Option<Raw<PresenceEvent>>, Self::Error> {

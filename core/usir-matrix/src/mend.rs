@@ -7,7 +7,7 @@
 //! Only the crypto store has what nobody else has: the keys that make this
 //! device the one it is, and where the syncs of the app were
 //! ([`crate::syncs`]). The state store has what the syncs have brought, and
-//! the app uses neither of the other two. Without them a device starts its
+//! the app does not use the one for media. Without them a device starts its
 //! syncs from the beginning, like a new one, and goes on.
 
 use std::fs;
@@ -27,11 +27,7 @@ use crate::store_version;
 const CRYPTO: &str = "matrix-sdk-crypto.sqlite3";
 
 /// The files of those that a device can do without.
-const OTHERS: [&str; 3] = [
-    STATE_STORE_DATABASE_NAME,
-    EVENT_CACHE_STORE_DATABASE_NAME,
-    MEDIA_STORE_DATABASE_NAME,
-];
+const OTHERS: [&str; 2] = [STATE_STORE_DATABASE_NAME, MEDIA_STORE_DATABASE_NAME];
 
 /// What SQLite puts beside the file of a database. It takes nothing from there
 /// for one that is gone, so that goes first: whoever is interrupted has lost
@@ -51,13 +47,24 @@ pub fn mend(dir: &Path) -> Result<()> {
     store_version::forget(dir);
     for store in OTHERS {
         wait_until_closed(&dir.join(store));
-        for end in BESIDE {
-            match fs::remove_file(dir.join(format!("{store}{end}"))) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                    return Err(UsirError::internal(format!("remove a damaged store: {}", e.kind())));
-                }
-                _ => {}
-            }
+        let removed = remove(dir, store);
+        removed.map_err(|e| UsirError::internal(format!("remove a damaged store: {}", e.kind())))?;
+    }
+    Ok(())
+}
+
+/// Removes the copy of the messages that the SDK kept for earlier versions of
+/// the app. What cannot be removed now goes another time.
+pub(crate) fn remove_copies(dir: &Path) {
+    let _ = remove(dir, EVENT_CACHE_STORE_DATABASE_NAME);
+}
+
+/// Removes the database `store`, if it is there.
+fn remove(dir: &Path, store: &str) -> io::Result<()> {
+    for end in BESIDE {
+        match fs::remove_file(dir.join(format!("{store}{end}"))) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
         }
     }
     Ok(())

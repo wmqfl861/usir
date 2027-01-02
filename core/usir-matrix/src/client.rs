@@ -48,7 +48,7 @@ use matrix_sdk::ruma::{
 use matrix_sdk::sync::SyncResponse;
 use matrix_sdk::{
     Client, EncryptionState, HttpError, Room, RoomState, SessionMeta, SessionTokens, SqliteCryptoStore,
-    SqliteEventCacheStore, SqliteMediaStore, SqliteStateStore, SqliteStoreConfig,
+    SqliteMediaStore, SqliteStateStore, SqliteStoreConfig,
 };
 use matrix_sdk_base::cross_process_lock::CrossProcessLockConfig;
 use matrix_sdk_base::crypto::olm::SenderDataType;
@@ -355,6 +355,9 @@ impl MatrixClient {
             // through the SDK's invite, `invite` sends the bare request; a
             // device that joins after an invite takes the inviter's bundle.
             .with_enable_share_history_on_invite(true)
+            // It would keep a second copy of every message, and a sync whose
+            // copy it cannot store would be lost.
+            .with_event_cache(false)
             // Failures come back at once; the caller retries with its own
             // clock (MatrixGateway).
             .request_config(RequestConfig::new().disable_retry().timeout(REQUEST_TIMEOUT))
@@ -774,13 +777,8 @@ impl MatrixClient {
                 // Without a word about it this would say that the user is there.
                 let settings = SyncSettings::default().set_presence(PresenceState::Offline);
                 let settings = settings.timeout(timeout).filter(what_syncs_bring(limit));
-                let sync = self.client.sync_once(settings);
                 // Its type is too deep for the compiler.
-                if as_a_whole {
-                    Box::pin(taking_in::as_a_whole(sync))
-                } else {
-                    Box::pin(sync)
-                }
+                Box::pin(taking_in::take_in(self.client.sync_once(settings), as_a_whole))
             };
             // A list that has come, or comes meanwhile, is news as well.
             let response = match self.waiting.run_until(self.lists.news(), sync(timeout)).await {
@@ -1527,19 +1525,19 @@ struct Stores {
     told: Arc<Told>,
 }
 
-/// The SDK's four SQLite stores in `dir`, encrypted with `key`; the state
-/// store and the crypto store are wrapped for the key rules and the pause of
-/// a key rotation.
+/// The SDK's SQLite stores in `dir`, encrypted with `key`, all but its copy of
+/// the messages; the state store and the crypto store are wrapped for the key
+/// rules and the pause of a key rotation.
 async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Result<Stores> {
     let config = SqliteStoreConfig::new(dir).key(Some(key));
-    let (state, crypto, event_cache, media) = futures::try_join!(
+    let (state, crypto, media) = futures::try_join!(
         SqliteStateStore::open_with_config(&config),
         SqliteCryptoStore::open_with_config(&config),
-        SqliteEventCacheStore::open_with_config(&config),
         SqliteMediaStore::open_with_config(&config),
     )
     .map_err(|e| stores_error("open the matrix stores", &e))?;
     store_version::note(dir);
+    crate::mend::remove_copies(dir);
     let state = state.into_state_store();
     let crypto = crypto.into_crypto_store();
     let pause = Arc::new(RotationPause::load(crypto.as_ref()).await?);
@@ -1567,7 +1565,6 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
             arrivals: Arc::clone(&arrivals),
             key_rooms: Arc::clone(&key_rooms),
         })
-        .event_cache_store(event_cache)
         .media_store(media);
     Ok(Stores {
         config,
