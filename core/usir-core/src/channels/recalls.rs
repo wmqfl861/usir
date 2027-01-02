@@ -629,11 +629,15 @@ impl Work<'_> {
                 if let Some(at) = at {
                     // It got there without that this phone heard of it. Its own
                     // event does not come any more, and was before this one.
-                    self.outs.remove(at);
+                    let out = self.outs.remove(at);
                     self.without_files(&message.id).await?;
                     marks.sent_at = Some(message.sent_at());
                     message.timestamp = place;
-                    message.event_id = notice.event.map(EventId::new);
+                    // The notice could name an event of somebody else, which
+                    // would never show here then. Of one that the server has
+                    // deleted there is nothing to show.
+                    let mut deleted = out.deleted.iter().map(|deletion| &deletion.event);
+                    message.event_id = deleted.find(|event| notice.event == Some(event.as_str())).cloned();
                     let marked = message.set_marks(&marks);
                     debug_assert!(marked, "what has a msgtype is an object");
                 }
