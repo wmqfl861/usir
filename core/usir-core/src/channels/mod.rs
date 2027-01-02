@@ -180,8 +180,9 @@ pub enum OutgoingState {
     /// It goes by itself once the server can be reached.
     Waiting,
     /// It did not go, and does not before [`Channels::send_again`]; but one
-    /// that waits because the account is suspended (`M_USER_SUSPENDED`) goes
-    /// by itself after that.
+    /// that waits because the account is suspended (`M_USER_SUSPENDED`), or
+    /// for space on the phone (`USIR_ARCHIVE_STORAGE_FULL`), goes by itself
+    /// after that.
     Failed(UsirError),
     /// It came with a backup in which it had not gone yet: it goes with
     /// [`Channels::send_again`] if the user wants that.
