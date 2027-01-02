@@ -57,7 +57,7 @@ sudo bash install.sh --domain hs1.example.org
 3. 不在仓库里运行时，取得要装的代码。项目一旦发布了签名公钥，脚本就先取签好名的发布清单、用自己带着的公钥核对，再下载清单指明的代码包并核对它的 SHA-256，核不过就停下不装；核过的清单原样留在 `/opt/usir/signed-release.json`（公开，官网从里面读版本号）。还没有公钥时直接装 `main`。装别处的包或指定某一版，见下面的 `--from`、`--ref` 和“升级”。
 4. 生成密钥，写进 `/opt/usir/secrets/`，其中有备份的密钥（见“备份的密钥”）。已经有的不再重新生成。
 5. 构建本机的 Synapse 镜像：官方的 Synapse 镜像加上 `usir_synapse` 和网页后台。网页后台先在一个 Node 容器里按 `web/admin/Dockerfile` 构建，要从 npm 下载依赖，镜像里只放构建好的文件。开发登录的包 `usir_synapse_dev` 不会进镜像。
-6. 写好配置，下载其余的镜像，启动六个容器，等它们都正常运行。
+6. 写好配置，下载其余的镜像，启动六个容器，等它们都正常运行。启动以前让这台机器发数据改用 BBR，线路丢包时图片和文件也传得快，见“[发数据用 BBR](#发数据用-bbr)”。
 7. 等证书签发，自检，见下面“自检”一节。
 8. 第一次安装时打印后台的登录链接（15 分钟内有效，只能用一次）和第一批邀请码（默认 5 个，每个能用 1 次，30 天内有效）。都只打印这一次。
 
@@ -412,6 +412,15 @@ sudo docker compose -f /opt/usir/compose.yaml logs --tail 50 push    # Apple、G
 
 修好以前，可以在后台发一条公告告诉大家：要自己打开 App 才看得到新消息；安卓手机上，也可以打开“我的”里的“通知”，选“App 自己保持连接”，那样不经过推送网关。
 
+### 发数据用 BBR
+
+用户离服务器远、线路又丢包的时候（跨国，尤其是晚上），系统原来的做法（cubic）每丢一个包就当作线路满了，发得越来越慢，一张图要等一分钟。所以安装和升级的时候，脚本让这台机器改用 BBR：它看对方收得有多快，不看丢了几个包。Linux 自己带着它，不用装别的。
+
+- 写在 `/etc/sysctl.d/60-usir.conf`，马上生效，重启以后也在。这台机器上别的程序发数据也跟着用它。
+- 想用回原来的：把这个文件里的 `bbr` 改成 `cubic`，再重启机器。以后升级不会改回去。
+- 你在 `/etc/sysctl.conf` 或者 `/etc/sysctl.d/` 里自己选过的，脚本不动；内核里没有 BBR、或者不让这台机器自己选的（有些按容器租的服务器），照原来的做法，服务器一样能用。
+- 现在用的是哪一种：`sysctl net.ipv4.tcp_congestion_control`。
+
 ### 连不上别的服务器
 
 和别的服务器上的人私聊，还有两边都有人的社群，都要这台服务器连得到那边。连不到的时候，这里写的在这里等着，那边的人看不到，这里的人也加入不了那边的社群；这台服务器自己的人之间却照常，所以很容易没有人发现。平时在后台“概况”页的“连接”一栏看：有几台连不上，点开是哪几台、从什么时候起、下一次什么时候试。
@@ -699,7 +708,7 @@ Synapse 自己的 `macaroon_secret_key` 和 `form_secret` 也一起换掉，这�
 cd /opt/usir && docker compose down -v
 ```
 
-设过每天自动备份的，去掉它的定时器：`sudo systemctl disable --now usir-backup.timer && sudo rm /etc/systemd/system/usir-backup.*`。再删除 `/opt/usir` 和 `/usr/local/bin/usir-admin`。镜像还占着约 2 GB，这台机器上没有别的东西用 Docker 的话，用 `docker system prune -a` 清掉。删除前先用 `/opt/usir/bin/backup` 备份，把备份和备份的密钥存到别处；没有备份，删除后账号和社群都无法恢复。
+设过每天自动备份的，去掉它的定时器：`sudo systemctl disable --now usir-backup.timer && sudo rm /etc/systemd/system/usir-backup.*`。再删除 `/opt/usir`、`/usr/local/bin/usir-admin` 和 `/etc/sysctl.d/60-usir.conf`（重启以后，这台机器发数据回到系统原来的做法）。镜像还占着约 2 GB，这台机器上没有别的东西用 Docker 的话，用 `docker system prune -a` 清掉。删除前先用 `/opt/usir/bin/backup` 备份，把备份和备份的密钥存到别处；没有备份，删除后账号和社群都无法恢复。
 
 ## 官方服务器
 
