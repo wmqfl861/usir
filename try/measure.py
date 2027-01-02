@@ -140,6 +140,7 @@ def main():
                 pid = subprocess.run(names, check=True, capture_output=True, text=True).stdout.strip()
                 inside = ["nsenter", "-t", pid, "-n", "sysctl", "-w"]
                 subprocess.run([*inside, "net.ipv4.tcp_congestion_control=bbr"], check=True)
+                time.sleep(1)
         for phone in world.phones.values():
             phone.quit()
         network(level)
@@ -170,6 +171,11 @@ def main():
             good &= it.several("files of 300 kB", 4, 400, file(300_000))
             if name != "closed general":
                 good &= it.several("a file of 4 MB", 1, 1200, file(4_000_000))
+        for server in ("hs1", "hs2"):
+            names = ["docker", "inspect", "-f", "{{.State.Pid}}", f"usir-dev-{server}-ingress-1"]
+            pid = subprocess.run(names, check=True, capture_output=True, text=True).stdout.strip()
+            lines = subprocess.run(["nsenter", "-t", pid, "-n", "ss", "-tinH", "state", "established"], capture_output=True, text=True).stdout
+            say(f"  {server} sends with", {it: lines.count(f" {it} ") for it in ("cubic", "bbr")})
         began = time.monotonic()
         dora = Phone(arguments.phone, arguments.library, home / f"new-{bool(level)}", "dora", "hs1.usir.test")
         dora.start()

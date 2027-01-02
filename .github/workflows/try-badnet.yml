@@ -46,7 +46,7 @@ jobs:
           sed -i 's/        .with_sctp_weighted_fair_queueing(true)/&\n        .with_sctp_rack_tlp(true)/' core/usir-p2p/src/webrtc/peer.rs
           git diff core | cat
       - name: servers can send as BBR does
-        run: sudo modprobe tcp_bbr && sysctl net.ipv4.tcp_available_congestion_control
+        run: sudo modprobe tcp_bbr && sudo sysctl -w net.ipv4.tcp_allowed_congestion_control="reno cubic bbr"
       - name: build the core library, and start the dev environment meanwhile
         run: |
           tools/dev/env.sh up > "$RUNNER_TEMP/up.log" 2>&1 &
