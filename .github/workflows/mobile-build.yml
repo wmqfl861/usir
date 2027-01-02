@@ -329,6 +329,8 @@ jobs:
     steps: &ios_steps
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
+      # Spotlight would look at every file that is unpacked and built here.
+      - run: sudo mdutil -a -i off
       - id: toolchains
         name: toolchains
         run: |

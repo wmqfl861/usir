@@ -67,6 +67,12 @@ def _json(*args: str) -> dict:
     return json.loads(out.stdout)
 
 
+def _stop(udid: str, service: str) -> bool:
+    """Takes a service out of a simulator for as long as it runs. Returns whether that worked."""
+    command = ["xcrun", "simctl", "spawn", udid, "launchctl", "bootout", f"system/{service}"]
+    return subprocess.run(command, stdout=sys.stderr).returncode == 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ios", default="", help="the version of iOS, such as 15.5; empty for the one of Xcode")
@@ -93,6 +99,11 @@ def main() -> int:
 
     if device.get("state") != "Booted":
         subprocess.run(["xcrun", "simctl", "boot", device["udid"]], check=True)
+        # It waits for what Apple pushes, which nothing here is sent. On GitHub's Macs it writes three
+        # thousand lines a second into the log, and that kept one of the three processors busy for as long
+        # as the simulator ran. `simctl push` does not need it.
+        if not _stop(device["udid"], "com.apple.apsd"):
+            print("warning: com.apple.apsd goes on and will keep the Mac busy", file=sys.stderr)
     subprocess.run(["xcrun", "simctl", "bootstatus", device["udid"], "-b"], check=True, stdout=sys.stderr)
     print(device["udid"])
     return 0
