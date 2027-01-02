@@ -614,11 +614,14 @@ async fn an_admin_can_delete_the_message_of_somebody_else() {
 
 /// The phone that wrote it can still be without the answer of the server when
 /// it hears of that, or has the answer to a second attempt, which does not say
-/// with which key the server has it. The admin can be none any more by then.
+/// with which key the server has it. The admin can be none any more by then,
+/// and the server can have refused an attempt in between, so that it only goes
+/// when the user wants it to.
 #[tokio::test]
 async fn an_admin_can_delete_what_had_no_answer() {
-    for case in 0..16 {
-        let [encrypted, hears_first, is_opened_again, is_dismissed] = [1, 2, 4, 8].map(|bit| case & bit != 0);
+    for case in 0..32 {
+        let bits = [1, 2, 4, 8, 16].map(|bit| case & bit != 0);
+        let [encrypted, hears_first, is_opened_again, is_dismissed, is_refused] = bits;
         let community = Community::with_admins(encrypted, &["carol"]).await;
         let (mut alice, carol) = (community.member("alice").await, community.member("carol").await);
         let one = alice.writes("one").await;
@@ -642,11 +645,17 @@ async fn an_admin_can_delete_what_had_no_answer() {
         if hears_first {
             alice.sync().await;
         }
+        if is_refused {
+            community.server.refuse_messages(Some(forbidden()));
+            assert_eq!(alice.sends_out().await, []);
+            community.server.refuse_messages(None);
+            alice.channels.send_again(&community.room, &one).await.unwrap();
+        }
         assert_eq!(alice.sends_out().await, []);
         carol.says("three").await;
         alice.sync().await;
         let gone = alice.shows().await;
-        let what = format!("{encrypted}, {hears_first}, {is_opened_again}, {is_dismissed}");
+        let what = format!("{bits:?}");
         assert_eq!(gone, ["recalled by Admin", "two", "three"], "{what}");
         assert_eq!(alice.still_to_do().await, NOTHING);
         assert_eq!(alice.event_of(&one).await, message.event_id.unwrap());
