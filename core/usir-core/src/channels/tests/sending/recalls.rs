@@ -780,14 +780,18 @@ async fn a_notice_does_not_hide_another_message() {
     let notice = json!({ "event_id": two, "stamp": stamp, "sender": alice.me });
     let notice = carol.sends_notice(notice).await;
 
-    // That comes first, and the message itself not at all.
+    // That comes first, and the message itself last.
     let is = |item: &SyncItem, event: &EventId| matches!(item, SyncItem::Timeline(news) if news.event_id == *event);
     let mut items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
-    items.retain(|item| !is(item, &event));
-    items.sort_by_key(|item| !is(item, &notice));
-    alice.hear(&items).await;
+    items.sort_by_key(|item| (is(item, &event), !is(item, &notice)));
+    let (last, others) = items.split_last().unwrap();
+    assert!(is(last, &event) && is(&others[0], &notice));
+    alice.hear(others).await;
     assert_eq!(alice.stands().await.0, ["recalled by Admin", "two"]);
     assert_eq!(alice.message(&one).await.event_id, None);
+    // It is known by its stamp.
+    alice.hear(slice::from_ref(last)).await;
+    assert_eq!(alice.stands().await.0, ["recalled by Admin", "two"]);
 }
 
 /// A message that the phone has seen with one of its keys is not what has its
