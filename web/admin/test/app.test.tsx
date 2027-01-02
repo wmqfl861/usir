@@ -274,6 +274,20 @@ describe("signed in", () => {
     expect(state()).toEqual(["false", ""]);
   });
 
+  it("goes on where one page cannot be drawn", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    // No answer of the module: what the page would go through is missing.
+    server.answer("GET", "/_usir/admin/v1/blocked_servers", 200, { v: 1, items: [null] });
+    open("/admin/servers", server);
+    await shows(COMMON_TEXT.broken);
+    expect(root.querySelector("header .who")?.textContent).toContain("ak 已登录");
+
+    act(() => root.querySelector<HTMLAnchorElement>("a[href='/admin/accounts']")?.click());
+    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("账号"));
+    expect(root.textContent).not.toContain(COMMON_TEXT.broken);
+  });
+
   it("leads from a report to an account and back, and writes no ID down", async () => {
     const api = "/_usir/admin/v1";
     const id = `r_${"a".repeat(22)}`;

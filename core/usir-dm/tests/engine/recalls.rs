@@ -25,7 +25,7 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The recalls that `phone` sent through the server since the last time.
-fn told(phone: &Phone) -> Vec<Value> {
+pub fn told(phone: &Phone) -> Vec<Value> {
     sent(phone, RECALL)
 }
 
@@ -257,6 +257,10 @@ fn a_message_on_its_way_to_the_server_is_deleted_there() {
 #[test]
 fn the_peer_never_sees_what_it_did_not_fetch() {
     let (mut world, alice, bob, chat) = talking();
+    // The clock of a phone does not say where that is.
+    world.set_clock(&bob, -60);
+    world.pass(MINUTE);
+    let sent = world.clock.now();
     let id = world.send(&alice, &chat, "Hello").unwrap();
     let last = world.send(&alice, &chat, "Good night").unwrap();
     let shown = bob.view(&chat).unwrap().last_activity;
@@ -268,6 +272,7 @@ fn the_peer_never_sees_what_it_did_not_fetch() {
     for phone in [&alice, &bob] {
         let messages = world.archived(phone, &chat);
         assert_eq!(messages.iter().map(|m| &m.id).collect::<Vec<_>>(), [&id, &last]);
+        assert!(messages.iter().all(|m| m.timestamp >= sent), "{}", phone.user);
         assert!(!world.keeps(phone, "Hello") && !world.keeps(phone, "Good night"));
     }
     assert_eq!(world.unread(&bob, &chat), 0);

@@ -492,7 +492,7 @@ async fn imported(rows: Vec<ArchiveRow>) -> MemoryArchive {
         ArchiveRow::Conversation(_) => true,
         _ => false,
     });
-    let import = BackupImport::new(archive.clone(), Arc::new(DevClock));
+    let import = BackupImport::new(archive.clone(), Arc::new(DevClock), Arc::new(|| None));
     let taken = import.import(chats, ImportSource::File).await.expect("the chats");
     assert_eq!(taken, ModuleImported::default());
     archive.import(others).await.expect("the messages");
@@ -587,6 +587,7 @@ impl App {
             uploads: Arc::new(media.clone()),
             downloads: Arc::new(media.clone()),
             clock,
+            server_time: Arc::new(|| None),
             rng,
             connectivity,
             lifecycle: lifecycle.clone(),

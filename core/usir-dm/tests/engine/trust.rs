@@ -599,6 +599,7 @@ fn what_an_impostor_writes_is_not_kept_for_ever() {
     }
     world.pass(HOUR);
     world.restart(&mut alice);
+    world.sync(&alice);
     assert_eq!(world.kept(&alice, "later/"), Vec::<String>::new());
 }
 

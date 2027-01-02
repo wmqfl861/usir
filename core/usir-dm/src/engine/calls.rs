@@ -206,7 +206,7 @@ impl Core {
                 match registration {
                     Some(_) => {
                         let note = start.note.filter(|note| !note.trim().is_empty());
-                        let clock = clock_after(Timestamp::UNIX_EPOCH, now);
+                        let clock = clock_after(Timestamp::UNIX_EPOCH, self.time());
                         let note = note.map(|text| Note {
                             id: MessageId::generate(clock, &*self.deps.rng),
                             clock,
@@ -223,6 +223,7 @@ impl Core {
                         chat.record_due = true;
                         // Whoever gets the request looks at this account then.
                         chat.rotations_told = self.rotations;
+                        chat.last_activity = self.time();
                         let id = self.add(chat).await;
                         self.started.insert(id.clone());
                         Ok(id)
@@ -276,7 +277,7 @@ impl Core {
     pub fn joined(&mut self, id: &ConversationId) {
         if let Some(chat) = self.chats.get_mut(id) {
             chat.accepted = false;
-            self.activate(id, self.now());
+            self.activate(id, self.time());
             self.answer_accepts(id, Ok(()));
         }
     }

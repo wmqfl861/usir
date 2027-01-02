@@ -126,13 +126,12 @@ impl Core {
         if last.is_some_and(|last| last.device != self.device) {
             // The account may have been on another phone since the archive got
             // its last message.
-            let now = self.now();
+            let now = self.server_now();
             for (id, chat) in &mut self.chats {
                 chat.past = Some(Past::before(now));
                 self.unsaved.insert(Kept::Chat(id.clone()));
             }
         }
-        self.record_key = self.read::<RecordKey>().await?.pop();
         for found in self.read::<FoundRoom>().await? {
             self.found.insert(found.room_id.clone(), found);
         }
@@ -186,8 +185,7 @@ impl Core {
         if self.knows(&event.room_id) || !self.is_of_found(event) {
             return;
         }
-        // The clock of a server can be ahead of the one of this phone.
-        let at = event.origin_server_ts.min(self.now());
+        let at = self.time_of(event.origin_server_ts);
         let found = self.find(&event.room_id, true);
         if in_timeline && found.at < Some(at) {
             (found.at, found.is_changed) = (Some(at), true);
@@ -360,7 +358,7 @@ impl Core {
         let registration = chat.record.as_ref().map(PeerRecord::registration);
         let (at, policy) = (found.at.unwrap_or(now), self.new_policy());
         let mut chat = Chat::found(room.clone(), peer.clone(), state, registration, at, policy);
-        chat.past = Some(Past::before(now));
+        chat.past = Some(Past::before(self.server_now()));
         if !self.blocks.contains_key(&peer) {
             chat.gaps.push(TimelineGap::whole_timeline());
         }

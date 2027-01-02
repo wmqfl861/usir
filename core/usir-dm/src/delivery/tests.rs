@@ -59,7 +59,7 @@ fn text(body: &str) -> Map<String, Value> {
     content
 }
 
-fn send(delivery: &mut Delivery, body: &str, now: Timestamp, rng: &SeededRng) -> (MessageId, Step) {
+fn send(delivery: &mut Delivery, body: &str, now: impl Into<Moment>, rng: &SeededRng) -> (MessageId, Step) {
     delivery.send(text(body), None, now, rng).expect("valid content")
 }
 
@@ -224,17 +224,18 @@ fn peer_device(to: &Delivery) -> DeviceId {
 }
 
 /// Hands every frame of `step` to `to`, as if it crossed the open channel.
-fn cross(step: &Step, to: &mut Delivery, path: Path, now: Timestamp) -> Vec<Step> {
+fn cross(step: &Step, to: &mut Delivery, path: Path, now: impl Into<Moment>) -> Vec<Step> {
+    let now = now.into();
     step.actions
         .iter()
         .filter_map(|action| match action {
-            Action::Hello(summary) => Some(to.on_summary(summary, now)),
+            Action::Hello(summary) => Some(to.on_summary(summary, now.phone)),
             Action::Frame(Body::Msg(msg)) => Some(to.on_msg(
                 IncomingMsg::from_frame(msg, &peer_device(to)).expect("a valid Msg"),
                 path,
                 now,
             )),
-            Action::Frame(Body::Ack(ack)) => Some(to.on_ack(ack, path, now)),
+            Action::Frame(Body::Ack(ack)) => Some(to.on_ack(ack, path, now.phone)),
             _ => None,
         })
         .collect()
@@ -583,6 +584,89 @@ fn clocks_merge_unless_far_ahead() {
     let (_, step) = send(&mut alice, "still ahead", at(60 * 60 * 1000 + 2), &rng);
     let [stored] = cross(&step, &mut bob, Path::Direct, at(5)).try_into().unwrap();
     assert_eq!(inserted(&stored)[0].timestamp, at(4 * 60 * 1000 + 2));
+}
+
+const HOUR: i64 = 60 * 60 * 1000;
+
+/// What a phone knows of the time whose clock is ahead by `ahead`
+/// milliseconds, `at(ms)`.
+fn ahead_by(ahead: i64, ms: i64) -> Moment {
+    Moment {
+        phone: at(ms + ahead),
+        server: Some(at(ms)),
+    }
+}
+
+#[test]
+fn a_phone_that_is_ahead_takes_the_time_of_its_server() {
+    let config = DeliveryConfig::default();
+    let lead = 60 * 1000;
+    assert_eq!(config.time(ahead_by(lead, 0)), at(lead), "clocks never agree exactly");
+    assert_eq!(config.time(ahead_by(lead + 1, 0)), at(0));
+    // The server can be the one whose clock is wrong. An early message does
+    // little harm, a late one does.
+    assert_eq!(config.time(ahead_by(-HOUR, 0)), at(-HOUR));
+    assert_eq!(config.time(at(HOUR).into()), at(HOUR), "it knows no other");
+}
+
+#[test]
+fn the_order_is_the_same_whatever_the_clocks_say() {
+    let rng = SeededRng::new(11);
+    for (hers, his) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, -1), (-1, 1)] {
+        let (mut alice, mut bob) = (alice(), bob());
+        alice.channel_opened(Path::Direct);
+        bob.channel_opened(Path::Direct);
+        let (mut at_hers, mut at_his) = (Vec::new(), Vec::new());
+        for ms in 0..8 {
+            let (hers, his) = (ahead_by(hers * HOUR, ms), ahead_by(his * HOUR, ms));
+            // Each writes twice in a row.
+            let (writer, reader, wrote, read) = match ms / 2 % 2 {
+                0 => ((&mut alice, hers), (&mut bob, his), &mut at_hers, &mut at_his),
+                _ => ((&mut bob, his), (&mut alice, hers), &mut at_his, &mut at_hers),
+            };
+            let (_, step) = send(writer.0, "text", writer.1, &rng);
+            wrote.extend(inserted(&step));
+            for step in cross(&step, reader.0, Path::Direct, reader.1) {
+                read.extend(inserted(&step));
+            }
+        }
+        let places = |messages: &[MessageRecord]| -> Vec<_> {
+            let place = |message: &MessageRecord| (message.timestamp, message.id.clone());
+            messages.iter().map(place).collect()
+        };
+        assert_eq!(places(&at_hers), places(&at_his), "{hers} {his}");
+        assert!(places(&at_hers).is_sorted(), "{hers} {his}");
+        assert_eq!(at_hers.len(), 8);
+    }
+}
+
+#[test]
+fn a_clock_that_is_ahead_of_both_does_not_count() {
+    let rng = SeededRng::new(12);
+    let (mut alice, mut bob) = (alice(), bob());
+    alice.channel_opened(Path::Direct);
+    bob.channel_opened(Path::Direct);
+    let mut place = |sent: i64, now: Moment| {
+        let (_, step) = send(&mut alice, "from the future", at(sent), &rng);
+        let [stored] = cross(&step, &mut bob, Path::Direct, now).try_into().unwrap();
+        inserted(&stored)[0].timestamp
+    };
+    let lead = 5 * 60 * 1000;
+    // Bob's phone is an hour behind, then an hour ahead.
+    assert_eq!(place(lead, ahead_by(-HOUR, 0)), at(lead));
+    assert_eq!(place(HOUR + lead + 2, ahead_by(HOUR, 2)), at(HOUR + lead + 2));
+    // The time at which it comes takes its place: that of the server when
+    // the phone is ahead.
+    let (mut alice, mut bob) = (self::alice(), self::bob());
+    alice.channel_opened(Path::Direct);
+    bob.channel_opened(Path::Direct);
+    let mut place = |sent: i64, now: Moment| {
+        let (_, step) = send(&mut alice, "from the future", at(sent), &rng);
+        let [stored] = cross(&step, &mut bob, Path::Direct, now).try_into().unwrap();
+        inserted(&stored)[0].timestamp
+    };
+    assert_eq!(place(lead + 1, ahead_by(-HOUR, 0)), at(-HOUR));
+    assert_eq!(place(HOUR + lead + 3, ahead_by(HOUR, 2)), at(2));
 }
 
 fn note(clock: Timestamp, rng: &SeededRng) -> Note {

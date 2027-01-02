@@ -1270,6 +1270,19 @@ class RoomServer(FakeModuleApi):
         resolve(self._hs.event_rules.on_new_event(event.event_id))
         return event
 
+    def in_vain(self, user_id: str, room_id: str, membership: str, **content: Any) -> FakeEvent:
+        """A change of their own membership that never holds: by what happened in the same
+        moment, they still are what they were."""
+        room = self.rooms[room_id]
+        event = self._event(room, MEMBER, user_id, {**content, "membership": membership}, user_id)
+        self._stored += 1
+        event.internal_metadata.stream_ordering = self._stored
+        event.received_ts = event.origin_server_ts
+        room.timeline.append(event)
+        self.stored_events[event.event_id] = event
+        resolve(self._hs.event_rules.on_new_event(event.event_id))
+        return event
+
     def made_after(
         self, event_dict: dict[str, Any], follows: list[str] | None, allowed_by: list[str] | None
     ) -> FakeEvent:

@@ -16,6 +16,7 @@ import { Foreign } from "./foreign.tsx";
 import {
   type BlockedCommunity,
   type ClosingCommunity,
+  canBeListed,
   type KnownCommunityAnswer,
   type Listed,
   serverOf,
@@ -469,11 +470,14 @@ function BlockedEntry({
           <button type="button" onClick={() => setAction("unblock")}>
             {T.unblock}
           </button>
-          {hasDirectory === true && server !== undefined && !delisted && (
-            <button type="button" onClick={() => setAction("delist")}>
-              {T.delistToo}
-            </button>
-          )}
+          {hasDirectory === true &&
+            server !== undefined &&
+            canBeListed(community.space_id) &&
+            !delisted && (
+              <button type="button" onClick={() => setAction("delist")}>
+                {T.delistToo}
+              </button>
+            )}
         </p>
       )}
     </article>

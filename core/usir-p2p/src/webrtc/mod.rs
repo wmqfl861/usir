@@ -66,7 +66,7 @@ use usir_types::signaling::{
     ByeReason, HandshakeNonce, IncomingSignal, SessionDescription, SessionId, Signal, SignalBody, Signaling,
 };
 use usir_types::transport::{ConnectAttempt, ConnectRequest, Connector, codes};
-use usir_types::{Clock, ErrorKind, MasterKey, Result, Rng, RoomId, Timestamp, UsirError};
+use usir_types::{Clock, ErrorKind, MasterKey, Result, Rng, RoomId, UsirError};
 
 use self::attempt::{Answered, Attempt, Offered, Role, Running};
 use self::peer::{Peer, PeerEvent, fingerprint};
@@ -194,18 +194,17 @@ struct Inner {
 struct Sessions {
     /// Attempts that are not over.
     live: HashMap<SessionId, Arc<Attempt>>,
-    /// Attempts whose offer expired unanswered, until when they are
-    /// remembered.
-    expired: HashMap<SessionId, (Arc<Attempt>, Timestamp)>,
-    /// Offers this side accepted whose attempt is over, until when they are
-    /// remembered.
-    accepted: HashMap<SessionId, Timestamp>,
+    /// Attempts whose offer expired unanswered, and up to which uptime of
+    /// this phone they are remembered.
+    expired: HashMap<SessionId, (Arc<Attempt>, Duration)>,
+    /// The same for offers this side accepted whose attempt is over.
+    accepted: HashMap<SessionId, Duration>,
 }
 
 impl Sessions {
     /// Whether `session_id` is taken: by an attempt that is not over, or by
     /// an offer this side accepted before.
-    fn knows(&self, session_id: &SessionId, now: Timestamp) -> bool {
+    fn knows(&self, session_id: &SessionId, now: Duration) -> bool {
         self.live.contains_key(session_id) || self.accepted.get(session_id).is_some_and(|until| *until > now)
     }
 
@@ -213,7 +212,7 @@ impl Sessions {
     /// is remembered until then: an offer of this side that expired
     /// unanswered, for a late answer; an offer this side accepted, so that
     /// it is not accepted again.
-    fn end(&mut self, attempt: &Attempt, remember_until: Option<Timestamp>, now: Timestamp) {
+    fn end(&mut self, attempt: &Attempt, remember_until: Option<Duration>, now: Duration) {
         let ended = self.live.remove(&attempt.session_id);
         self.expired.retain(|_, (_, until)| *until > now);
         self.accepted.retain(|_, until| *until > now);
@@ -346,7 +345,7 @@ impl Inner {
     }
 
     fn register(&self, attempt: &Arc<Attempt>) -> bool {
-        let now = self.clock.now();
+        let now = self.clock.uptime();
         let mut sessions = lock(&self.sessions);
         if sessions.knows(&attempt.session_id, now) {
             return false;
@@ -359,7 +358,7 @@ impl Inner {
     /// session: an offer whose answer could not be sent can be accepted
     /// again.
     fn drop_early(&self, attempt: &Attempt) {
-        lock(&self.sessions).end(attempt, None, self.clock.now());
+        lock(&self.sessions).end(attempt, None, self.clock.uptime());
     }
 
     fn new_attempt(
@@ -370,15 +369,15 @@ impl Inner {
         peer: DeviceTarget,
         master_key: MasterKey,
     ) -> (Arc<Attempt>, mpsc::UnboundedReceiver<SignalBody>) {
-        let started = self.clock.now();
+        let deadline = self.clock.uptime().saturating_add(self.settings.attempt_lifetime);
         let (attempt, inputs) = Attempt::new(
             role,
             session_id,
             room_id,
             peer,
             master_key,
-            started,
-            started.saturating_add(self.settings.attempt_lifetime),
+            self.clock.now(),
+            deadline,
             self.clock.clone(),
             self.signaling.clone(),
             Arc::downgrade(&self.sessions),
@@ -428,13 +427,14 @@ impl Inner {
             nonce: nonce.clone(),
             relay_only,
         });
-        let sent = attempt.send(body).await?;
+        let before = self.clock.uptime();
+        let Signal { sent, expires, .. } = attempt.send(body).await?.signal;
         Ok(Offered {
             sdp,
             nonce,
             own: self.endpoint(own),
             relay_only,
-            answer_deadline: sent.signal.expires,
+            answer_deadline: before.saturating_add(expires.saturating_duration_since(sent)),
             expired_memory: SESSION_MEMORY,
         })
     }

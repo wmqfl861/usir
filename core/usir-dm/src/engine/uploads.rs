@@ -79,7 +79,7 @@ impl Core {
     /// The server took a message as `event`.
     pub fn on_posted(&mut self, id: &ConversationId, attempt: u64, message: MessageId, event: EventId) {
         let has_files = self.lines.get(id).is_some_and(|line| line.has_files(&message));
-        self.deliver(id, |line, now| line.server_sent(attempt, &event, now));
+        self.deliver(id, |line, now| line.server_sent(attempt, &event, now.on_server()));
         if has_files {
             self.unsaved.insert(Kept::Shown(id.clone(), message, event));
         }

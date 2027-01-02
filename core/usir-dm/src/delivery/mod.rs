@@ -85,7 +85,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use usir_types::archive::{MessageRecord, Mutation, RecalledBy};
-use usir_types::{ConversationId, DeviceId, EventId, MessageId, Result, Rng, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{
+    ConversationId, DeviceId, EventId, MessageId, Moment, Result, Rng, RoomId, Timestamp, UserId, UsirError,
+};
 
 pub(crate) use backup::{Found, Saved};
 pub use seqs::{MAX_GAPS, SeqSet, ack_covers, ack_is_valid};
@@ -124,8 +126,12 @@ pub struct DeliveryConfig {
     /// How far ahead of the local time a received clock may be before the
     /// message is ordered by when it came instead: 5 minutes.
     pub max_clock_lead: Duration,
-    /// How long the server keeps a message the peer has not fetched, from
-    /// `server_info` (`retention.dm_days`): 3 days.
+    /// How far ahead of the server's the clock of this phone may be before
+    /// messages bear the time of the server instead: 1 minute. The clocks of
+    /// two phones that keep to it do not differ by [`Self::max_clock_lead`].
+    pub max_own_lead: Duration,
+    /// How long the server keeps a message the peer has not fetched, by its
+    /// own clock, from `server_info` (`retention.dm_days`): 3 days.
     pub server_retention: Duration,
     /// How long after its post a message on the server may be missing from
     /// a receipt that confirms later ones before it is sent again: 1 minute.
@@ -136,6 +142,7 @@ impl Default for DeliveryConfig {
     fn default() -> Self {
         Self {
             max_clock_lead: Duration::from_secs(5 * 60),
+            max_own_lead: Duration::from_secs(60),
             server_retention: Duration::from_secs(3 * 24 * 60 * 60),
             resend_after: Duration::from_secs(60),
         }
@@ -335,6 +342,19 @@ pub struct Step {
     pub mutations: Vec<Mutation>,
     /// Then do these, in order.
     pub actions: Vec<Action>,
+}
+
+impl DeliveryConfig {
+    /// The time that a message written `now` bears: the one of the phone,
+    /// unless that is ahead of the server's.
+    ///
+    /// When it is too early, the message still comes behind all that its
+    /// phone knows of. When it is too late, though, the answers come before
+    /// the message, and so does whatever the peer writes until that time.
+    pub fn time(&self, now: Moment) -> Timestamp {
+        let is_ahead = |server: &Timestamp| now.phone > server.saturating_add(self.max_own_lead);
+        now.server.filter(is_ahead).unwrap_or(now.phone)
+    }
 }
 
 /// The persisted state of one direct chat.
@@ -805,7 +825,8 @@ impl Delivery {
         self.channel.is_none() && self.messages().any(|(entry, _)| waits(entry))
     }
 
-    /// When [`Delivery::check_retention`] next finds something.
+    /// When [`Delivery::check_retention`] next finds something, by the clock
+    /// of the server.
     pub fn next_expiry(&self) -> Option<Timestamp> {
         let on_server = self.state.outgoing.iter().filter(|e| e.slot == Slot::OnServer);
         let kept = self.config.server_retention + Duration::from_millis(1);
@@ -860,7 +881,7 @@ impl Delivery {
         let mut content = Map::new();
         content.insert("msgtype".to_owned(), "m.text".into());
         content.insert("body".to_owned(), note.text.clone().into());
-        let place = self.place(clock, at);
+        let place = self.place(clock, at.into());
         self.state.earliest = millis(place) + 1;
         let sender = if own { &self.chat.me } else { &self.chat.peer };
         let message = MessageRecord {
@@ -894,7 +915,7 @@ impl Delivery {
         &mut self,
         content: Map<String, Value>,
         reply_to: Option<MessageId>,
-        now: Timestamp,
+        now: impl Into<Moment>,
         rng: &dyn Rng,
     ) -> Result<(MessageId, Step)> {
         check_content(&content)?;
@@ -902,7 +923,7 @@ impl Delivery {
         if serde_json::to_vec(&content).map_or(usize::MAX, |json| json.len()) > MAX_CONTENT_LEN {
             return Err(UsirError::invalid_input("the message is too long"));
         }
-        let clock = self.tick(now);
+        let clock = self.tick(now.into());
         let id = MessageId::generate(timestamp(clock), rng);
         let mut step = Step::default();
         let record = MessageRecord {
@@ -1247,10 +1268,10 @@ impl Delivery {
     }
 
     /// The post `attempt` of a message went through, as the room event
-    /// `event`; the next one follows. If the peer's summary already came on
-    /// the open channel, it did not have this copy: the message goes on the
-    /// channel too, as for the messages on the server when the summary came
-    /// ([`Delivery::on_summary`]).
+    /// `event`, when it was `now` on the server; the next one follows. If the
+    /// peer's summary already came on the open channel, it did not have this
+    /// copy: the message goes on the channel too, as for the messages on the
+    /// server when the summary came ([`Delivery::on_summary`]).
     pub fn server_sent(&mut self, attempt: u64, event: &EventId, now: Timestamp) -> Step {
         if let Some(message) = self.posted_as(attempt).and_then(Outgoing::message_mut) {
             note_copy(&mut message.paths, &mut message.events, event);
@@ -1316,7 +1337,8 @@ impl Delivery {
 
     /// Marks the messages the server dropped after its retention period as
     /// not received by the peer; they are sent again once the peer shows up.
-    /// The same goes for recalls, although the server keeps those longer.
+    /// The same goes for recalls, although the server keeps those longer. It
+    /// is `now` on the server.
     pub fn check_retention(&mut self, now: Timestamp) -> Step {
         let mut step = Step::default();
         let retention = self.config.server_retention;
@@ -1366,9 +1388,9 @@ impl Delivery {
     /// whatever the path; every copy from the peer's current device is
     /// confirmed. A copy from a device the peer has left is only kept: its
     /// numbers belong to that device.
-    pub fn on_msg(&mut self, msg: IncomingMsg, path: Path, now: Timestamp) -> Step {
+    pub fn on_msg(&mut self, msg: IncomingMsg, path: Path, now: impl Into<Moment>) -> Step {
         let mut step = Step::default();
-        let (current, place) = self.count(msg.device.as_ref(), msg.epoch, [msg.seq], msg.clock, now);
+        let (current, place) = self.count(msg.device.as_ref(), msg.epoch, [msg.seq], msg.clock, now.into());
         // It came before, without its files, maybe under another number.
         let has_arrived = self.has_arrived(&msg.id);
         self.take_in(msg, path, place, &mut step);
@@ -1381,9 +1403,9 @@ impl Delivery {
 
     /// The same for a message whose files are not here yet: nothing is
     /// confirmed until [`Delivery::on_files`], unless that was before.
-    pub fn on_msg_without_files(&mut self, msg: IncomingMsg, path: Path, now: Timestamp) -> Step {
+    pub fn on_msg_without_files(&mut self, msg: IncomingMsg, path: Path, now: impl Into<Moment>) -> Step {
         let mut step = Step::default();
-        let (current, place) = self.count(msg.device.as_ref(), msg.epoch, [], msg.clock, now);
+        let (current, place) = self.count(msg.device.as_ref(), msg.epoch, [], msg.clock, now.into());
         let (id, epoch, seq) = (msg.id.clone(), Some(msg.epoch), msg.seq);
         self.take_in(msg, path, place, &mut step);
         if current && self.state.peer_epoch == epoch {
@@ -1450,14 +1472,14 @@ impl Delivery {
         recall: &IncomingRecall,
         path: Path,
         known: Option<&MessageRecord>,
-        now: Timestamp,
+        now: impl Into<Moment>,
     ) -> Step {
         let mut step = Step::default();
         if known.is_some_and(|message| message.sender != self.chat.peer) {
             return step;
         }
         let seqs = std::iter::once(recall.seq).chain(recall.message_seq);
-        let (current, place) = self.count(Some(&recall.device), recall.epoch, seqs, recall.clock, now);
+        let (current, place) = self.count(Some(&recall.device), recall.epoch, seqs, recall.clock, now.into());
         // Its files are of no use to anybody any more.
         self.state.coming.remove(&recall.id);
         if known.is_none_or(|message| message.recalled_by().is_none()) {
@@ -1488,7 +1510,7 @@ impl Delivery {
         epoch: u64,
         seqs: impl IntoIterator<Item = u64>,
         clock: u64,
-        now: Timestamp,
+        now: Moment,
     ) -> (bool, Timestamp) {
         let place = self.place(clock, now);
         let current = match (device, &self.state.peer_device) {
@@ -1520,9 +1542,11 @@ impl Delivery {
     /// the timeline. One that is too far ahead counts as the time at which it
     /// is heard, behind everything before it. Nothing comes before the note
     /// that started the chat.
-    fn place(&mut self, clock: u64, now: Timestamp) -> Timestamp {
-        self.take_place(if self.is_ahead(clock, now) {
-            millis(now).max(self.state.clock + 1)
+    fn place(&mut self, clock: u64, now: Moment) -> Timestamp {
+        // The peer is not ahead when this phone is behind.
+        let latest = now.server.map_or(now.phone, |server| server.max(now.phone));
+        self.take_place(if self.is_ahead(clock, latest) {
+            millis(self.config.time(now)).max(self.state.clock + 1)
         } else {
             clock
         })
@@ -1545,8 +1569,8 @@ impl Delivery {
 
     /// The time of something that this side does `now`, behind everything
     /// that this phone knows of.
-    fn tick(&mut self, now: Timestamp) -> u64 {
-        self.state.clock = millis(now).max(self.state.clock + 1);
+    fn tick(&mut self, now: Moment) -> u64 {
+        self.state.clock = millis(self.config.time(now)).max(self.state.clock + 1);
         self.state.clock
     }
 
@@ -1558,7 +1582,8 @@ impl Delivery {
         self.flush(step, path == Path::Server);
     }
 
-    /// A receipt of the peer arrived on `path`.
+    /// A receipt of the peer arrived on `path`, when it was `now` on the
+    /// server.
     pub fn on_ack(&mut self, ack: &Ack, path: Path, now: Timestamp) -> Step {
         let mut step = Step::default();
         self.apply_ack(ack, now, &mut step);

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use futures::future::{Either, join, select};
 use tokio::net::UdpSocket;
 use tokio::sync::Notify;
-use usir_testkit::clock::ManualClock;
+use usir_testkit::clock::{ManualClock, PhoneClock};
 use usir_testkit::platform::SeededRng;
 use usir_testkit::signaling::{FakeSignaling, FakeSignalingNetwork, SentRecord, fake_master_key};
 use usir_types::error::codes as common_codes;
@@ -94,6 +94,7 @@ pub(super) fn loopback_settings() -> Settings {
 /// the signals its direct-chat engine would see.
 struct Phone {
     device: DeviceTarget,
+    clock: PhoneClock,
     connector: WebRtcConnector,
     inbox: BoxStream<'static, IncomingSignal>,
 }
@@ -122,16 +123,18 @@ impl Phone {
     ) -> Self {
         let signaling: FakeSignaling = network.device(device.clone());
         let inbox = signaling.subscribe();
+        let clock = PhoneClock::new(clock.clone());
         let connector = WebRtcConnector::with_settings(
             device.clone(),
             Arc::new(signaling),
             servers,
-            clock.clone(),
+            Arc::new(clock.clone()),
             Arc::new(SeededRng::new(seed)),
             loopback_settings(),
         );
         Self {
             device,
+            clock,
             connector,
             inbox,
         }
@@ -1054,7 +1057,9 @@ async fn only_offers_can_be_accepted_and_only_once() {
         common_codes::INVALID_INPUT
     );
     within(10, answering.connected()).await.unwrap();
-    // Also once the attempt is over, say for an offer delivered twice.
+    // Also once the attempt is over, say for an offer delivered twice, and
+    // whatever the user does to the clock meanwhile.
+    pair.bob.clock.set_ahead(24 * 60);
     assert_eq!(
         error_of(
             pair.bob

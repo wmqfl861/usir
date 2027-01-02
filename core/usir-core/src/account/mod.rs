@@ -44,8 +44,8 @@ use usir_types::crypto::ReauthCredential;
 use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{LoginResult, ServerAddress, Suspension};
 use usir_types::{
-    Archive, Clock, DeviceId, ErrorKind, MatrixGateway, Result, Rng, SecretStore, ServerApi, Servers, Timestamp,
-    UserId, UsirError,
+    Archive, Clock, DeviceId, ErrorKind, MatrixGateway, Result, Rng, SecretStore, ServerApi, ServerTime, Servers,
+    Timestamp, UserId, UsirError,
 };
 
 use self::close::Closing;
@@ -232,6 +232,14 @@ pub struct Login {
     pub device: Device,
     /// The modules of the account's server, for this device.
     pub server: Arc<dyn ServerApi>,
+}
+
+impl Login {
+    /// Says what time it is on the account's server.
+    pub fn server_time(&self) -> ServerTime {
+        let server = Arc::clone(&self.server);
+        Arc::new(move || server.server_time())
+    }
 }
 
 impl State {

@@ -17,6 +17,11 @@ of this server get it too, so that the app has one signal for every applicant.
   afterwards, outside Synapse's event notification, and so is the sending.
 - Dissolved: the service account takes waiting applicants out like everyone else, and the
   reconciler calls ``dissolved`` for each of them.
+- In vain: somebody applied in the same moment as they were banned, or as the community
+  stopped taking applications. Synapse stored the application and answered that it is there,
+  and yet it never holds: nobody can see it, and no event ends it. ``member_event`` has every
+  new application looked at again ``AGAIN_MS`` later, and the message names the ban, or else
+  the application itself.
 
 Best effort: Synapse keeps a message for another server until that server takes it,
 but a restart between the event and the send loses it, and a device the applicant
@@ -32,9 +37,13 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from usir_synapse.community import events as ev
-from usir_synapse.community.matrix import ActionFailed, Rooms, StateEvent
+from usir_synapse.community.matrix import ActionFailed, Rooms, StateEvent, state_event
+from usir_synapse.community.plan import MEMBER
 
 logger = logging.getLogger(__name__)
+
+#: By then, what happened in the same moment as an application has got here as well.
+AGAIN_MS = 5_000
 
 #: The event of a room as the admin API's room context gives it (client format), or
 #: None when the room has no such event.
@@ -57,14 +66,26 @@ class ApplicationNotices:
         self._service = service_user_id
         self._server_allowed = server_allowed
         self._later = later
+        #: The applications of the last moments that no other event has replaced.
+        self._new: set[str] = set()
 
     def member_event(self, event: Any) -> None:
         """A member event of a local space, once stored (``on_new_event``)."""
         target = event.get_state_key() or ""
         membership = event.content.get("membership")
+        replaced = event.unsigned.get("replaces_state")
+        self._new.discard(replaced)
+        if membership == "knock":
+            applied = state_event(event)
+
+            async def look_again() -> None:
+                await self._look_again(event.room_id, applied)
+
+            self._new.add(event.event_id)
+            self._later(f"community_application_{event.event_id}", AGAIN_MS, look_again)
+            return
         if membership not in ("leave", "ban") or event.sender in (target, self._service):
             return  # withdrawn by the applicant, or the reconciler's (``dissolved``)
-        replaced = event.unsigned.get("replaces_state")
         if not isinstance(replaced, str):
             return  # no membership before
         reason = event.content.get("reason")
@@ -85,14 +106,34 @@ class ApplicationNotices:
 
         self._later(f"community_application_{event.event_id}", 0, after_a_knock)
 
+    async def _look_again(self, space_id: str, applied: StateEvent) -> None:
+        """Whether an application holds that nothing has replaced since it came."""
+        if applied.event_id not in self._new:
+            return
+        self._new.discard(applied.event_id)
+        user_id, marker = applied.state_key, (ev.DISSOLVED, "")
+        state = await self._rooms.state(space_id, [(MEMBER, user_id), marker])
+        now = state.get((MEMBER, user_id))
+        if now is not None and now.membership == "ban":
+            await self._tell(space_id, user_id, "banned", now, now.content.get("reason"))
+        elif now is None or now.membership == "leave":
+            outcome = "dissolved" if marker in state else "refused"
+            await self._tell(space_id, user_id, outcome, applied)
+
     async def dissolved(self, space_id: str, user_id: str, removal: StateEvent) -> None:
         """The reconciler removed a waiting applicant from a dissolved community."""
+        await self._tell(space_id, user_id, "dissolved", removal)
+
+    async def _tell(
+        self, space_id: str, user_id: str, outcome: str, by: StateEvent, reason: Any = None
+    ) -> None:
         closed = ev.ApplicationClosed(
             server_name=self._rooms.server_name,
             space_id=space_id,
-            outcome="dissolved",
-            event_id=removal.event_id,
-            ts=removal.origin_server_ts,
+            outcome=outcome,
+            event_id=by.event_id,
+            ts=by.origin_server_ts,
+            reason=reason if isinstance(reason, str) else None,
         )
         await self.send(user_id, closed)
 

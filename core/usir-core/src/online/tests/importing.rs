@@ -17,12 +17,13 @@ use usir_security::backup::origin::Origin;
 use usir_security::password::Password;
 use usir_security::provider::SetUp;
 use usir_testkit::archive::MemoryArchive;
+use usir_testkit::clock::PhoneClock;
 use usir_types::archive::{ConversationKind, ConversationRecord, FileRole, MessageRecord, Mutation, Window};
 use usir_types::error::codes as client_codes;
 use usir_types::{AppLifecycle, Archive, ConversationId, ErrorKind, MessageId, Result, Timestamp, UsirError};
 
 use super::backups::{PASSWORD, open, with_a_key};
-use super::modules::{SECOND, TENTH, in_time, start_chat, takes, time_goes_by};
+use super::modules::{SECOND, TENTH, in_time, is_on_the_server, start_chat, takes, time_goes_by};
 use super::*;
 use crate::backup_files::tests::put_file;
 use crate::backup_files::{self, BackupFile, Progress, Stage};
@@ -39,7 +40,12 @@ impl App {
     /// The app on a new phone of the account with that address, which another
     /// phone still has.
     pub(super) async fn on_a_new_phone(world: &World, email: &str) -> Self {
-        let app = Self::open(world, Phone::new(world)).await;
+        Self::on_a_new_phone_with(Arc::new(world.clock.clone()), world, email).await
+    }
+
+    /// The same on a phone that has `clock`.
+    async fn on_a_new_phone_with(clock: Arc<dyn Clock>, world: &World, email: &str) -> Self {
+        let app = Self::with_clock(Phone::new(world), clock).await;
         world.log_in(&app.account, email).await.unwrap();
         app.shows(Connection::Connected).await;
         assert_eq!(stands(&app.account).0, Phase::TakeoverPending);
@@ -290,6 +296,28 @@ async fn what_the_old_phone_had_not_sent_waits_for_the_user() {
     }
     assert_eq!(new.says(&chat).await, ["one"]);
     assert_eq!(bob.says(&chat).await, [""; 0]);
+}
+
+/// The server keeps it for some days, by its own clock.
+#[tokio::test]
+async fn what_the_server_took_lately_does_not_wait_for_the_user() {
+    let world = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let old = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let chat = start_chat(&old, &bob).await;
+    bob.host.set_network(NetworkState::Offline);
+    bob.shows(Connection::NoNetwork).await;
+    old.send(&chat, "one").await;
+    in_time(&world, || is_on_the_server(&old, &chat)).await;
+    let (path, _) = old.writes_a_backup(&dir, "a.usir").await;
+
+    let clock = PhoneClock::new(Arc::new(world.clock.clone()));
+    clock.set_ahead(5 * 24 * 60);
+    let new = App::on_a_new_phone_with(Arc::new(clock), &world, ALICE).await;
+    let import = new.imports(&Arc::new(open(path).await), false).await;
+    let imported = takes(&world, TENTH, import.ends()).await.0.unwrap();
+    assert_eq!((imported.conversations, imported.unsent), (1, 0));
 }
 
 /// The seed of a key identity logs in, and the rest of the file comes after

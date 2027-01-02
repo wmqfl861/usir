@@ -244,7 +244,7 @@ impl Core {
 
     /// What a check found, for every chat with that account.
     fn apply_check(&mut self, check: &IdentityCheck) {
-        let now = self.now();
+        let (now, time) = (self.now(), self.time());
         let peer = &check.user_id;
         let updating = is_updating(check).then(|| *self.updating.entry(peer.clone()).or_insert(now));
         if updating.is_none() {
@@ -293,7 +293,7 @@ impl Core {
                     // The user verified the identity that the account has.
                     Some(registration) if proceeds => self.identified(&id, registration),
                     _ => {
-                        chat.stands(standing, now);
+                        chat.stands(standing, time);
                         self.unsaved.insert(Kept::Chat(id));
                     }
                 }
@@ -310,7 +310,7 @@ impl Core {
                 registration.declared = declared;
                 chat.record_due = chat.state != ChatState::Incoming;
             }
-            chat.stands(standing, now);
+            chat.stands(standing, time);
             // While the identity stood against it, no request went out.
             chat.looked = None;
             self.unsaved.insert(Kept::Chat(id.clone()));

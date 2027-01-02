@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::FutureExt;
-use usir_testkit::clock::ManualClock;
+use usir_testkit::clock::{ManualClock, PhoneClock};
 use usir_testkit::platform::SeededRng;
 use usir_testkit::signaling::{FakeSignalingNetwork, fake_master_key};
 use usir_types::signaling::{SessionDescription, SignalingConfig};
@@ -51,7 +51,7 @@ impl Clock for Jumping {
 #[test]
 fn a_deadline_waits_for_the_clock() {
     let clock = ManualClock::default();
-    let wake = clock.now().saturating_add(Duration::from_secs(10));
+    let wake = clock.uptime() + Duration::from_secs(10);
     let mut sleeping = pin!(sleep_until(&clock, wake));
     assert!(sleeping.as_mut().now_or_never().is_none());
     clock.advance(Duration::from_millis(9_999));
@@ -66,20 +66,39 @@ fn a_deadline_holds_when_the_clock_moves_as_the_sleep_starts() {
     // Past the deadline as the sleep starts: done at once, where a sleep of
     // the 10 s computed before would end 11 s late.
     let past = Jumping::new(Duration::from_secs(11));
-    let wake = past.now().saturating_add(Duration::from_secs(10));
+    let wake = past.uptime() + Duration::from_secs(10);
     assert!(sleep_until(&past, wake).now_or_never().is_some());
 
     // Short of it: the sleep that counts ends at the deadline, not 4 s
     // after it.
     let short = Jumping::new(Duration::from_secs(4));
-    let wake = short.now().saturating_add(Duration::from_secs(10));
+    let wake = short.uptime() + Duration::from_secs(10);
     let mut sleeping = pin!(sleep_until(&short, wake));
     assert!(sleeping.as_mut().now_or_never().is_none());
-    assert_eq!(short.clock.next_deadline(), Some(wake));
+    assert_eq!(short.clock.next_deadline(), Some(Timestamp::UNIX_EPOCH + wake));
     assert_eq!(short.clock.pending_sleeps(), 1);
     short.clock.advance(Duration::from_millis(5_999));
     assert!(sleeping.as_mut().now_or_never().is_none());
     short.clock.advance(Duration::from_millis(1));
+    assert!(sleeping.as_mut().now_or_never().is_some());
+}
+
+#[test]
+fn a_deadline_holds_whatever_the_user_does_to_the_clock() {
+    let passes = ManualClock::default();
+    let clock = PhoneClock::new(Arc::new(passes.clone()));
+    let wake = clock.uptime() + Duration::from_secs(10);
+    for minutes_ahead in [24 * 60, -24 * 60] {
+        let mut sleeping = pin!(sleep_until(&clock, wake));
+        assert!(sleeping.as_mut().now_or_never().is_none());
+        clock.set_ahead(minutes_ahead);
+        passes.advance(Duration::from_secs(4));
+        assert!(sleeping.as_mut().now_or_never().is_none(), "{minutes_ahead}");
+    }
+    let mut sleeping = pin!(sleep_until(&clock, wake));
+    assert!(sleeping.as_mut().now_or_never().is_none());
+    clock.set_ahead(0);
+    passes.advance(Duration::from_secs(2));
     assert!(sleeping.as_mut().now_or_never().is_some());
 }
 
@@ -108,7 +127,7 @@ async fn an_answer_that_comes_in_as_the_offer_expires_gets_one_bye() {
         bob.clone(),
         fake_master_key(&bob.user_id),
         now,
-        now.saturating_add(Duration::from_secs(30)),
+        clock.uptime() + Duration::from_secs(30),
         clock.clone(),
         Arc::new(network.device(alice.clone())),
         Arc::downgrade(&sessions),

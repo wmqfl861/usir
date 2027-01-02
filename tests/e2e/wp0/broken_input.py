@@ -13,7 +13,8 @@ if it is an error.
 ``events`` lets hs3, which has no U社 module, make a community, a channel and a private
 chat of its own, with people from hs1 and hs2 in them. It says there what the schemas of
 contracts/events have as examples, broken in the same way. What it says afterwards has to
-arrive at the others.
+arrive at the others. hs1 and hs2 restart once at the start: where another server answers,
+they keep for an hour, also when it was hs3 that did not run yet.
 
 Neither may leave an error in the log of a homeserver. Both find a new operation or event
 in the contracts by themselves. What goes wrong is printed as it was sent, with the seed.
@@ -54,6 +55,7 @@ from devenv import (  # noqa: E402
     admin_session,
     arrives,
     community,
+    compose,
     create_room,
     interoperate_with_all,
     join,
@@ -61,12 +63,14 @@ from devenv import (  # noqa: E402
     login,
     logs,
     need,
+    profile,
     put_state,
     q,
     register,
     req,
     send,
     third_server,
+    wait_healthy,
 )
 
 THREADS = 4
@@ -367,6 +371,9 @@ class Events:
         tag = str(int(time.time()))
         self.carol, carol_id = register(HS3, f"carol{tag}")
         self.others = {HS1: login(HS1, f"alice{tag}"), HS2: login(HS2, f"bob{tag}")}
+        for _, user_id in self.others.values():
+            # A server that did not reach hs3 waits before it tries again, or hears from it.
+            need("say hello", *profile(HS3, self.carol, user_id))
         self.people = [carol_id, *(user_id for _, user_id in self.others.values())]
         origin = {"v": 1, "encrypted": False}
         space = self.room({"type": "m.space", "org.usir.origin": origin}, "org.usir.community")
@@ -468,9 +475,13 @@ if __name__ == "__main__":
     print(f"--seed {options.seed}")
     results = Results()
     check = results.check
-    started = log_time()
     if options.part != "requests":
         atexit.register(third_server())
+        compose("restart", "hs1", "hs2")
+        for base in (HS1, HS2):
+            wait_healthy(base)
+    started = log_time()
+    if options.part != "requests":
         Events(options.seed).run(options.events)
     if options.part != "events":
         Requests(options.seed).run(options.rounds)
