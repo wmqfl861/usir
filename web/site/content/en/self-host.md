@@ -48,6 +48,8 @@ sudo bash install.sh --domain chat.example.org
 
 The script checks the system, memory, disk, time sync, DNS and ports; installs Docker from Docker's own repository if it is missing; creates the keys; builds the images on the server; writes the configuration, starts the services and finally checks them. The ingress proxy gets and renews the certificate from Let's Encrypt by itself, usually in less than a minute the first time.
 
+Before it starts the services, the script also has the machine send data with BBR, so that pictures and files get through lines that lose packets. Other programs on the machine then use it too; if you have chosen another way of sending yourself, the script leaves it alone. To go back, write `cubic` in place of `bbr` in `/etc/sysctl.d/60-usir.conf` and restart the machine; upgrades do not change it again.
+
 On a fresh server all of it takes about 2 minutes, depending on the network.
 
 What the script, the check of the server and `usir-admin` print is in Chinese for now, while the web console is in English as well. These are the words to look for:
@@ -542,10 +544,10 @@ If someone got into the server itself, do not use that machine any more, because
 ## Uninstalling {#uninstall}
 
 ```sh
-cd /opt/usir && docker compose down
+cd /opt/usir && docker compose down -v
 ```
 
-If you set up a daily backup, also run `sudo systemctl disable --now usir-backup.timer && sudo rm /etc/systemd/system/usir-backup.*`. Then delete `/opt/usir` and `/usr/local/bin/usir-admin`. The images still take about 2 GB; if nothing else on the machine uses Docker, `docker system prune -a` removes them. Make a [backup](#backup) first and store it and the backup key elsewhere: without one, the accounts and communities on the server cannot be brought back.
+If you set up a daily backup, also run `sudo systemctl disable --now usir-backup.timer && sudo rm /etc/systemd/system/usir-backup.*`. Then delete `/opt/usir`, `/usr/local/bin/usir-admin` and `/etc/sysctl.d/60-usir.conf` (after a restart the machine sends data the way it did before). The images still take about 2 GB; if nothing else on the machine uses Docker, `docker system prune -a` removes them. Make a [backup](#backup) first and store it and the backup key elsewhere: without one, the accounts and communities on the server cannot be brought back.
 
 ## No IP addresses kept {#ip}
 

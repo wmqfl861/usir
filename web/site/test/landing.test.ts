@@ -14,6 +14,7 @@ import { readText, sitePages } from "../tools/pages.ts";
 import { CHROME, QQ, SAFARI, WECHAT, WEIBO, WINDOWS } from "./agents.ts";
 import { type Watch, watch } from "./guard.ts";
 import { readCode, squaresOf } from "./qr-reader.ts";
+import { CHINESE, readable } from "./wording.ts";
 
 const USER = "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test";
 const KEY = "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY";
@@ -77,6 +78,7 @@ describe("a user link", () => {
     });
     expect(document.documentElement.lang).toBe("zh-CN");
     expect(byId("title").textContent).toBe("U社 联系人链接");
+    expect(byId("text").textContent).toBe(LANDING.zh.userText);
     expect(document.title).toBe("U社 联系人链接");
     expect(byId("subject").textContent).toBe(USER);
     expect(byId("subject").hidden).toBe(false);
@@ -105,6 +107,7 @@ describe("a community link", () => {
     renderLanding(document, { search: "", hash }, on(CHROME, "en-GB", "zh-CN"));
     expect(document.documentElement.lang).toBe("en");
     expect(byId("title").textContent).toBe("U社 community link");
+    expect(byId("text").textContent).toBe(LANDING.en.communityText);
     expect(byId("subject").textContent).toBe("hs1.usir.test");
     expect(link("open").getAttribute("href")).toBe(`usir://c${hash}`);
     expect(link("download").getAttribute("href")).toBe("/en/download");
@@ -294,6 +297,20 @@ describe.each(["zh", "en"] as const)("where the page is (%s)", (language) => {
     expect(byId("note").textContent).toBe("");
     expect(byId("link").textContent).toBe("");
   });
+});
+
+it.each([
+  ["a user link", "u", `#${USER}/${KEY}/${CURRENT}`],
+  ["a community link", "c", `#hs1.usir.test/${SPACE}`],
+  ["one that does not read", "c", "#nothing"],
+] as const)("%s has nothing in Chinese for an English browser", (_name, kind, hash) => {
+  for (const device of [SAFARI, WECHAT, QQ, WEIBO, WINDOWS]) {
+    show(kind);
+    expect(readable(document)).toMatch(CHINESE);
+    renderLanding(document, { search: "", hash }, on(device, "en"));
+    expect(readable(document)).not.toMatch(CHINESE);
+    expect(readable(document)).toContain(LANDING.en.download);
+  }
 });
 
 it.each(["zh", "en"] as const)(

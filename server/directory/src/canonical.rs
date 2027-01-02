@@ -264,6 +264,8 @@ mod tests {
     fn rejects_floats_and_large_integers() {
         assert!(parse_strict(b"1.0").is_err());
         assert!(parse_strict(b"1e2").is_err());
+        assert!(parse_strict(b"-1.5").is_err());
+        assert!(parse_strict(b"0.0").is_err());
         assert!(parse_strict(b"9007199254740992").is_err());
         assert!(parse_strict(b"-9007199254740992").is_err());
         assert_eq!(canon("9007199254740991"), "9007199254740991");

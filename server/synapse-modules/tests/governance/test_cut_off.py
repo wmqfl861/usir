@@ -104,13 +104,14 @@ class Fragile(Server):
         """What has come of it. Not the log: a row too many does no harm."""
         _, _, media, state, sent, told = self.everything()
         found: dict[str, Any] = {"media": media, "state": state, "sent": sent}
-        found["told"] = sorted(set(map(repr, told)))
+        # In orders that do not come from the names made at random.
+        found["told"] = sorted(VARIES.sub("…", one) for one in set(map(repr, told)))
         for user_id in (ALICE, BOB):
             found[user_id] = self.api.users[user_id]
         for table in self.api.db.tables():
             if table != "usir_governance_actions":
                 rows = self.api.db.query(f"SELECT * FROM {table}")  # noqa: S608
-                found[table] = sorted(map(repr, rows))
+                found[table] = sorted(VARIES.sub("…", repr(row)) for row in rows)
         return {name: VARIES.sub("…", repr(what)) for name, what in found.items()}
 
 
