@@ -15,6 +15,9 @@ export interface Told {
 
 export interface Account {
   user_id: string;
+  /** What everybody sees of it; in a community it can have others (people.tsx). */
+  name?: string;
+  avatar?: string;
   state: AccountState;
   created_ts?: number;
   suspended_ts?: number;
@@ -61,6 +64,7 @@ export interface KnownCommunity {
   blocked: boolean;
   name?: string;
   description?: string;
+  avatar?: string;
   owner?: string;
   join_mode?: "open" | "approval" | "invite";
   created_ts?: number;

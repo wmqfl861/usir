@@ -27,5 +27,5 @@ Future<void> tellGoodBackup(BuildContext context, KeyBackupCheck check) async {
         ? texts.keysBackupNext
         : texts.keysBackupGood,
   );
-  if (context.mounted) closePage(context, true);
+  if (context.mounted) closePageOf(context, true);
 }

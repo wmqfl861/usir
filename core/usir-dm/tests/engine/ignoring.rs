@@ -73,8 +73,10 @@ fn a_new_phone_blocks_from_its_first_sync_on() {
     assert_eq!(world.blocks(&bob), []);
     world.sync(&alice);
     world.send(&alice, &chat, "Are you there?").unwrap();
-    // Another app put the account itself there.
-    world.write_ignore_list(&bob, &[&alice.user, &bob.user]);
+    // Another app put the account itself there, and what is no account at all.
+    let broken = ["", "@", "alice", "alice:one.test", "@alice", "@alice:", "@:one.test"].map(UserId::new);
+    let listed: Vec<&UserId> = [&alice.user, &bob.user].into_iter().chain(&broken).collect();
+    world.write_ignore_list(&bob, &listed);
     world.sync(&bob);
     let blocks = world.blocks(&bob);
     let [block] = &blocks[..] else {

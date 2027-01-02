@@ -4,22 +4,24 @@
 //! is read from and written into connection descriptions and candidates.
 
 use std::net::{IpAddr, SocketAddr};
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait_crate::async_trait;
+use rtc::peer_connection::configuration::setting_engine::{IceSpedMode, SctpSnapMode};
 use rtc_ice::mdns::MulticastDnsMode;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use usir_types::signaling::MAX_CANDIDATE_CHARS;
 use usir_types::transport::local_address_allowed;
 use usir_types::{ConnectionKind, Result};
 use webrtc::data_channel::{DataChannel, RTCDataChannelInit};
 use webrtc::peer_connection::{
     PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfiguration, RTCConfigurationBuilder,
-    RTCIceCandidate, RTCIceCandidateInit, RTCIceCandidateType, RTCIceGatheringState, RTCIceServer,
-    RTCIceTransportPolicy, RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription, SettingEngine,
-    SettingEngineBuilder,
+    RTCIceCandidate, RTCIceCandidateInit, RTCIceCandidateType, RTCIceConnectionState, RTCIceGatheringState,
+    RTCIceServer, RTCIceTransportPolicy, RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription,
+    SettingEngine, SettingEngineBuilder,
 };
 use webrtc::runtime::default_runtime;
 
@@ -66,28 +68,35 @@ pub(super) enum PeerEvent {
     State(RTCPeerConnectionState),
 }
 
-struct Handler(mpsc::UnboundedSender<PeerEvent>);
+struct Handler {
+    events: mpsc::UnboundedSender<PeerEvent>,
+    ice_changed: Arc<Notify>,
+}
 
 #[async_trait]
 impl PeerConnectionEventHandler for Handler {
     async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
         let relay = event.candidate.typ == RTCIceCandidateType::Relay;
         if let Ok(init) = event.candidate.to_json() {
-            let _ = self.0.send(PeerEvent::Candidate {
+            let _ = self.events.send(PeerEvent::Candidate {
                 line: init.candidate,
                 relay,
             });
         }
     }
 
+    async fn on_ice_connection_state_change(&self, _: RTCIceConnectionState) {
+        self.ice_changed.notify_waiters();
+    }
+
     async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
         if state == RTCIceGatheringState::Complete {
-            let _ = self.0.send(PeerEvent::GatheringComplete);
+            let _ = self.events.send(PeerEvent::GatheringComplete);
         }
     }
 
     async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
-        let _ = self.0.send(PeerEvent::State(state));
+        let _ = self.events.send(PeerEvent::State(state));
     }
 }
 
@@ -96,6 +105,8 @@ pub(super) struct Peer {
     connection: Arc<dyn PeerConnection>,
     channel: Arc<dyn DataChannel>,
     files: Arc<dyn DataChannel>,
+    /// Wakes whoever waits for a path.
+    ice_changed: Arc<Notify>,
     closed: AtomicBool,
 }
 
@@ -110,7 +121,11 @@ impl Peer {
     ) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<PeerEvent>)> {
         let runtime = default_runtime().ok_or_else(|| connect_failed("no runtime for webrtc"))?;
         let (events, receiver) = mpsc::unbounded_channel();
-        let handler: Arc<dyn PeerConnectionEventHandler> = Arc::new(Handler(events));
+        let ice_changed = Arc::new(Notify::new());
+        let handler: Arc<dyn PeerConnectionEventHandler> = Arc::new(Handler {
+            events,
+            ice_changed: ice_changed.clone(),
+        });
         let build = |udp_addrs: Vec<SocketAddr>| {
             PeerConnectionBuilder::new()
                 .with_configuration(configuration(Vec::new(), false))
@@ -150,6 +165,7 @@ impl Peer {
             connection,
             channel,
             files,
+            ice_changed,
             closed: AtomicBool::new(false),
         };
         Ok((Arc::new(peer), receiver))
@@ -228,10 +244,11 @@ impl Peer {
     }
 
     /// Adds a candidate of the peer, already checked with
-    /// [`remote_candidate_allowed`]. Returns whether ICE took it.
+    /// [`remote_candidate_allowed`], with the rank that it has for this side.
+    /// Returns whether ICE took it.
     pub(super) async fn add_remote_candidate(&self, line: &str) -> bool {
         let init = RTCIceCandidateInit {
-            candidate: line.to_owned(),
+            candidate: ranked(line),
             sdp_mid: Some("0".to_owned()),
             sdp_mline_index: Some(0),
             ..Default::default()
@@ -240,13 +257,27 @@ impl Peer {
     }
 
     /// The path ICE selected: relayed if either end of the selected pair is
-    /// a relay candidate. `None` while nothing is selected.
+    /// a relay candidate. Waits for ICE to select one, which can be after the
+    /// data channels opened: the handshakes go along with the checks, and a
+    /// direct path has its time to come before a relayed one is selected.
+    pub(super) async fn connection_kind(&self) -> ConnectionKind {
+        loop {
+            let mut changed = pin!(self.ice_changed.notified());
+            changed.as_mut().enable();
+            if let Some(kind) = self.selected_kind().await {
+                return kind;
+            }
+            changed.await;
+        }
+    }
+
+    /// [`Peer::connection_kind`], or `None` while nothing is selected.
     ///
     /// Read from the ICE transport, not from the statistics: in webrtc-rs
     /// 0.21.4 a candidate pair's statistics name its candidates by their
     /// bare ids, but the candidates' own entries carry a prefix, so they are
     /// never found.
-    pub(super) async fn connection_kind(&self) -> Option<ConnectionKind> {
+    async fn selected_kind(&self) -> Option<ConnectionKind> {
         let ice = self.connection.sctp().await?.transport().ice_transport();
         let pair = ice.get_selected_candidate_pair().await.ok()??;
         let signaled = ice.get_remote_candidates().await.unwrap_or_default();
@@ -306,8 +337,18 @@ fn setting_engine(loopback: bool, relay_only: bool) -> SettingEngine {
             Some(ICE_KEEPALIVE_INTERVAL),
         )
         .with_relay_acceptance_min_wait(Some(relay_wait))
+        // The handshake of DTLS goes along with the checks of ICE, and that of
+        // SCTP with the descriptions. That saves round trips, and packets: one
+        // that is lost takes a second or more to come again. With a peer that
+        // does not say that it can do this, one comes after the other.
+        .with_ice_sped(IceSpedMode::Negotiated)
+        .with_sctp_snap(SctpSnapMode::Enabled)
         // What waits on the channel for files does not hold up a message.
         .with_sctp_weighted_fair_queueing(true)
+        // Nothing comes after the last message that would tell of its loss, so
+        // it goes again by time, and not only after the second that SCTP waits
+        // at least.
+        .with_sctp_rack_tlp(true)
         .build()
 }
 
@@ -403,6 +444,32 @@ pub(super) fn hiding_related_address(line: &str) -> String {
             "rport" => fields[i] = "9",
             _ => {}
         }
+    }
+    fields.join(" ")
+}
+
+/// A candidate line of the peer with the priority that its type has for this
+/// side, whatever the peer says.
+///
+/// The first check from a relay of the peer can be here before the signal
+/// that names the relay. ICE takes that for a peer reflexive address then,
+/// and RFC 8445 puts those before the server reflexive ones: the channel
+/// would go through the relay though the phones reach each other. So an
+/// address that the peer knows from a server comes before one that nobody
+/// has named yet. Only the side that offered selects a path, and the other
+/// one follows, so the two need not agree on this.
+pub(super) fn ranked(line: &str) -> String {
+    let mut fields: Vec<&str> = line.split_ascii_whitespace().collect();
+    let preference: u32 = match fields.get(7) {
+        Some(&"host") => 126,
+        Some(&"srflx") => 120,
+        Some(&"prflx") => 110,
+        _ => 0,
+    };
+    let given = fields.get(3).and_then(|priority| priority.parse::<u32>().ok());
+    let priority = given.map(|given| (preference << 24 | given & 0x00FF_FFFF).to_string());
+    if let Some(priority) = &priority {
+        fields[3] = priority;
     }
     fields.join(" ")
 }

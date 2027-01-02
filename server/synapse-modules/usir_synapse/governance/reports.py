@@ -20,7 +20,10 @@ report from a user of this server. Before it answers, the module
 - keeps the report in ``usir_governance_reports``: the check results in the clear, what
   they revealed sealed with the evidence key (``evidence.EvidenceKey``). Without a
   configured key only the results are kept;
-- keeps the files that the content names, as far as they are here (``kept``).
+- keeps what the community and the people in it look like, and looked like next to the
+  messages, as far as this server knows (``people``): they can change that;
+- keeps the files that the content names and the pictures, as far as they are here
+  (``kept``).
 
 Whoever got no answer sends the report again, as the app suggests. The same one, with the
 same check results, is the first one as long as that is open, for ``AGAIN_MS``
@@ -47,8 +50,9 @@ operator of this server decided: whether something was done about it, and when.
 The admin API (admin-governance.yaml) lists reports, shows one without the content of
 its evidence, shows the content (``decrypt``, recorded in ``evidence_viewed_ts`` and in
 the governance log), records an outcome and takes it back. Of a report resolved for
-``governance.report_retention_days`` the content is deleted, the files with it, and who
-reported and in what words; what was reported, the check results and the outcome stay.
+``governance.report_retention_days`` the content is deleted, the files and the names and
+pictures with it, and who reported and in what words; what was reported, the check results
+and the outcome stay.
 A private chat has two members, so its number names the reporter to whoever reads the
 database: of its reports only the reported account and the bare results stay
 (``what_stays``). Logs carry report IDs and counts, never accounts, rooms, comments or
@@ -445,6 +449,8 @@ class Report:
     outcome: str | None = None
     note: str | None = None
     resolved_ts: int | None = None
+    #: What ``people.People.then`` found, None when that was nothing or was deleted.
+    looks: dict[str, Any] | None = None
 
     @property
     def state(self) -> str:
@@ -454,6 +460,10 @@ class Report:
         """Whether this server checked the result itself; otherwise it is the word of the
         server that handed the report over."""
         return self.origin == "local" or result.get("verified_by") != self.from_server
+
+    def found_here(self, result: Mapping[str, Any]) -> bool:
+        """Whether it is of an event that this server has itself."""
+        return {"event_id", "sender"} <= result.keys() and self._checked_here(result)
 
     def real_messages(self) -> dict[str, str]:
         """The events that this server itself found to be what the report says, by their IDs:
@@ -465,6 +475,13 @@ class Report:
             and self._checked_here(result)
             and {"event_id", "room_id"} <= result.keys()
         }
+
+    def pictures(self) -> list[str]:
+        """The addresses of the pictures in ``looks``, each once."""
+        kept = self.looks or {}
+        looks = [look for person in kept.get("people", ()) for look in person["looks"]]
+        looks.append(kept.get("community", {}))
+        return list(dict.fromkeys(look["avatar"] for look in looks if "avatar" in look))
 
     def summary(self) -> dict[str, Any]:
         """``ReportSummary`` of admin-governance.yaml."""
@@ -524,7 +541,8 @@ class Report:
 _SELECT = (
     "SELECT report_id, origin, from_server, source_report_id, reporter, created_ts,"
     " received_ts, target, reason, comment, listed, evidence, recipients, content,"
-    " evidence_viewed_ts, outcome, resolution_note, resolved_ts FROM usir_governance_reports"
+    " evidence_viewed_ts, outcome, resolution_note, resolved_ts, looks"
+    " FROM usir_governance_reports"
 )
 
 
@@ -548,6 +566,7 @@ def _row(values: tuple[Any, ...]) -> Report:
         outcome,
         note,
         resolved_ts,
+        looks,
     ) = values
     return Report(
         report_id=str(report_id),
@@ -568,6 +587,7 @@ def _row(values: tuple[Any, ...]) -> Report:
         outcome=outcome,
         note=note,
         resolved_ts=None if resolved_ts is None else int(resolved_ts),
+        looks=None if looks is None else json.loads(looks),
     )
 
 
@@ -671,9 +691,9 @@ class ReportStore:
         )
 
     async def forget(self, resolved_before_ts: int, now_ms: int) -> int:
-        """Deletes the content of the evidence, who reported and the comment of the
-        reports resolved before the time, and what else would name the reporter
-        (``what_stays``); of how many. A report that a recipient may still pick up stays
+        """Deletes the content of the evidence, the names and pictures, who reported and the
+        comment of the reports resolved before the time, and what else would name the
+        reporter (``what_stays``); of how many. A report that a recipient may still pick up stays
         whole until the hour of its hand-over is over."""
         forgotten = 0
         while True:
@@ -707,8 +727,8 @@ _INSERT = (
     "INSERT INTO usir_governance_reports (report_id, origin, from_server,"
     " source_report_id, reporter, created_ts, received_ts, target, reason, comment,"
     " listed, evidence, recipients, content, evidence_viewed_ts, outcome,"
-    " resolution_note, resolved_ts)"
-    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    " resolution_note, resolved_ts, looks)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 _INSERT_HANDOVER = (
     "INSERT INTO usir_governance_handovers (report_id, ordinal, kind, server_name,"
@@ -757,6 +777,7 @@ def _values(r: Report) -> tuple[Any, ...]:
         r.outcome,
         r.note,
         r.resolved_ts,
+        None if r.looks is None else _dumps(r.looks),
     )
 
 
@@ -854,7 +875,7 @@ def _forget_txn(txn: Any, resolved_before_ts: int, now_ms: int) -> int:
         rows.append((_dumps(kept[0]), _dumps(kept[1]), report_id))
     if rows:
         txn.executemany(
-            "UPDATE usir_governance_reports SET content = NULL, reporter = NULL,"
+            "UPDATE usir_governance_reports SET content = NULL, looks = NULL, reporter = NULL,"
             " comment = NULL, target = ?, evidence = ?, forgotten = TRUE WHERE report_id = ?",
             rows,
         )
@@ -1000,6 +1021,7 @@ class Reports:
         handovers: HandoverPlanner | None = None,
         allowed_now: Callable[[str], Awaitable[bool]] | None = None,
         files: FileKeeper | None = None,
+        looks: Callable[[Report], Awaitable[dict[str, Any] | None]] | None = None,
     ) -> None:
         self._server_name = server_name
         self.store = store
@@ -1016,6 +1038,7 @@ class Reports:
         #: ``servers.ServerPolicy.allowed_now``, for the preview; without it, memory only.
         self._allowed_now = allowed_now
         self._files = files
+        self._looks = looks
         self._answered = Answered()
         #: Reports of one account are taken one after another.
         self._turns = Turns()
@@ -1086,6 +1109,7 @@ class Reports:
         self, report: Report, checked: list[Checked], keys: list[MessageKey | None]
     ) -> dict[str, Any]:
         """Keeps a new report and has it handed over; what it is answered."""
+        report = await self.with_looks(report)
         rows: list[tuple[Any, ...]] = []
         if report.recipients and self.handovers is not None:
             # The message keys go on, in memory only, to the server holding the room.
@@ -1122,13 +1146,28 @@ class Reports:
             return None
         return self.key.seal(report_id, items)
 
-    async def keep_files(self, report: Report, checked: Iterable[Checked]) -> None:
-        """Keeps the files that a report's content names, once the report is stored: it is
-        taken, whatever becomes of them."""
-        if self._files is None or report.content is None:
-            return
+    async def with_looks(self, report: Report) -> Report:
+        """A new report with what those in it look like; it is taken without, if that
+        cannot be read."""
+        if self._looks is None:
+            return report
         try:
-            await self._files.keep(report, [c.sealed.content for c in checked if c.sealed])
+            return replace(report, looks=await self._looks(report))
+        except Exception:
+            logger.exception("could not tell what those in report %s look like", report.report_id)
+            return report
+
+    async def keep_files(self, report: Report, checked: Iterable[Checked]) -> None:
+        """Keeps the files that a report's content names, and then the pictures of those in
+        it, once the report is stored: it is taken, whatever becomes of them."""
+        if self._files is None:
+            return
+        contents: list[Mapping[str, Any]] = []
+        if report.content is not None:
+            contents += [c.sealed.content for c in checked if c.sealed]
+        contents += [{"avatar_url": picture} for picture in report.pictures()]
+        try:
+            await self._files.keep(report, contents)
         except Exception:
             logger.exception("could not keep the files of report %s", report.report_id)
 
@@ -1240,16 +1279,19 @@ class ReportsApi:
         clock_ms: Callable[[], int],
         handed_over: Callable[[str], Awaitable[list[dict[str, Any]]]] | None = None,
         deleted_messages: Callable[[Report], Awaitable[list[dict[str, Any]]]] | None = None,
+        looks: Callable[[Report], Awaitable[dict[str, Any]]] | None = None,
     ) -> None:
         self._reports = reports
         self._log = log
         self._clock_ms = clock_ms
         self._handed_over = handed_over
         self._deleted_messages = deleted_messages
+        self._looks = looks
 
     async def _body(self, report: Report) -> dict[str, Any]:
-        """``Report`` with ``handed_over`` for this server's own reports, and with the
-        messages of it that an operator deleted."""
+        """``Report`` with ``handed_over`` for this server's own reports, with the messages
+        of it that an operator deleted, and with what those in it look like and looked like
+        when it came in (``people.People.of``)."""
         body = report.body()
         if report.origin == "local" and self._handed_over is not None:
             body["handed_over"] = await self._handed_over(report.report_id)
@@ -1257,6 +1299,8 @@ class ReportsApi:
             deleted = await self._deleted_messages(report)
             if deleted:
                 body["deleted_messages"] = deleted
+        if self._looks is not None:
+            body |= await self._looks(report)
         return body
 
     def register(self, router: Router) -> None:

@@ -65,6 +65,24 @@ void main() {
     expect(find.text('page'), findsNothing);
   });
 
+  testWidgets('the last word takes the place of the one before', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: Text('first')));
+    for (final word in ['a word', 'another word']) {
+      openOverFirstPage<void>(
+        tester.element(find.byType(Text)),
+        Scaffold(body: Text(word)),
+        stays: true,
+      ).ignore();
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('another word'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('first'), findsOneWidget);
+  });
+
   group('a page that waited', () {
     /// Opens a page for each of [pages] on top of the one before, beginning at
     /// the one called [top].
@@ -97,13 +115,13 @@ void main() {
     /// All pages, from the one on top down to the first, by going back.
     Future<List<String>> pages(WidgetTester tester) async {
       final found = <String>[];
-      while (true) {
+      // It would go on for ever where the first is gone.
+      while (found.lastOrNull != 'first' && found.length < 9) {
         await tester.pumpAndSettle();
-        final text = tester.widget<Text>(find.byType(Text));
-        found.add(text.data!);
-        if (text.data == 'first') return found;
-        await tester.binding.handlePopRoute();
+        found.add(tester.widget<Text>(find.byType(Text)).data!);
+        if (found.last != 'first') await tester.binding.handlePopRoute();
       }
+      return found;
     }
 
     BuildContext around(WidgetTester tester, String page) =>
@@ -152,10 +170,11 @@ void main() {
     });
 
     testWidgets('leaves the last word about what is over', (tester) async {
-      for (final pagesAbove in [
-        <String>[],
-        ['other'],
-      ]) {
+      Future<void> through(
+        void Function(BuildContext page) goOn, {
+        required List<String> pagesAbove,
+        List<String> instead = const [],
+      }) async {
         await open(tester, []);
         openOverFirstPage<void>(
           around(tester, 'first'),
@@ -164,15 +183,91 @@ void main() {
         ).ignore();
         await tester.pumpAndSettle();
         await openOver(tester, 'over', ['below', 'page', ...pagesAbove]);
-        backToTabsFrom(around(tester, 'page'));
-        expect(await pages(tester), [...pagesAbove, 'over', 'first']);
+        goOn(around(tester, 'page'));
+        expect(await pages(tester), [
+          ...pagesAbove,
+          ...instead,
+          'over',
+          'first',
+        ]);
       }
+
+      for (final pagesAbove in [
+        <String>[],
+        ['other'],
+      ]) {
+        await through(backToTabsFrom, pagesAbove: pagesAbove);
+        await through(
+          (page) => replacePageOf<void>(page, next, overFirst: true),
+          pagesAbove: pagesAbove,
+          instead: ['next'],
+        );
+      }
+    });
+
+    testWidgets('closes what is between it and another one', (tester) async {
+      await open(tester, ['below', 'one', 'between', 'page']);
+      backToPage(around(tester, 'one'), from: around(tester, 'page'));
+      expect(await pages(tester), ['one', 'below', 'first']);
+      await open(tester, [
+        'below',
+        'one',
+        'between',
+        'page',
+        'other',
+        'another',
+      ]);
+      backToPage(around(tester, 'one'), from: around(tester, 'page'));
+      expect(await pages(tester), [
+        'another',
+        'other',
+        'one',
+        'below',
+        'first',
+      ]);
+      // Without that it is over with everything.
+      await open(tester, ['below', 'one', 'between', 'page', 'other']);
+      backToPage(around(tester, 'one'));
+      expect(await pages(tester), ['one', 'below', 'first']);
+    });
+
+    testWidgets('says when the next one closes', (tester) async {
+      for (final pagesAbove in [
+        <String>[],
+        ['other'],
+      ]) {
+        for (final overFirst in [false, true]) {
+          await open(tester, ['page', ...pagesAbove]);
+          String? result;
+          replacePageOf<String>(
+            around(tester, 'page'),
+            next,
+            overFirst: overFirst,
+          ).then((value) => result = value).ignore();
+          await tester.pumpAndSettle();
+          for (final _ in pagesAbove) {
+            await tester.binding.handlePopRoute();
+            await tester.pumpAndSettle();
+          }
+          expect(result, isNull);
+          closePage(around(tester, 'next'), 'done');
+          await tester.pumpAndSettle();
+          expect(result, 'done');
+        }
+      }
+    });
+
+    testWidgets('stays when it is the first', (tester) async {
+      await open(tester, ['other']);
+      backToTabsFrom(around(tester, 'first'));
+      expect(await pages(tester), ['other', 'first']);
     });
 
     testWidgets('does nothing any more once it is closed', (tester) async {
       for (final goOn in <void Function(BuildContext)>[
-        (page) => replacePageOf(page, next),
-        (page) => replacePageOf(page, next, overFirst: true),
+        (page) => replacePageOf<void>(page, next),
+        (page) => replacePageOf<void>(page, next, overFirst: true),
+        (page) => backToPage(around(tester, 'first'), from: page),
         backToTabsFrom,
         closePageOf<void>,
       ]) {

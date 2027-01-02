@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import functools
 import itertools
 import json
 import pathlib
@@ -130,14 +131,32 @@ class HomeServer:
             if (event.state_key, event.room_id) == (user_id, room_id)
         }
 
-    async def get_events(self, event_ids: Iterable[str]) -> dict[str, Event]:
+    async def get_events(self, event_ids: Iterable[str]) -> dict[str, Any]:
         wanted = set(event_ids)
-        return {e.event_id: e for e in self._api.memberships if e.event_id in wanted}
+        found: dict[str, Any] = {
+            e.event_id: e for e in self._api.memberships if e.event_id in wanted
+        }
+        for event_id in wanted & self._api.events.keys():
+            sender = self._api.events[event_id]["sender"]
+            outlier = event_id not in self._api.state_after
+            metadata = SimpleNamespace(is_outlier=functools.partial(bool, outlier))
+            found[event_id] = SimpleNamespace(
+                event_id=event_id, sender=sender, internal_metadata=metadata
+            )
+        return found
 
     async def get_state_for_event(self, event_id: str, state_filter: Any) -> dict[Any, Event]:
-        if event_id not in self._api.state_after:
-            raise RuntimeError(f"no state for {event_id}")
-        return dict(state_filter.filter_state(self._api.state_after[event_id]))
+        return (await self.get_state_for_events([event_id], state_filter))[event_id]
+
+    async def get_state_for_events(
+        self, event_ids: Iterable[str], state_filter: Any
+    ) -> dict[str, dict[Any, Event]]:
+        states = {}
+        for event_id in event_ids:
+            if event_id not in self._api.state_after:
+                raise RuntimeError(f"no state for {event_id}")
+            states[event_id] = dict(state_filter.filter_state(self._api.state_after[event_id]))
+        return states
 
 
 class Api(FakeModuleApi):
@@ -149,7 +168,7 @@ class Api(FakeModuleApi):
         super().__init__(server_name)
         self.state: dict[str, dict[tuple[str, str], Event]] = {}
         self.memberships: list[Event] = []
-        #: Event ID of a membership event -> the state of its room after it.
+        #: Event ID of a membership event or a message -> the state of its room after it.
         self.state_after: dict[str, dict[tuple[str, str], Event]] = {}
         #: What was sent into rooms, which this package only does to delete a message.
         self.sent: list[dict[str, Any]] = []
@@ -177,10 +196,16 @@ class Api(FakeModuleApi):
         self.put(room_id, "m.room.create", "", {"type": "m.space"} if space else {}, sender)
 
     def member(
-        self, room_id: str, user_id: str, membership: str = "join", sender: str | None = None
+        self,
+        room_id: str,
+        user_id: str,
+        membership: str = "join",
+        sender: str | None = None,
+        **seen: Any,
     ) -> None:
-        """``sender`` is whoever invited or banned them, or put them out."""
-        content = {"membership": membership}
+        """``sender`` is whoever invited or banned them, or put them out. ``seen``: their
+        name and picture there."""
+        content = {"membership": membership, **seen}
         event = self.put(room_id, "m.room.member", user_id, content, sender or user_id)
         self.memberships.append(event)
         state = self.state[room_id]
@@ -231,6 +256,7 @@ class Api(FakeModuleApi):
             "unsigned": extra.pop("unsigned", {}),
             **extra,
         }
+        self.state_after[event_id] = dict(self.state.get(room_id, {}))
 
     def redact(self, event_id: str, sender: str) -> None:
         event = self.events[event_id]

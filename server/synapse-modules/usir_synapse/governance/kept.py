@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The files of reported messages, kept for as long as the content of the report
-(R10-05).
+"""The files of reported messages, and the pictures of those in a report, kept for as long
+as the content of the report (R10-05).
 
 A file does not stay on a server for long: one sent in a private chat is deleted after
-some days, and any file as soon as its message is, which its sender can do at any time.
-So when this server takes a report, it keeps the files that the checked messages name, as
+some days, and any file as soon as its message is, which its sender can do at any time. So
+is a picture once its account or community has another one (``people``). So when this server
+takes a report, it keeps the files that the checked messages name and then the pictures, as
 far as it holds them at that moment. It asks no other server for one it does not hold:
 the reported account's server would see from that that somebody reported the message.
 
@@ -19,7 +20,8 @@ here as it lay in the media store.
 
 How long: until the content of the report is deleted, ``governance.report_retention_days``
 after it was resolved, or the operator deletes the file (``deleteMedia``). A report that
-keeps no content, on a server without an evidence key, keeps no files.
+keeps no content, on a server without an evidence key, keeps none of the files that the
+messages name.
 
 How much: ``governance.report_files_bytes`` for each account that reports, and for each
 server that hands reports over. When a new report needs more, the files of resolved
@@ -329,10 +331,10 @@ def _delete_txn(txn: Any, server_name: str, media_id: str) -> list[str]:
 
 
 def _tidy_txn(txn: Any) -> set[str]:
-    """Forgets the files of reports without content; the IDs of those that stay."""
+    """Forgets the files of reports whose content was deleted; the IDs of those that stay."""
     txn.execute(
         "DELETE FROM usir_governance_report_files WHERE report_id NOT IN"
-        " (SELECT report_id FROM usir_governance_reports WHERE content IS NOT NULL)"
+        " (SELECT report_id FROM usir_governance_reports WHERE NOT forgotten)"
     )
     txn.execute("SELECT file_id FROM usir_governance_report_files")
     return {str(file_id) for (file_id,) in txn.fetchall()}

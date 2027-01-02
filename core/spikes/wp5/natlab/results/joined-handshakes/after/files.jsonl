@@ -1,0 +1,15 @@
+{"answered_ms":102,"case":"file-clean/cone-cone","connected_ms":842,"echo":true,"echo_ms":43,"error":null,"file_ms":4842,"gathered_ms":186,"kind":"Direct","their_kind":"Direct","trial":0}
+{"answered_ms":45,"case":"file-clean/cone-cone","connected_ms":701,"echo":true,"echo_ms":42,"error":null,"file_ms":4839,"gathered_ms":109,"kind":"Direct","their_kind":"Direct","trial":1}
+{"answered_ms":46,"case":"file-clean/cone-cone","connected_ms":701,"echo":true,"echo_ms":42,"error":null,"file_ms":4847,"gathered_ms":110,"kind":"Direct","their_kind":"Direct","trial":2}
+{"answered_ms":45,"case":"file-clean/cone-cone","connected_ms":707,"echo":true,"echo_ms":42,"error":null,"file_ms":4843,"gathered_ms":110,"kind":"Direct","their_kind":"Direct","trial":3}
+{"answered_ms":46,"case":"file-clean/cone-cone","connected_ms":703,"echo":true,"echo_ms":42,"error":null,"file_ms":4841,"gathered_ms":109,"kind":"Direct","their_kind":"Direct","trial":4}
+{"answered_ms":106,"case":"file-reorder/cone-cone","connected_ms":741,"echo":true,"echo_ms":52,"error":null,"file_ms":4995,"gathered_ms":215,"kind":"Direct","their_kind":"Direct","trial":0}
+{"answered_ms":58,"case":"file-reorder/cone-cone","connected_ms":746,"echo":true,"echo_ms":53,"error":null,"file_ms":5037,"gathered_ms":140,"kind":"Direct","their_kind":"Direct","trial":1}
+{"answered_ms":59,"case":"file-reorder/cone-cone","connected_ms":740,"echo":true,"echo_ms":49,"error":null,"file_ms":4980,"gathered_ms":134,"kind":"Direct","their_kind":"Direct","trial":2}
+{"answered_ms":56,"case":"file-reorder/cone-cone","connected_ms":749,"echo":true,"echo_ms":50,"error":null,"file_ms":5086,"gathered_ms":129,"kind":"Direct","their_kind":"Direct","trial":3}
+{"answered_ms":53,"case":"file-reorder/cone-cone","connected_ms":743,"echo":true,"echo_ms":49,"error":null,"file_ms":5083,"gathered_ms":137,"kind":"Direct","their_kind":"Direct","trial":4}
+{"answered_ms":101,"case":"file-loss/cone-cone","connected_ms":758,"echo":true,"echo_ms":42,"error":null,"file_ms":9644,"gathered_ms":185,"kind":"Direct","their_kind":"Direct","trial":0}
+{"answered_ms":47,"case":"file-loss/cone-cone","connected_ms":703,"echo":true,"echo_ms":42,"error":null,"file_ms":10446,"gathered_ms":111,"kind":"Direct","their_kind":"Direct","trial":1}
+{"answered_ms":46,"case":"file-loss/cone-cone","connected_ms":686,"echo":true,"echo_ms":43,"error":null,"file_ms":7744,"gathered_ms":111,"kind":"Direct","their_kind":"Direct","trial":2}
+{"answered_ms":46,"case":"file-loss/cone-cone","connected_ms":907,"echo":true,"echo_ms":42,"error":null,"file_ms":9492,"gathered_ms":110,"kind":"Direct","their_kind":"Direct","trial":3}
+{"answered_ms":46,"case":"file-loss/cone-cone","connected_ms":656,"echo":true,"echo_ms":42,"error":null,"file_ms":8639,"gathered_ms":571,"kind":"Direct","their_kind":"Direct","trial":4}

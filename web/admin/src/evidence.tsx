@@ -9,6 +9,8 @@ import type { AdminApi } from "./api.ts";
 import { FileActions } from "./file-entry.tsx";
 import { type Attachment, asRecord, attachmentsOf } from "./files.ts";
 import { Foreign, jsonText } from "./foreign.tsx";
+import { Nickname } from "./people.tsx";
+import type { Person } from "./reports.ts";
 import {
   COMMON_TEXT as C,
   DELETION_TEXT as D,
@@ -42,6 +44,9 @@ export interface EvidenceItem {
  */
 const MESSAGES: ReadonlySet<string> = new Set(["m.room.message", "org.usir.dm.msg"]);
 
+/** Longer names are cut here: the whole stands among the people of the report. */
+const MAX_NAME = 80;
+
 interface EvidenceProps {
   /** This server's admin API, which gives the files; also for reports of the directory. */
   api: AdminApi;
@@ -52,6 +57,8 @@ interface EvidenceProps {
   from: string | null;
   /** The messages that an operator deleted, by their IDs. */
   deleted?: ReadonlySet<string>;
+  /** What is known of the senders. */
+  people?: readonly Person[] | undefined;
 }
 
 /**
@@ -81,8 +88,9 @@ export function EvidenceList({
   );
 }
 
-function Evidence({ item, deleted, ...props }: EvidenceProps & { item: EvidenceItem }) {
+function Evidence({ item, deleted, people, ...props }: EvidenceProps & { item: EvidenceItem }) {
   const original = editOf(item);
+  const name = people?.find(({ user_id }) => user_id === item.sender)?.name;
   const body = bodyOf(item);
   const files = attachmentsOf(item.content);
   return (
@@ -95,6 +103,13 @@ function Evidence({ item, deleted, ...props }: EvidenceProps & { item: EvidenceI
           <>
             {" · "}
             <Foreign id text={item.sender} />
+            {name !== undefined && (
+              <>
+                {C.called[0]}
+                <Nickname name={name} most={MAX_NAME} />
+                {C.called[1]}
+              </>
+            )}
           </>
         )}
         {item.origin_server_ts !== undefined && ` · ${formatTime(item.origin_server_ts)}`}

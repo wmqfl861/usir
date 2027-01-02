@@ -42,7 +42,7 @@ class _LogOutPageState extends State<LogOutPage> {
     // Without the messages the app begins anew, and has closed this page.
     if (!isOut || !mounted) return;
     toast(context, SecurityLocalizations.of(context).securityLoggedOut);
-    backToTabs(context);
+    backToTabsFrom(context);
   }
 
   /// Asks once more before something is gone that nothing brings back.

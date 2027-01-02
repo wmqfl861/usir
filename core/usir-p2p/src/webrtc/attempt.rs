@@ -566,9 +566,7 @@ async fn connect(attempt: Arc<Attempt>, mut running: Running, agreed: Agreed) {
             if !raw.opened().await {
                 return Err(connect_failed("the data channel closed before it opened"));
             }
-            if let Some(kind) = peer.connection_kind().await {
-                raw.set_kind(kind);
-            }
+            raw.set_kind(peer.connection_kind().await);
             session::secure(raw, &binding, role, None, rng).await
         }
     };

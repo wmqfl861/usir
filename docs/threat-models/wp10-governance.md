@@ -64,8 +64,9 @@
 | T9 | 用大量举报堵住通道，或者占满磁盘和内存 | F、W、S | 每个账号每天 20 次。收件按来通知的地址各算各的，一台拖着不答的服务器只占它自己那一份；一条一条地解析；留下的内容和文件每个来源各有上限，放不下时先让出自己处理完的 | `governance/test_reports.py::test_each_account_reports_a_limited_number_of_times_a_day`；`governance/test_callers.py::test_every_caller_has_its_own_share`、`test_a_48_gets_as_much_as_a_few_callers`；`governance/test_handover.py::test_a_caller_with_slow_servers_keeps_the_others_waiting_for_one_of_them`、`test_a_caller_fills_the_database_with_so_much_a_day`、`test_reports_are_taken_apart_one_at_a_time`；`governance/test_kept.py::test_each_reporter_has_room_of_their_own` |
 | T10 | 借本服务器去刷别的服务器，或者去连内网 | W | 去取以前按名字也有上限；答得出的记住一天或一小时，编的名字不会引来一次次的探测。连接经 Synapse 的联邦客户端，内网地址连不到 | `governance/test_handover.py::test_a_server_is_asked_so_often_whoever_announces`、`test_a_made_up_name_makes_this_server_ask_once`；`governance/test_servers.py::test_names_that_anyone_can_make_up_set_off_no_probe`、`test_answers_are_kept_a_day_or_an_hour` |
 | T11 | 从数据库、备份或日志里读到举报的内容 | E | 内容用单独的密钥封存（AES-256-GCM，和举报的编号绑在一起），处理完 90 天删掉；日志只有编号、种类和条数 | `governance/test_reports.py::test_the_evidence_key_binds_the_content_to_its_report`、`test_the_log_has_counts_only`；`governance/test_handover.py::test_the_log_has_report_ids_kinds_and_counts_only` |
-| T12 | 收下举报的动作本身惊动被举报的人 | R | 收下时只留本服务器上已经有的文件，不去任何别的服务器取 | `governance/test_kept.py::test_only_the_files_that_are_here_are_kept_and_no_server_is_asked` |
+| T12 | 收下举报的动作本身惊动被举报的人 | R | 收下时只留本服务器上已经有的文件和头像，不去任何别的服务器取 | `governance/test_kept.py::test_only_the_files_that_are_here_are_kept_and_no_server_is_asked` |
 | T27 | 打听别人举报过什么，或者举报以后问出对方受了什么处罚；知道自己被当成滥用举报，就换个写法再来 | F、R | 服务器只答问的这个账号自己举报过的，别的服务器转来的谁也问不到。只说有没有采取措施，不说是什么；备注不说；运营者当成滥用的，答的和“没有发现问题”一样。处理完 90 天、忘了是谁举报的以后，他自己也问不到 | `governance/test_own_reports.py::test_nobody_sees_what_others_reported`、`test_whoever_reported_sees_what_the_operator_decided`、`test_a_report_taken_for_false_reads_as_nothing_found`、`test_a_report_leaves_the_list_when_who_reported_is_forgotten` |
+| T30 | 一被举报就改掉：冒充别人的改回自己的昵称，违规的头像换成别的，社群换一个名称和简介，运营者看到的和举报说的对不上 | R | 收下举报时，被举报的人、发消息的人和社群当时的样子就记在举报里，消息旁边的用发消息那一刻的，头像的文件也留一份。全部取自本服务器自己的副本，举报人编不了。和现在不一样的，后台两样都写，旁边总有账号 ID。处理完 90 天和举报的内容一起删掉 | `governance/test_people.py::test_what_it_is_now_and_what_it_was_when_the_report_came_in`、`test_what_stood_next_to_each_message`、`test_the_community_as_it_was_when_the_report_came_in`、`test_all_of_it_is_deleted_with_the_content`；`governance/test_kept.py::test_the_pictures_of_those_in_the_report_are_kept_too`；在真的 Synapse 上：`governance/test_synapse_looks.py::test_a_report_knows_who_they_called_themselves`；网页：`people.test.tsx`“are also shown as they were, with the picture that the report keeps” |
 
 ### 封停和关闭
 
@@ -123,6 +124,7 @@
 - R16 写给账号主人和群主的话是运营者自己写的，服务器看不出里面有没有说漏：他写了是谁举报的，或者写得让人猜得出来，看的人就知道了。页面上提醒，别的做不到。
 - R17 拿着解了锁的手机的人，在 App 的“我的”里看得到用户向运营者举报过哪个社群、和谁的私聊，处理了没有；“消息”页的“通知”里也可能有一条“运营者处理了你的举报”，不写举报的是什么。App 锁挡得住；手机上不另外存，只记着看到哪一次决定为止，服务器忘了是谁举报的以后，那里也看不到了。
 - R18 拿到一个账号的登录的人，一次就能取走服务器上关于它的资料。里面多数本来就能一样一样地取到；登录本身由 [wp1-login](wp1-login.md) 管，换设备时旧手机会看到提醒。存成的文件不加密，落到谁手里谁都看得到：App 在存以前写明，自己不留一份。
+- R19 当时的昵称和头像，只有收到举报时的，和附上的消息旁边的（T30）。举报私聊不附消息、对方在举报以前就改掉了的，看不出他原来叫什么；举报的说明里写了的，只是举报人说的。
 
 ## 后续工作
 

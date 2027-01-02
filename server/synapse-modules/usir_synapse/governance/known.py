@@ -4,8 +4,8 @@
 
 An operator who handles a report, or is about to close or block a community, has an ID
 that says nothing about it. This says what this server knows, from its copy of the space:
-the name and the description, the owner, the server it is on, how many are in it, and
-whether it is being closed or blocked already. An operator has all of that on their server
+the name, the description and the picture, the owner, the server it is on, how many are in
+it, and whether it is being closed or blocked already. An operator has all of that on their server
 as it is (docs/privacy/points.md); next to the button it keeps them from closing the wrong
 one. Who suspended an account finds its communities the same way: they have to be closed
 before it can be deactivated. Neither the governance log nor ours hears of it.
@@ -31,15 +31,13 @@ from usir_synapse.governance.admin import OWNER, invalid
 from usir_synapse.governance.communities import (
     DISSOLVED,
     FROZEN,
-    NAME,
     SPACE_TYPE,
     is_frozen,
-    name_of,
     valid_room_id,
 )
 from usir_synapse.governance.guard import CREATE, localpart_of, server_of
+from usir_synapse.governance.people import CARD, card_of
 from usir_synapse.governance.reports import LISTING, SETTINGS, is_listed
-from usir_synapse.governance.texts import to_store
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -49,10 +47,7 @@ if TYPE_CHECKING:
 
 ROUTE = "/communities/{space_id}"
 OWNED_ROUTE = "/accounts/{user_id}/communities"
-TOPIC = "m.room.topic"
-KEYS = tuple((kind, "") for kind in (CREATE, NAME, TOPIC, SETTINGS, LISTING, FROZEN, DISSOLVED))
-#: ``description`` of CommunityCard in common.yaml.
-DESCRIPTION_MAX = 1000
+KEYS = (*CARD, *((kind, "") for kind in (CREATE, SETTINGS, LISTING, FROZEN, DISSOLVED)))
 JOIN_MODES = frozenset({"open", "approval", "invite"})
 #: ``TsMs`` of common.yaml.
 TS_MAX = 2**53 - 1
@@ -94,13 +89,6 @@ def _user_id(value: Any) -> str | None:
     if not isinstance(value, str) or len(value) > 255:
         return None
     return value if USER_ID_RE.fullmatch(value) else None
-
-
-def _description(content: Mapping[str, Any]) -> str | None:
-    topic = content.get("topic")
-    if not isinstance(topic, str) or not topic.strip():
-        return None
-    return to_store(topic.strip()[:DESCRIPTION_MAX])
 
 
 class KnownCommunities:
@@ -174,8 +162,7 @@ class KnownCommunities:
         elif is_frozen(state.get((FROZEN, ""))):
             body["state"] = "closing"
             body["dissolves_ts"] = _time(_content(state, FROZEN).get("dissolves_ts"))
-        body["name"] = name_of(state.get((NAME, "")))
-        body["description"] = _description(_content(state, TOPIC))
+        body |= card_of(state)
         body["owner"] = _user_id(settings.get("owner"))
         mode = settings.get("join_mode")
         body["join_mode"] = mode if isinstance(mode, str) and mode in JOIN_MODES else None

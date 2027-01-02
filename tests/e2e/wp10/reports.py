@@ -20,12 +20,15 @@ opens those four, and shows what the third said before and after the edit. The m
 around them do not open with these keys: she cites the first with the second's key and
 the one of the other session with the third's, and both fail. The plain message is read
 from hs1's copy. The opened picture message says where the encrypted picture is and what
-opens it; it is on hs2 only, and hs1's operator gets it from there. carol of hs2
-harasses alice in a private chat; alice reports her with a message of the chat and two
-direct messages, which stay unverified. dave of hs1 sends alice a picture in a private
-chat and deletes it once she has reported it: no user gets it any more, but hs1 kept it
-with the report, so that its operator does, until they delete it. hs1's operator sees the
-reports, the content only through decrypt, and resolves one; alice then learns that
+opens it; it is on hs2 only, and hs1's operator gets it from there. Once he is reported,
+bob takes another name in the channel and gives the community another: hs1's operator sees
+both, the ones of now and the ones of then. carol of hs2 harasses alice in a private chat;
+alice reports her with a message of the chat and two direct messages, which stay
+unverified. dave of hs1 sends alice a picture in a private chat, and deletes it once she
+has reported it: no user gets it any more, but hs1 kept it with the report, so that its
+operator does, until they delete it. The same goes for the picture that dave went by. hs1's
+operator sees the reports, with the names that bob and carol go by where they were
+reported, the content only through decrypt, and resolves one; alice then learns that
 something was done about it, and dave nothing. hs1's database and log hold neither the
 message keys nor the content, the pictures' keys included.
 """
@@ -60,6 +63,7 @@ from devenv import (
     need,
     psql,
     put_state,
+    q,
     redact,
     req,
     send,
@@ -141,6 +145,12 @@ atexit.register(put_state, HS2, bob, space, LISTING, {"v": 1, "listed": False})
 for room in (space, chat):
     st, res = join(HS1, alice, room, "hs2.usir.test")
     need("alice joins bob's community", st, res)
+# In its chat channel bob goes by another name than elsewhere, and with a picture.
+bob_there = {"displayname": f"大当家 {tag}", "avatar_url": upload(HS2, bob, b"a face", "image/png")}
+there = {"membership": "join", **bob_there}
+st, res = put_state(HS2, bob, chat, "m.room.member", there, bob_id)
+need("bob takes another name in the channel", st, res)
+renamed = res["event_id"]
 
 bodies = [f"第一条 {tag}", f"第二条辱骂 {tag}", f"第三条辱骂 {tag}"]
 edited, elsewhere = f"第三条改过了 {tag}", f"另一批 {tag}"
@@ -169,7 +179,7 @@ plain = send(HS2, bob, chat, f"明文广告 {tag}")
 own = send(HS1, alice, chat, f"alice 自己的 {tag}")
 need(
     "bob's messages reach hs1",
-    200 if all(arrives(HS1, alice, chat, e) for e in [*encrypted, plain]) else 0,
+    200 if all(arrives(HS1, alice, chat, e) for e in [renamed, *encrypted, plain]) else 0,
     {},
 )
 # The key alice hands over for each. For the first and the one of the other session, which
@@ -254,6 +264,48 @@ check(
     and details.get("listed") is True,
     got(st, res),
 )
+check(
+    "who sent the messages has the name and the picture that the others in the channel see",
+    details.get("people")
+    == [
+        {
+            "user_id": bob_id,
+            "name": bob_there["displayname"],
+            "avatar": bob_there["avatar_url"],
+        }
+    ],
+    details.get("people"),
+)
+# bob takes another name there, without a picture, and his community gets another as well.
+third_name = f"新来的 {tag}"
+st, res = put_state(
+    HS2, bob, chat, "m.room.member", {"membership": "join", "displayname": third_name}, bob_id
+)
+need("bob takes a third name in the channel", st, res)
+changes = [(chat, res["event_id"])]
+st, res = put_state(HS2, bob, space, "m.room.name", {"name": "摄影爱好者"})
+need("bob gives the community another name", st, res)
+changes.append((space, res["event_id"]))
+need("hs1 hears of both", 200 if all(arrives(HS1, alice, *c) for c in changes) else 0, {})
+st, res = admin("GET", f"/reports/{report_id}")
+changed = res.get("report", {}) if st == 200 else {}
+check(
+    "once he has taken another, the operator sees that one and what he had when reported",
+    changed.get("people")
+    == [
+        {
+            "user_id": bob_id,
+            "name": third_name,
+            "before": [{"name": bob_there["displayname"], "avatar": bob_there["avatar_url"]}],
+        }
+    ],
+    changed.get("people"),
+)
+check(
+    "and what the community was called then, which was no news while it still was",
+    changed.get("community_before") == {"name": "举报检查"} and "community_before" not in details,
+    (changed.get("community_before"), details.get("community_before")),
+)
 failures = [e.get("failure") for e in details.get("evidence", [])]
 check(
     "why they failed: bad_mac",
@@ -308,7 +360,11 @@ check(
     got(st, res),
 )
 
-# The private chat with carol: her message and two direct messages.
+# The private chat with carol, who calls herself something: her message and two direct ones.
+carol_name = f"官方客服 {tag}"
+path = f"/_matrix/client/v3/profile/{q(carol_id)}/displayname"
+st, res = req(HS2, "PUT", path, {"displayname": carol_name}, carol)
+need("carol takes a name", st, res)
 st, res = req(
     HS1,
     "POST",
@@ -356,6 +412,13 @@ check(
     == [{"kind": "this_server"}, {"kind": "peer_server", "server_name": "hs2.usir.test"}],
     res.get("recipients"),
 )
+st, res = admin("GET", f"/reports/{dm_report}")
+people = res.get("report", {}).get("people")
+check(
+    "the operator sees what carol calls herself in that chat, and nothing of alice",
+    people == [{"user_id": carol_id, "name": carol_name}],
+    people,
+)
 st, res = report({**dm_body, "forward": False, "evidence": []}, alice)
 check(
     "not forwarded: only hs1",
@@ -380,8 +443,14 @@ check(
     got(st, res),
 )
 
-# A picture in a private chat on hs1, which dave deletes once alice has reported it.
+# A picture in a private chat on hs1, which dave deletes once alice has reported it. He
+# has one of himself too, and takes it away then.
 dave, dave_id = login(HS1, f"dave{tag}")
+face = secrets.token_bytes(2000)
+face_uri = upload(HS1, dave, face, "image/png")
+dave_picture = f"/_matrix/client/v3/profile/{q(dave_id)}/avatar_url"
+st, res = req(HS1, "PUT", dave_picture, {"avatar_url": face_uri}, dave)
+need("dave takes a picture", st, res)
 st, res = req(
     HS1,
     "POST",
@@ -442,6 +511,25 @@ check(
     "until the operator deletes it",
     st == 200 and answer == (404, "M_NOT_FOUND"),
     (got(st, res), answer if isinstance(answer, tuple) else "still there"),
+)
+st, res = req(HS1, "PUT", dave_picture, {"avatar_url": ""}, dave)
+need("dave takes his own picture away", st, res)
+membership = f"/_matrix/client/v3/rooms/{q(dave_room)}/state/m.room.member/{q(dave_id)}"
+for _ in range(60):
+    # Synapse tells the rooms a moment later.
+    st, res = req(HS1, "GET", membership, token=alice)
+    if st == 200 and not res.get("avatar_url"):
+        break
+    time.sleep(0.5)
+st, res = admin("GET", f"/reports/{photo_report}")
+[who] = res.get("report", {}).get("people") or [{}]
+before = [look_then.get("avatar") for look_then in who.get("before", [])]
+answer = look_kept(HS1, cookie, face_uri, report_id=photo_report)
+check(
+    "the picture that dave went by was kept with the report as well, once he has none",
+    (who.get("user_id"), who.get("avatar"), before) == (dave_id, None, [face_uri])
+    and answer == (face, photo_report),
+    (who, answer[1]),
 )
 
 # Resolving and the list.
@@ -523,8 +611,8 @@ log = logs("hs1", started)
 check("hs1's log records the reports", f"report {report_id} taken: 7 evidence entries" in log, "")
 check(
     "and how many files it kept, not which",
-    f"report {photo_report} names 1 files: 1 are here, 1 kept" in log
-    and f"report {report_id} names 1 files: 0 are here, 0 kept" in log,
+    f"report {photo_report} names 2 files: 2 are here, 2 kept" in log
+    and f"report {report_id} names 2 files: 0 are here, 0 kept" in log,
     "",
 )
 check(

@@ -123,11 +123,23 @@ room = created["room_id"]
 st, res = req(HS1, "POST", f"/_matrix/client/v3/rooms/{q(room)}/join", {}, dave_token)
 need("dave joins carol's room", st, res)
 first = send(HS1, carol_token, room, "before the suspension")
+st, res = upload(carol_token)
+need("upload a picture", st, res)
+seen = {"name": f"小红 {stamp}", "avatar": res["content_uri"]}
+for key, value in {"displayname": seen["name"], "avatar_url": seen["avatar"]}.items():
+    path = f"/_matrix/client/v3/profile/{q(carol)}/{key}"
+    st, res = req(HS1, "PUT", path, {key: value}, carol_token)
+    need(f"carol sets {key}", st, res)
 
 before = account(carol)
 check(
     "carol is active, in the standard tier",
     before.get("state") == "active" and before.get("tier") == "standard",
+    before,
+)
+check(
+    "the operator sees the name and the picture that she chose",
+    {key: before.get(key) for key in seen} == seen,
     before,
 )
 

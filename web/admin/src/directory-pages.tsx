@@ -29,6 +29,7 @@ import { EvidenceList } from "./evidence.tsx";
 import { Foreign } from "./foreign.tsx";
 import { blockedServerEntry, withoutPort } from "./governance.ts";
 import { Entries, Reload, useLongList } from "./long-list.tsx";
+import { Picture } from "./people.tsx";
 import type { Go } from "./places.ts";
 import { isReason, type ReportReason } from "./reports.ts";
 import type { DirectoryPath } from "./routes.ts";
@@ -63,7 +64,7 @@ interface PlaceProps extends CallProps {
 
 export interface DirectoryPageProps extends PlaceProps {
   page: DirectoryPath;
-  /** This server's admin API, for the files in reported messages and for the log's names. */
+  /** This server's admin API, for pictures, files in reported messages and the log's names. */
   api: AdminApi;
 }
 
@@ -71,9 +72,9 @@ export function DirectoryPage({ page, api, ...props }: DirectoryPageProps) {
   const { directory, onSessionEnded, about } = props;
   switch (page) {
     case "directory":
-      return <Listings {...props} review={false} />;
+      return <Listings {...props} api={api} review={false} />;
     case "directory/review":
-      return <Listings {...props} review={true} />;
+      return <Listings {...props} api={api} review={true} />;
     case "directory/reports":
       return <Reports {...props} api={api} />;
     case "directory/servers":
@@ -160,11 +161,12 @@ function listingPath(entry: { server_name: string; space_id: string }): string {
 
 function Listings({
   directory,
+  api,
   onSessionEnded,
   about,
   onNavigate,
   review,
-}: PlaceProps & { review: boolean }) {
+}: PlaceProps & { api: AdminApi; review: boolean }) {
   const [status, setStatus] = useState<ListingStatus | "">("");
   const [draft, setDraft] = useState(about ?? "");
   /** What the list is limited to; empty for all. */
@@ -261,6 +263,7 @@ function Listings({
           <Entry
             entry={entry}
             directory={directory}
+            api={api}
             onSessionEnded={onSessionEnded}
             onChanged={changed}
             // Back from elsewhere, the review queue shows all of it again, as it is short.
@@ -277,11 +280,13 @@ const keyOfListing = ({ server_name, space_id }: ListingEntry) => `${server_name
 function Entry({
   entry,
   directory,
+  api,
   onSessionEnded,
   onChanged,
   onGo,
 }: CallProps & {
   entry: ListingEntry;
+  api: AdminApi;
   onChanged: (entry: ListingEntry) => void;
   /** Opens the page ``to`` about ``what``, which belongs to the entry. */
   onGo: (to: DirectoryPath, what: string) => void;
@@ -318,7 +323,7 @@ function Entry({
   };
   return (
     <article class="entry" data-status={entry.status}>
-      <ListingSummary entry={entry} />
+      <ListingSummary entry={entry} api={api} onSessionEnded={onSessionEnded} />
       {entry.status === "rejected_server" && <p class="hint">{D.rejectedHint}</p>}
       <Failure text={failure} />
       {acting === null ? (
@@ -404,7 +409,11 @@ function CommunityLinks({
   );
 }
 
-function ListingSummary({ entry }: { entry: ListingEntry }) {
+function ListingSummary({
+  entry,
+  api,
+  onSessionEnded,
+}: Omit<CallProps, "directory"> & { entry: ListingEntry; api: AdminApi }) {
   const card = entry.card;
   return (
     <Fragment>
@@ -428,6 +437,16 @@ function ListingSummary({ entry }: { entry: ListingEntry }) {
           ))}{" "}
           · {card.lang} · {D.members(card.member_count)}
         </p>
+      )}
+      {card?.avatar !== undefined && (
+        // To quarantine it here would keep it from this server's users only.
+        <Picture
+          key={card.avatar}
+          uri={card.avatar}
+          act={false}
+          api={api}
+          onSessionEnded={onSessionEnded}
+        />
       )}
       <p class="meta">
         <strong>{STATUS_LABELS[entry.status]}</strong> {D.since(formatTime(entry.status_ts))} ·{" "}
@@ -616,7 +635,7 @@ function ReportEntry({
         <p>{D.noListing}</p>
       ) : (
         <div class="listing">
-          <ListingSummary entry={listing} />
+          <ListingSummary entry={listing} api={api} onSessionEnded={onSessionEnded} />
         </div>
       )}
       {details.comment !== undefined && details.comment !== "" && (
