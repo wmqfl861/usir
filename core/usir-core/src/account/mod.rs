@@ -186,6 +186,11 @@ pub struct State {
     /// What the archive has lost since the user last looked
     /// ([`Account::forget_losses`]).
     pub losses: Option<Losses>,
+    /// Only while what can still be read of the archive is being saved
+    /// ([`Online::repair_archive`](crate::Online::repair_archive)), which has
+    /// the account in [`Phase::ArchiveUnavailable`]: how it stood before,
+    /// without what was open.
+    pub before_repair: Option<Arc<Self>>,
 }
 
 /// Another phone that has logged in to the account.
@@ -230,7 +235,7 @@ pub struct Login {
 }
 
 impl State {
-    fn signed_out(reason: Option<Reason>) -> Self {
+    pub(crate) fn signed_out(reason: Option<Reason>) -> Self {
         Self {
             phase: Phase::SignedOut,
             reason,
@@ -242,6 +247,7 @@ impl State {
             report_decided: None,
             is_damaged: false,
             losses: None,
+            before_repair: None,
         }
     }
 
@@ -257,6 +263,7 @@ impl State {
             report_decided: None,
             is_damaged: false,
             losses: None,
+            before_repair: None,
         }
     }
 
@@ -271,6 +278,13 @@ impl State {
             report_decided: None,
             ..self
         }
+    }
+
+    /// How the account stands for the user, who sees to a repair of its
+    /// archive ([`Self::before_repair`]) and need not hear that it is away
+    /// until that ends.
+    pub fn to_the_user(&self) -> &Self {
+        self.before_repair.as_deref().unwrap_or(self)
     }
 
     /// Whether this phone is logged in as `device`.
@@ -689,6 +703,7 @@ impl Inner {
             new_phone: None,
             is_damaged: false,
             losses: note.losses(),
+            before_repair: None,
         };
         if let Some(reason) = file.ended {
             return Ok(state.read_only(reason));

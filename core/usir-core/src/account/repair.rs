@@ -142,8 +142,10 @@ impl Inner {
         };
         let mut now = self.state.borrow().clone();
         let (archive, login, was_damaged) = (now.archive.take(), now.login.take(), now.is_damaged);
-        self.state
-            .send_replace(State::unavailable(now.account, Reason::ArchiveDamaged));
+        self.state.send_replace(State {
+            before_repair: Some(Arc::new(now.clone())),
+            ..State::unavailable(now.account, Reason::ArchiveDamaged)
+        });
         self.let_go(archive, login, LETS_GO).await;
 
         let device = entry.device.as_ref().filter(|_| file.ended.is_none());

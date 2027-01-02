@@ -354,22 +354,10 @@ mod tests {
     use futures::FutureExt;
 
     use super::*;
-    use crate::account::Phase;
 
     #[tokio::test]
     async fn a_stream_that_has_ended_is_not_asked_again() {
-        let account = watch::Sender::new(State {
-            phase: Phase::SignedOut,
-            reason: None,
-            account: None,
-            archive: None,
-            login: None,
-            new_phone: None,
-            suspension: None,
-            report_decided: None,
-            is_damaged: false,
-            losses: None,
-        });
+        let account = watch::Sender::new(State::signed_out(None));
         // The app is open as long as this is here.
         let open_app = watch::Sender::new(None);
         let view = View {

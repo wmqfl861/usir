@@ -90,6 +90,18 @@
 //! - `M_LIMIT_EXCEEDED` (`RateLimited`): too many tries or too many new
 //!   accounts from this network.
 //!
+//! # A damaged archive
+//!
+//! Storage wears out, and a part of the archive can become unreadable: the
+//! messages, keys and settings of the account on this phone. It is encrypted
+//! page by page, so that what stands on the others can still be saved. The app
+//! offers that ([`AuthApi::repair_archive`]) whenever
+//! [`AuthApi::archive_state`] says that the archive is damaged: in place of
+//! the pages when it cannot be opened any more
+//! (`SessionReason::ArchiveDamaged`), and on top of them when it goes on
+//! being used, because only some messages or a search run into the damage.
+//! Afterwards it says what was lost ([`ArchiveState::lost`]).
+//!
 //! # Key identities (WP4)
 //!
 //! A key identity is an account without an email address or a phone
@@ -154,6 +166,7 @@ use zeroize::Zeroizing;
 use crate::api::security::NewKey;
 use crate::api::task::TaskHandle;
 use crate::core::Core;
+use crate::frb_generated::StreamSink;
 use crate::session::{self, report_human_check};
 
 /// A way of signing up and logging in. An account has the one it signed up
@@ -526,6 +539,29 @@ pub enum MnemonicProblem {
     Checksum,
 }
 
+/// How whole the archive of the account on this phone is. Without an account
+/// there is nothing to say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveState {
+    /// Some of it cannot be read: [`AuthApi::repair_archive`] saves the rest.
+    /// Only what somebody has looked at can show that.
+    pub damaged: bool,
+    /// What a repair could not save; `None` once the user has seen it
+    /// ([`AuthApi::mark_losses_seen`]), and when it has saved everything.
+    pub lost: Option<ArchiveLosses>,
+}
+
+/// What an archive has lost.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveLosses {
+    /// Messages that were there and are not any more, as far as anybody can
+    /// still tell.
+    pub messages: u32,
+    /// Settings may be back at what they were at first, such as who is
+    /// blocked and how the app tells the user of messages.
+    pub settings: bool,
+}
+
 /// See the module documentation. Obtained from [`crate::api::app::UsirApp`].
 #[frb(opaque)]
 pub struct AuthApi {
@@ -772,6 +808,54 @@ impl AuthApi {
     /// (`RateLimited`) after several within an hour.
     pub async fn export_own_data(&self, path: String) -> Result<TaskHandle, UsirError> {
         Ok(session::export_own_data(&self.core, path.into()))
+    }
+
+    /// How whole the archive of the account on this phone is: how it is now
+    /// first, then every change.
+    pub fn archive_state(&self, sink: StreamSink<ArchiveState>) -> Result<(), UsirError> {
+        self.core
+            .watch(self.core.account.states(), session::archive_state, sink);
+        Ok(())
+    }
+
+    /// Saves what can still be read of a damaged archive
+    /// ([`ArchiveState::damaged`]): a new one is made of it, and takes its
+    /// place. The app says first that
+    ///
+    /// - what cannot be read now is lost for good;
+    /// - nothing else works until it is over, mostly for some seconds;
+    /// - the user may have to log in again afterwards
+    ///   (`SessionReason::LogInAgain`), when something is lost of what the
+    ///   core library itself keeps there. All that was saved goes on then. A
+    ///   regular account needs once more what opens its encryption on a new
+    ///   phone (`EncryptionState::NotHeld`): without that its private chats
+    ///   can only be read.
+    ///
+    /// Returns at once with the task. It first waits until all that is under
+    /// way has stopped. Until it ends, whatever else the app asks for waits or
+    /// fails, and nothing comes: the app keeps the page that has started it in
+    /// front. `UsirApp::session_state` says nothing of that, only how the
+    /// account stands afterwards. The progress, in the stage `pages`, says how
+    /// much of the archive it has been through, in a unit that means nothing to
+    /// the user.
+    ///
+    /// When it fails or is cancelled nothing has changed, and the user can
+    /// try again. It ends with
+    ///
+    /// - `USIR_CLIENT_TIMEOUT` (`Unavailable`) when the system suspends the
+    ///   app: the user keeps it in front the next time;
+    /// - `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no space
+    ///   for the new archive, which takes as much as the messages do now;
+    /// - `USIR_ARCHIVE_UNREADABLE` (`Internal`) and `USIR_CLIENT_NOT_FOUND`
+    ///   (`NotFound`) when nothing of it can be read, or it is gone: what is
+    ///   left is to start over ([`Self::log_out`]).
+    pub async fn repair_archive(&self) -> Result<TaskHandle, UsirError> {
+        Ok(session::repair_archive(&self.core))
+    }
+
+    /// The user has seen what was lost ([`ArchiveState::lost`]).
+    pub async fn mark_losses_seen(&self) -> Result<(), UsirError> {
+        self.core.account.forget_losses().await
     }
 
     /// The account's login passphrase, as the server has it now.

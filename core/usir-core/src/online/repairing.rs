@@ -18,9 +18,14 @@ impl Online {
     /// Whoever else has everything rest comes first. It goes on to its end
     /// when nobody waits for it any more. When the system suspends the app it
     /// stops, with `USIR_CLIENT_TIMEOUT`: the next time begins anew.
-    pub async fn repair_archive(&self, progress: impl Fn(u64, u64) -> Result<()> + Send + 'static) -> Result<()> {
-        let rests = self.resting.rest().await?;
-        let (account, lifecycle, open) = (self.account.clone(), self.host.lifecycle(), self.open.subscribe());
+    ///
+    /// What this gives does not keep the app open.
+    pub fn repair_archive<P>(&self, progress: P) -> impl Future<Output = Result<()>> + Send + use<P>
+    where
+        P: Fn(u64, u64) -> Result<()> + Send + 'static,
+    {
+        let (resting, account) = (self.resting.clone(), self.account.clone());
+        let (lifecycle, open) = (self.host.lifecycle(), self.open.subscribe());
         let progress = move |done, all| {
             if !*open.borrow() {
                 return Err(UsirError::closed("the app is closing"));
@@ -31,13 +36,16 @@ impl Online {
             }
             progress(done, all)
         };
-        let repair = tokio::spawn(async move {
-            // The system suspends the app only once this is over.
-            let _writing = rests.may_write().await;
-            account.repair_archive(progress).await
-        });
-        repair
-            .await
-            .unwrap_or_else(|_| Err(UsirError::internal("the repair of the archive stopped")))
+        async move {
+            let rests = resting.rest().await?;
+            let repair = tokio::spawn(async move {
+                // The system suspends the app only once this is over.
+                let _writing = rests.may_write().await;
+                account.repair_archive(progress).await
+            });
+            repair
+                .await
+                .unwrap_or_else(|_| Err(UsirError::internal("the repair of the archive stopped")))
+        }
     }
 }

@@ -266,6 +266,7 @@ impl Inner {
             new_phone: None,
             is_damaged: now.is_damaged,
             losses: now.losses,
+            before_repair: None,
         };
         Ok(Entered {
             entry,

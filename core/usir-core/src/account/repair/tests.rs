@@ -235,10 +235,22 @@ async fn damage_shows_while_the_archive_is_open() {
     let (_phone, account) = found.unwrap();
     eventually(|| account.state().is_damaged).await;
 
-    // It stays so when nothing comes of the repair.
-    let stops = |_, _| Err(UsirError::internal("the user does not want that"));
-    let stopped = account.repair_archive(stops).await.unwrap_err();
-    assert_eq!(stopped, stops(0, 0).unwrap_err());
+    // It stays so when nothing comes of the repair, and to the user all the
+    // while.
+    let unwanted = || UsirError::internal("the user does not want that");
+    let (repairing, shown) = (account.clone(), Arc::new(Mutex::new(None)));
+    let stopped = account.repair_archive({
+        let shown = shown.clone();
+        move |_, _| {
+            assert_eq!(stands(&repairing), DAMAGED);
+            *shown.lock().unwrap() = Some(repairing.state().to_the_user().clone());
+            Err(unwanted())
+        }
+    });
+    assert_eq!(stopped.await.unwrap_err(), unwanted());
+    let shown = shown.lock().unwrap().take().unwrap();
+    assert!(shown.is_damaged && (shown.phase, shown.reason) == SIGNED_IN);
+    assert!(shown.archive.is_none() && shown.login.is_none());
     let state = account.state();
     assert!(state.is_damaged && state.is_logged_in_as(&device));
     assert_eq!(state.losses, None);
