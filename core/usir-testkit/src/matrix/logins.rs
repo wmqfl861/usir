@@ -129,7 +129,10 @@ impl Server {
     /// takeover that one of them was at.
     pub(super) fn log_out(&mut self, user: &UserId, over: impl Fn(&DeviceId) -> bool) {
         if let Some(account) = self.accounts.get_mut(user) {
-            account.devices.retain(|device, _| !over(device));
+            for (device_id, mut device) in account.devices.extract_if(.., |device, _| over(device)) {
+                device.is_out = true;
+                account.earlier_devices.insert(device_id, device);
+            }
             account.pushers.retain(|(device, _)| !over(device));
         }
         self.takeovers
@@ -217,11 +220,15 @@ impl FakeMatrix {
     /// (`logout-all` in `server/deploy/`). What they are logged in with has
     /// ended, and the devices are still there.
     pub fn expire_logins(&self, user: &UserId) {
-        let mut server = self.lock();
+        let server = &mut *self.lock();
         let logins = server.access_tokens.values_mut();
-        logins
-            .filter(|login| login.user == *user)
-            .for_each(|login| login.expired = true);
+        for login in logins.filter(|login| login.user == *user) {
+            login.expired = true;
+            let account = server.accounts.get_mut(user);
+            if let Some(device) = account.and_then(|account| account.devices.get_mut(&login.device)) {
+                device.is_out = true;
+            }
+        }
     }
 
     pub(crate) fn takeover(&self, user: &UserId) -> Option<PendingTakeover> {

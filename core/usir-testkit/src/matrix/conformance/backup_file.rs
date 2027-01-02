@@ -297,3 +297,34 @@ pub async fn imported_room_keys_are_backed_up_but_not_handed_over(harness: &dyn 
     fetches(&dave, &room, &later, "after the cutoff").await;
     fetches_ciphertext(&dave, &room, &earlier).await;
 }
+
+/// A device still has its keys when its login is over and the server takes
+/// nothing from it any more. So the one that the phone logs in as next can take
+/// them from there.
+pub async fn a_phone_has_its_keys_after_its_login(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let recovery = new_recovery_key(&bob);
+    bob.crypto.enable_recovery(&recovery).await.expect("enable recovery");
+    bob.crypto.reset_key_backup(&recovery).await.expect("a key backup");
+    let from_alice = send_text(&alice, &room, "from alice").await;
+    sees(harness, &bob, &from_alice).await;
+    let (keys, exported) = (private_keys(&bob).await, room_keys(&bob).await);
+    assert!(keys.cross_signing.is_some() && keys.key_backup.is_some());
+    assert_eq!(exported.len(), 1);
+
+    bob.matrix.log_out().await.expect("log out");
+    let bob = harness.reopen(bob).await;
+    let refused = bob.matrix.logged_in_devices().await.expect_err("nobody is logged in");
+    assert!(refused.is_login_over(), "{refused}");
+    assert_eq!(private_keys(&bob).await, keys);
+    assert_eq!(room_keys(&bob).await, exported);
+
+    let next = harness.new_device(&bob).await;
+    next.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    let outcome = next.crypto.import_private_keys(&private_keys(&bob).await).await;
+    assert_eq!(outcome.expect("take the keys"), RecoveryOutcome::Complete);
+    let imported = next.crypto.import_room_keys(room_keys(&bob).await).await;
+    assert_eq!(imported.expect("take the room keys").taken, 1);
+    fetches(&next, &room, &from_alice, "from alice").await;
+    assert_eq!(private_keys(&next).await, keys);
+}

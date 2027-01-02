@@ -376,6 +376,8 @@ struct Server {
 #[derive(Default)]
 struct Account {
     devices: BTreeMap<DeviceId, Device>,
+    /// Those that are gone, as their phones still have them.
+    earlier_devices: BTreeMap<DeviceId, Device>,
     identity: Option<Identity>,
     room_account_data: BTreeMap<(RoomId, String), Value>,
     /// Global account data by type: secret storage (`secrets.rs`).
@@ -425,6 +427,9 @@ struct Device {
     /// Shown to other accounts. False once the server has replaced the
     /// account's devices; the device itself still works.
     hidden: bool,
+    /// Its login is over: no sync brings it anything any more, be it a room key
+    /// or another identity of the account.
+    is_out: bool,
     /// The name it gave itself.
     name: Option<String>,
     /// When the server last heard from it, as far as that says so.
@@ -1018,7 +1023,8 @@ impl Account {
     fn show_identity(&mut self, master_key: MasterKey) {
         for device in self.devices.values_mut() {
             device.signed = false;
-            device.private_keys.take_if(|held| *held != master_key);
+            let is_out = device.is_out;
+            device.private_keys.take_if(|held| !is_out && *held != master_key);
         }
         self.identity = Some(Identity { master_key });
     }
@@ -1629,7 +1635,13 @@ impl Server {
                 let master_key = self.master_key(sender).filter(|_| self.cross_signed(sender, device));
                 let (megolm, new_holders) = self.room_mut(room_id)?.encrypt(&me, master_key, &devices, fresh);
                 for holder in &new_holders {
-                    self.tell_of_keys(holder, room_id, [megolm.session]);
+                    if self.device_mut(holder).is_some_and(|device| device.is_out) {
+                        // It waits at the server, for nobody.
+                        let sessions = &mut self.room_mut(room_id)?.sessions;
+                        sessions[megolm.session].holders.remove(holder);
+                    } else {
+                        self.tell_of_keys(holder, room_id, [megolm.session]);
+                    }
                 }
                 Some(megolm)
             }
@@ -3577,6 +3589,13 @@ impl FakeMatrixClient {
         server.device_of(&session.access_token)
     }
 
+    /// The same by what this device itself has in its stores, which it has also
+    /// once its login is over.
+    fn stored_me(&self) -> Result<(UserId, DeviceId)> {
+        let session = self.lock().session.clone().ok_or_else(UsirError::no_session)?;
+        Ok((session.user_id, session.device_id))
+    }
+
     /// The same for what a suspended account cannot do.
     fn in_good_standing(&self, server: &Server) -> Result<(UserId, DeviceId)> {
         let me = self.me(server)?;
@@ -4769,9 +4788,8 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn export_private_keys(&self) -> Result<PrivateKeys> {
-        let server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        server.export_private_keys(&me, &device)
+        let (user, device) = self.stored_me()?;
+        self.server.lock().export_private_keys(&user, &device)
     }
 
     async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
@@ -4782,9 +4800,8 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn export_room_keys(&self) -> Result<BoxStream<'static, Value>> {
-        let server = self.server.lock();
-        let holder = self.me(&server)?;
-        let room_keys = server.export_room_keys(&holder);
+        let holder = self.stored_me()?;
+        let room_keys = self.server.lock().export_room_keys(&holder);
         Ok(stream::iter(room_keys).boxed())
     }
 

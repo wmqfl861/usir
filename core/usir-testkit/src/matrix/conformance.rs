@@ -439,6 +439,7 @@ macro_rules! matrix_conformance_tests {
             room_keys_go_to_the_key_backup_taken_last,
             room_keys_go_to_another_phone,
             imported_room_keys_are_backed_up_but_not_handed_over,
+            a_phone_has_its_keys_after_its_login,
             replaced_identities_do_not_come_back,
             backup_files_bring_no_other_identity,
             recovery_restores_cross_signing_on_a_new_device,

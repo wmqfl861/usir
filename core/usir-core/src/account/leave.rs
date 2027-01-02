@@ -256,6 +256,7 @@ impl Inner {
         let state = match (keep, &mut file.account, ended) {
             (true, Some(entry), Some(reason)) => {
                 entry.device = None;
+                entry.before.clear();
                 now.read_only(reason)
             }
             _ => {

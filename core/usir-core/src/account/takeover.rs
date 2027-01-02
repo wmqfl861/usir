@@ -37,13 +37,20 @@ impl State {
     }
 }
 
+impl Login {
+    /// Whether it is the only one of the account, whose devices are `listed`,
+    /// apart from `own_devices`, which are earlier logins of this phone.
+    pub(super) fn is_alone(&self, listed: &[DeviceId], own_devices: &[DeviceId]) -> bool {
+        let mut listed = listed.iter();
+        listed.all(|device| *device == self.device_id || own_devices.contains(device))
+    }
+}
+
 impl Inner {
-    /// Whether `login` is the only one of the account, apart from
-    /// `own_devices`, which are earlier logins of this phone.
-    pub(super) async fn is_alone(&self, login: &Login, own_devices: &[DeviceId]) -> Result<bool> {
+    /// The devices of the account of `login`, as its server lists them.
+    pub(super) async fn listed(&self, login: &Login) -> Result<Vec<DeviceId>> {
         let devices = login.device.matrix.logged_in_devices().await?;
-        let mut others = devices.iter().map(|device| &device.device_id);
-        Ok(others.all(|device| *device == login.device_id || own_devices.contains(device)))
+        Ok(devices.into_iter().map(|device| device.device_id).collect())
     }
 
     /// Keeps the takeover that is under way, if there is one, from running
@@ -87,13 +94,17 @@ impl Inner {
     async fn ask_for_time(self: &Arc<Self>, login: &Login, knows_others: &mut bool) -> Option<Duration> {
         if !*knows_others {
             let own_devices = self.file.lock().await.as_ref().map(|file| file.devices.clone());
-            match self.is_alone(login, &own_devices.unwrap_or_default()).await {
-                Ok(true) if login.server.complete_takeover().await.is_ok() => {
-                    self.takeover_is_done(login).await;
-                    return None;
+            let own_devices = own_devices.unwrap_or_default();
+            match self.listed(login).await {
+                Ok(listed) if login.is_alone(&listed, &own_devices) => {
+                    self.is_known_to_be_alone(login, &listed).await;
+                    if login.server.complete_takeover().await.is_ok() {
+                        self.takeover_is_done(login).await;
+                        return None;
+                    }
                 }
-                Ok(false) => *knows_others = true,
-                _ => {}
+                Ok(_) => *knows_others = true,
+                Err(_) => {}
             }
         }
         match login.server.keep_takeover().await {
@@ -149,9 +160,9 @@ impl Inner {
     /// lost, and as long as this phone and another one are there, that can be
     /// either.
     async fn takeover_is_over(self: &Arc<Self>, login: &Login) -> Result<Option<bool>> {
-        match self.is_alone(login, &[]).await {
-            Ok(true) => return Ok(Some(self.takeover_is_done(login).await)),
-            Ok(false) => return Ok(None),
+        match self.listed(login).await {
+            Ok(listed) if login.is_alone(&listed, &[]) => return Ok(Some(self.takeover_is_done(login).await)),
+            Ok(_) => return Ok(None),
             Err(e) if e.is_login_over() => {}
             Err(e) => return Err(e),
         }
@@ -163,19 +174,45 @@ impl Inner {
         Ok(Some(false))
     }
 
+    /// Writes down that no other phone has the account which `login` is taking
+    /// over: the devices of it are `listed`.
+    async fn is_known_to_be_alone(&self, login: &Login, listed: &[DeviceId]) {
+        let Ok(mut held) = self.hold().await else { return };
+        if !self.state.borrow().is_taking_over_as(&login.device_id) {
+            return;
+        }
+        let Some(mut file) = held.clone() else { return };
+        let own_devices = file.devices.clone();
+        if let Some(entry) = &mut file.account {
+            entry.check_before(listed, &own_devices);
+        }
+        if let Some(takeover) = file.device_mut().and_then(|device| device.takeover.as_mut()) {
+            takeover.is_alone = true;
+        }
+        // When this fails, the keys from before stay where they are.
+        let _ = self.commit(&mut held, file).await;
+    }
+
     /// The account is on this phone, and on no other. Answers `false` when
     /// the user has given it up here meanwhile.
-    async fn takeover_is_done(&self, login: &Login) -> bool {
+    async fn takeover_is_done(self: &Arc<Self>, login: &Login) -> bool {
         let Ok(mut held) = self.hold().await else { return false };
         let now = self.state.borrow().clone();
         if now.is_taking_over_as(&login.device_id) {
             if let Some(mut file) = held.clone() {
+                let is_alone = file.takeover().is_some_and(|takeover| takeover.is_alone);
+                if let Some(entry) = file.account.as_mut().filter(|_| !is_alone) {
+                    // Another phone had it.
+                    entry.before.clear();
+                }
                 if let Some(device) = file.device_mut() {
                     device.takeover = None;
                 }
                 file.devices.retain(|device| *device == login.device_id);
                 // When this fails, the next start finds it out once more.
-                let _ = self.commit(&mut held, file).await;
+                if self.commit(&mut held, file).await.is_ok() {
+                    self.sweep_soon();
+                }
             }
             let phase = Phase::SignedIn;
             self.state.send_replace(State { phase, ..now });
