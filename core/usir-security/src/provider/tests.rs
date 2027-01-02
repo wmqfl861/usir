@@ -992,6 +992,7 @@ fn the_number_of_the_record_key_needs_no_server() {
         let again = restarted(&alice.identity);
         harness.network.requests();
         let _reads_the_secret_storage = again.record_key.lock().await;
+        #[expect(clippy::disallowed_methods, reason = "a wrong one would wait for ever")]
         let number = tokio::time::timeout(Duration::from_secs(10), again.record_key_id());
         let number = number.await.expect("an answer while the other one waits");
         assert_eq!(number.unwrap().map(Json::from), Some(kid));
