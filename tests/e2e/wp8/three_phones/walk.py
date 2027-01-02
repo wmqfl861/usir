@@ -985,7 +985,10 @@ class Walk:
             return admin, "change", {"change": "unmute", **user}
         if why == "banned":
             return admin, "unban", user
-        state = community_of(self._phone(who), community).get("state")
+        shown, of_ada = (community_of(self._phone(it), community) for it in (who, "ada"))
+        if not shown or not of_ada:
+            return None  # An app that was opened this moment has no list of them yet.
+        state = shown["state"]
         had_time = time.monotonic() - self._all_here_at > HEARS_IN
         if state == "member":
             # The phone says so, too, until it has heard that they were put out, and it may be
@@ -1013,7 +1016,7 @@ class Walk:
             self._let_in_at[community, who] = 1000 * time.time()
             return admin, "approve", user
         do = "join" if community == self.world.communities["open"] else "apply"
-        return who, do, {"link": community_of(self._phone("ada"), community)["link"]}
+        return who, do, {"link": of_ada["link"]}
 
     def _is_done(self, community: str, who: str, do: str) -> None:
         """A step of `_next_step_in` went through."""
