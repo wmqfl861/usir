@@ -22,6 +22,7 @@
 
 mod account;
 mod apps;
+mod blocked;
 mod channels;
 mod files;
 mod keys;

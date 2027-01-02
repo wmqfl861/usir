@@ -27,6 +27,7 @@ use super::clock::{Lead, Reading};
 use super::fetching::Look;
 use super::files::{FileState, Key, Turn, Want};
 use super::found::{FoundRoom, RecordKey, ThisDevice};
+use super::ignoring::IgnoreList;
 use super::incoming::{Declined, Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote, is_refusal, may_have_arrived};
 use super::messages::{Later, Phones, Settings, Stranger};
@@ -283,6 +284,8 @@ pub(super) struct Core {
     /// The first sync of this device is not over, so this phone does not know
     /// yet which rooms the account is in.
     pub awaits_first_sync: bool,
+    /// What the server has of whom the user blocks.
+    pub ignoring: IgnoreList,
     /// The record key that the peer records are sealed with, as far as this
     /// phone knows.
     pub record_key: Option<RecordKey>,
@@ -349,6 +352,7 @@ impl Core {
             turns: BTreeMap::new(),
             found: BTreeMap::new(),
             awaits_first_sync: true,
+            ignoring: IgnoreList::default(),
             record_key: None,
             lead: Lead::default(),
             reads_records: false,
@@ -403,6 +407,7 @@ impl Core {
         }
         self.read_settings().await?;
         self.load_found(&conversations).await?;
+        self.compare_ignore_list().await;
         self.count_rotations().await;
         // Another phone or a backup may have left it otherwise.
         self.tasks.schedule(Task::KeepNudgeRule, self.now());
@@ -492,6 +497,7 @@ impl Core {
                     let this = ThisDevice {
                         device: self.device.clone(),
                         has_synced: !self.awaits_first_sync,
+                        ignoring: self.ignoring.clone(),
                     };
                     mutations.push(record("", Some(&this)));
                 }
@@ -846,6 +852,7 @@ impl Core {
                 remote.fetch(chat.room_id.clone(), event.clone()).boxed()
             }
             Task::KeepNudgeRule => remote.keep_nudge_rule(self.settings.nudges).boxed(),
+            Task::KeepIgnoreList => remote.keep_ignore_list(self.due_ignore_list()?).boxed(),
         })
     }
 
@@ -948,6 +955,7 @@ impl Core {
             (Task::SendRotation(peer), Finding::Rotation(rotations)) => self.told_rotation(peer, rotations),
             (Task::Fetch(..), Finding::Message(event)) => self.on_message(&event).await,
             (Task::KeepNudgeRule, Finding::NudgeRule) => {}
+            (Task::KeepIgnoreList, Finding::IgnoreList(list)) => self.on_ignore_list(&list),
             _ => debug_assert!(false, "every task has its own finding"),
         }
     }
@@ -1112,6 +1120,7 @@ fn stays_owed(task: &Task) -> bool {
             | Task::FindPhones(_)
             | Task::SendRotation(_)
             | Task::KeepNudgeRule
+            | Task::KeepIgnoreList
     );
     others || task.sends_in().is_some()
 }

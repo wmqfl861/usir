@@ -137,6 +137,8 @@ pub(super) enum Finding {
     Page(GapPage),
     /// `Task::KeepNudgeRule`.
     NudgeRule,
+    /// `Task::KeepIgnoreList`: the server has this list.
+    IgnoreList(BTreeSet<UserId>),
 }
 
 /// How the server of this account has the room of a chat in which both are.
@@ -722,6 +724,15 @@ impl Remote {
                 self.push_rules.set_push_rule(&rule).await?;
             }
             Ok(Finding::NudgeRule)
+        })
+        .await
+    }
+
+    /// Gives the server the account's ignore list.
+    pub async fn keep_ignore_list(self, list: BTreeSet<UserId>) -> Outcome<Finding> {
+        unchecked(async {
+            self.matrix.set_ignore_list(&list).await?;
+            Ok(Finding::IgnoreList(list))
         })
         .await
     }
