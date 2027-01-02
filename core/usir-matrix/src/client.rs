@@ -94,6 +94,7 @@ use crate::key_rules::{
 };
 use crate::lists::{Lists, Told, Who, is_brought};
 use crate::missing_keys::{self, Ask, MissingKeys, Request, Requests};
+use crate::outdated::Outdated;
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery, store_error};
 use crate::request::{address, unreadable};
@@ -236,6 +237,7 @@ pub struct MatrixClient {
     handed_out: Arc<HandedOut>,
     arrivals: Arc<Arrivals>,
     key_rooms: Arc<KeyRooms>,
+    outdated: Arc<Outdated>,
     /// The room keys that this device lacks, and those that others ask it
     /// for.
     missing_keys: MissingKeys,
@@ -391,6 +393,7 @@ impl MatrixClient {
             handed_out: stores.handed_out,
             arrivals: stores.arrivals,
             key_rooms: stores.key_rooms,
+            outdated: stores.outdated,
             missing_keys: MissingKeys::default(),
             key_requests: Requests::default(),
             history,
@@ -973,6 +976,7 @@ impl MatrixClient {
                 Some(_) if has_news => (Duration::ZERO, limit),
                 Some(_) => (timeout, limit),
             };
+            let _asking = self.outdated.asking();
             let sync = |timeout| -> BoxFuture<'_, _> {
                 // Without a word about it this would say that the user is there.
                 let settings = SyncSettings::default().set_presence(PresenceState::Offline);
@@ -1500,7 +1504,12 @@ impl MatrixClient {
             self.rules.take_refusal(room.room_id());
             #[allow(clippy::disallowed_methods, reason = "after the checks above")]
             let message = room.send_raw(event_type, content.clone());
-            let failed = match message.with_transaction_id(transaction).await {
+            let message = message.with_transaction_id(transaction).into_future();
+            let sent = match encrypted {
+                true => self.outdated.ask_during(&self.client, &self.base, message).await,
+                false => message.await,
+            };
+            let failed = match sent {
                 Ok(sent) => {
                     let encryption = sent.encryption_info;
                     debug_assert_eq!(encryption.is_some(), encrypted, "{event_type} in the clear");
@@ -1730,6 +1739,7 @@ struct Stores {
     secret_requests: Arc<SecretRequests>,
     arrivals: Arc<Arrivals>,
     key_rooms: Arc<KeyRooms>,
+    outdated: Arc<Outdated>,
     rules: Arc<KeyRules>,
     pause: Arc<RotationPause>,
     told: Arc<Told>,
@@ -1756,6 +1766,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
     let secret_requests = Arc::new(SecretRequests::default());
     let arrivals = Arc::new(Arrivals::default());
     let key_rooms = Arc::new(KeyRooms::default());
+    let outdated = Arc::new(Outdated::default());
     let told = Arc::new(Told::default());
     // The holder name the SDK's builder uses by default.
     let config = StoreConfig::new(CrossProcessLockConfig::multi_process("main"))
@@ -1775,6 +1786,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
             arrivals: Arc::clone(&arrivals),
             key_rooms: Arc::clone(&key_rooms),
             given_keys: GivenKeys::default(),
+            outdated: Arc::clone(&outdated),
         })
         .event_cache_store(event_cache)
         .media_store(media);
@@ -1786,6 +1798,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
         secret_requests,
         arrivals,
         key_rooms,
+        outdated,
         rules,
         pause,
         told,

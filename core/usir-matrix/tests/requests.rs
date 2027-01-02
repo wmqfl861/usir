@@ -11,6 +11,7 @@
 //! are gone, a sync brings no more than this device needs, what it leaves out
 //! of a new room can be had in full, members whom only the whole list of a
 //! room names are known, a list that comes late or not at all does no harm,
+//! a message asks itself for the devices that it waits for,
 //! and the client goes on when the phone's storage has lost a part of what
 //! the server has told it.
 
@@ -23,10 +24,13 @@ use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::poll;
 use matrix_sdk::reqwest::Url;
+use matrix_sdk::ruma;
+use matrix_sdk_base::crypto::OlmMachine;
+use matrix_sdk_base::crypto::types::requests::AnyOutgoingRequest;
 use serde_json::{Value, json};
 use tokio::net::TcpSocket;
 use usir_matrix::selfcheck::ask_versions;
@@ -1993,5 +1997,191 @@ fn a_sync_brings_what_this_device_needs() {
         assert_eq!(given_up.expect_err("nobody answers").kind, ErrorKind::Cancelled);
         test.sync.goes_on.set();
         assert_eq!(sync((200, no_news("s4"))).await, (true, json!(50)));
+    });
+}
+
+/// How long the SDK waits for the devices of an account before it sends a
+/// message without them.
+const WAITS: Duration = Duration::from_secs(5);
+
+/// A homeserver with two encrypted rooms, each with alice and bob in it, for a
+/// client that writes there. Bob has one phone, and alice none but this one.
+struct TwoRooms {
+    sync: Arc<Question>,
+    /// For the devices of somebody.
+    devices: Arc<Question>,
+    /// For a key to begin a session with bob's phone.
+    claim: Arc<Question>,
+    /// For the members of a room.
+    list: Arc<Question>,
+    client: MatrixClient,
+    _server: TestServer,
+    _dir: tempfile::TempDir,
+}
+
+impl TwoRooms {
+    const ROOMS: [&str; 2] = ["!one:example.org", "!two:example.org"];
+
+    async fn new() -> Self {
+        let [sync, devices, claim, list] = [(); 4].map(|()| Arc::new(Question::new()));
+        let (to_sync, to_devices, to_claim, to_list) = (sync.clone(), devices.clone(), claim.clone(), list.clone());
+        let writes = move |request: &str, stream: &mut TcpStream| {
+            let (status, body) = if request.contains("/sync") {
+                to_sync.answers(request)
+            } else if request.contains("/keys/query") {
+                to_devices.answers(request)
+            } else if request.contains("/keys/claim") {
+                to_claim.answers(request)
+            } else if request.contains("/members") {
+                to_list.answers(request)
+            } else if request.contains("/keys/upload") {
+                (200, r#"{"one_time_key_counts":{"signed_curve25519":50}}"#.to_owned())
+            } else if request.contains("/sendToDevice/") {
+                (200, "{}".to_owned())
+            } else if request.contains("/send/m.room.encrypted/") {
+                (200, r#"{"event_id":"$sent"}"#.to_owned())
+            } else {
+                (404, NOT_FOUND.to_owned())
+            };
+            stream.write_all(written(status, &body).as_bytes())
+        };
+        let server = TestServer::writing(Arc::new(writes), "/");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let config = MatrixConfig {
+            // The account has no cross-signing on this server.
+            key_recipients: KeyRecipients::AllDevices,
+            ..MatrixConfig::new(&server.url, dir.path())
+        };
+        let client = client_with(config).await;
+        devices.gets(200, Self::devices().await);
+        // The server has no key left.
+        claim.gets(200, r#"{"one_time_keys":{}}"#.to_owned());
+        let members = [ALICE, BOB].map(|user| member(user, "$joined", "join"));
+        list.gets(200, json!({ "chunk": members }).to_string());
+        let mut room = changes(2, &members);
+        room["state"]["events"] = json!([{
+            "type": "m.room.encryption", "state_key": "", "sender": ALICE, "event_id": "$encryption",
+            "origin_server_ts": 1, "content": { "algorithm": "m.megolm.v1.aes-sha2" },
+        }]);
+        let [one, two] = Self::ROOMS;
+        let rooms = json!({ "next_batch": "s1", "rooms": { "join": { one: room, two: room } } });
+        sync.gets(200, rooms.to_string());
+        client.sync_once(Duration::ZERO).await.expect("sync");
+        for room in Self::ROOMS {
+            let set = client.set_key_rule(&RoomId::new(room), with_bob()).await;
+            set.expect("set the key rule");
+        }
+        for question in [&sync, &devices, &claim, &list] {
+            question.is_there.clear();
+        }
+        Self {
+            sync,
+            devices,
+            claim,
+            list,
+            client,
+            _server: server,
+            _dir: dir,
+        }
+    }
+
+    /// The devices of both, as `/keys/query` shows them: of alice, who has no
+    /// other phone than this one, nothing.
+    async fn devices() -> String {
+        let (user, device) = (ruma::user_id!("@bob:example.org"), ruma::device_id!("BOBSPHONE"));
+        let phone = OlmMachine::new(user, device).await;
+        let requests = phone.outgoing_requests().await.expect("the first requests");
+        let keys = requests.iter().find_map(|request| match request.request() {
+            AnyOutgoingRequest::KeysUpload(upload) => upload.device_keys.clone(),
+            _ => None,
+        });
+        let mut shown: Value = serde_json::from_str(BOBS_KEYS).expect("bob's keys");
+        shown["device_keys"] = json!({ ALICE: {}, BOB: { "BOBSPHONE": keys.expect("the phone's keys") } });
+        shown.to_string()
+    }
+
+    /// The answer to a sync which says that alice's devices changed.
+    fn alice_changed(token: &str) -> String {
+        json!({ "next_batch": token, "device_lists": { "changed": [ALICE] } }).to_string()
+    }
+
+    /// Writes a message in `room`, and says how long that took.
+    async fn write(&self, room: &str) -> Duration {
+        let begun = Instant::now();
+        let sent = send_hello(&self.client, &RoomId::new(room)).await;
+        assert_eq!(sent, Ok(EventId::new("$sent")), "{room}");
+        begun.elapsed()
+    }
+}
+
+/// A sync says that alice's devices changed, and the server does not answer
+/// the question for them. Nobody syncs after that, which is when the SDK would
+/// ask again. It knows no device of hers but this one, so without an answer
+/// every message would wait until the SDK gives up. The first one asks itself.
+#[test]
+fn a_message_asks_for_the_devices_that_it_waits_for() {
+    usir_testkit::block_on(async {
+        let test = TwoRooms::new().await;
+        let [room, _] = TwoRooms::ROOMS;
+        let known = test.devices.times();
+        assert!(test.write(room).await < WAITS);
+        assert_eq!(test.devices.times(), known, "since the first sync");
+
+        let answer = test.devices.answer.lock().expect("the answer").1.clone();
+        test.devices.gets(502, "{}".to_owned());
+        test.sync.gets(200, TwoRooms::alice_changed("s2"));
+        test.client.sync_once(Duration::ZERO).await.expect("sync");
+        assert_eq!(test.devices.times(), known + 1);
+
+        test.devices.gets(200, answer);
+        assert!(test.write(room).await < WAITS);
+        let known = test.devices.times();
+        assert!(test.write(room).await < WAITS);
+        assert_eq!(test.devices.times(), known, "since the message before");
+    });
+}
+
+/// Two messages are on their way, each in its room. The first one waits for a
+/// key from the server, and the second one for the first. Then a sync says
+/// that alice's devices changed. The SDK asks for them when it has taken the
+/// sync in, but before that it waits for both messages, and the second one
+/// would wait for the answer. So one of the messages asks; and when it was the
+/// first one, and that is out before the answer comes, the second one asks once
+/// more.
+#[test]
+fn a_message_asks_while_the_sync_waits_for_it() {
+    usir_testkit::block_on(async {
+        for first_asks in [true, false] {
+            let test = &TwoRooms::new().await;
+            let [one, two] = TwoRooms::ROOMS;
+            let begun = Instant::now();
+            test.sync.gets(200, TwoRooms::alice_changed("s2"));
+            test.sync.goes_on.clear();
+            test.claim.goes_on.clear();
+            let first = async {
+                test.sync.is_asked().await;
+                test.write(one).await;
+                test.devices.goes_on.set();
+            };
+            let second = async {
+                test.claim.is_asked().await;
+                test.list.is_there.clear();
+                futures::join!(test.write(two), async {
+                    test.list.is_asked().await;
+                    // Time for the second message to get behind the first one.
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    test.devices.goes_on.clear();
+                    test.sync.goes_on.set();
+                    test.devices.is_asked().await;
+                    test.claim.goes_on.set();
+                });
+            };
+            let sync = async { test.client.sync_once(Duration::ZERO).await.expect("sync") };
+            match first_asks {
+                true => drop(futures::join!(first, second, sync)),
+                false => drop(futures::join!(second, first, sync)),
+            }
+            assert!(begun.elapsed() < WAITS, "{first_asks}");
+        }
     });
 }

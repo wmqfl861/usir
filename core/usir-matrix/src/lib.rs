@@ -123,6 +123,7 @@ mod lists;
 mod media;
 mod mend;
 mod missing_keys;
+mod outdated;
 mod pause;
 mod push_rules;
 mod pushers;

@@ -41,7 +41,9 @@
 //! - [`KeyRuleCryptoStore`] stores what a sync brings as a whole or not at all
 //!   ([`crate::taking_in`]);
 //! - [`KeyRuleCryptoStore`] notes the rooms of the room keys that it stores
-//!   ([`KeyRooms`]).
+//!   ([`KeyRooms`]);
+//! - [`KeyRuleCryptoStore`] tells when the SDK has marked an account whose
+//!   devices it has to ask for, and when it asks ([`Outdated`]).
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md`,
 //! `docs/adr/0009-history-key-bundles.md` and `docs/adr/0015-key-rotation.md`
@@ -92,6 +94,7 @@ use crate::history::{self, History};
 use crate::key_rooms::KeyRooms;
 use crate::key_rules::KeyRules;
 use crate::lists::Told;
+use crate::outdated::Outdated;
 use crate::pause::RotationPause;
 use crate::room_keys::{self, Arrivals, Keys};
 use crate::taking_in;
@@ -495,6 +498,7 @@ pub(crate) struct KeyRuleCryptoStore {
     pub(crate) arrivals: Arc<Arrivals>,
     pub(crate) key_rooms: Arc<KeyRooms>,
     pub(crate) given_keys: GivenKeys,
+    pub(crate) outdated: Arc<Outdated>,
 }
 
 impl KeyRuleCryptoStore {
@@ -864,7 +868,12 @@ impl CryptoStore for KeyRuleCryptoStore {
     }
 
     async fn save_tracked_users(&self, users: &[(&UserId, bool)]) -> Result<(), Self::Error> {
-        taking_in::step(self.inner.save_tracked_users(users)).await
+        let saved = taking_in::step(self.inner.save_tracked_users(users)).await;
+        // The SDK goes by what it has in memory, also when this failed.
+        if users.iter().any(|(_, marked)| *marked) {
+            self.outdated.marked();
+        }
+        saved
     }
 
     async fn get_device(&self, user_id: &UserId, device_id: &DeviceId) -> Result<Option<DeviceData>, Self::Error> {
@@ -901,8 +910,10 @@ impl CryptoStore for KeyRuleCryptoStore {
     }
 
     /// The requests for room keys that are still to be sent, and those for
-    /// private keys of the account while they may go out.
+    /// private keys of the account while they may go out. The SDK reads them
+    /// right after it has made the questions for the devices of others.
     async fn get_unsent_secret_requests(&self) -> Result<Vec<GossipRequest>, Self::Error> {
+        self.outdated.asked();
         let mut requests = self.inner.get_unsent_secret_requests().await?;
         if !self.secret_requests.may_go() {
             requests.retain(|request| matches!(request.info, SecretInfo::KeyRequest(_)));
@@ -1056,6 +1067,7 @@ mod tests {
             secret_requests: Arc::default(),
             arrivals: Arc::default(),
             key_rooms: Arc::default(),
+            outdated: Arc::default(),
             given_keys: GivenKeys::default(),
         }
     }

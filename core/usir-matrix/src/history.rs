@@ -657,6 +657,7 @@ mod tests {
             secret_requests: Arc::default(),
             arrivals: Arc::default(),
             key_rooms: Arc::default(),
+            outdated: Arc::default(),
             given_keys: GivenKeys::default(),
         };
         let (dave, erin) = (owned_user_id!("@dave:s"), owned_user_id!("@erin:s"));
