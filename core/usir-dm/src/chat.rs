@@ -841,6 +841,11 @@ impl Chat {
             return vec![ChatAlert::PeerChoiceNeeded];
         }
         let identity = match self.standing {
+            // Nothing goes to somebody who is gone, and an account that was
+            // deleted cannot prove its identity any more. Should the chat go
+            // on, this phone says it then. What the user can answer it asks
+            // all the same: messages may wait for that.
+            Standing::Updating | Standing::Refuse if self.is_over() => None,
             Standing::Proceed => None,
             Standing::Ask if self.registration.is_none() => Some(ChatAlert::PeerUnconfirmed),
             Standing::Ask => Some(ChatAlert::IdentityChanged),
@@ -1065,6 +1070,15 @@ mod tests {
                 };
                 assert_eq!(chat.alerts(), [ExtraAccount, alert]);
                 assert!(!chat.is_open());
+                // Whoever has left gets nothing.
+                for over in [ChatState::Declined, ChatState::PeerLeft] {
+                    chat.state = over;
+                    let asks = (standing == Standing::Ask).then_some(alert);
+                    assert_eq!(
+                        chat.alerts(),
+                        [Some(ExtraAccount), asks].into_iter().flatten().collect::<Vec<_>>()
+                    );
+                }
                 // Without a peer there is no identity either.
                 chat.peer = nobody();
                 assert_eq!(chat.alerts(), [PeerChoiceNeeded]);

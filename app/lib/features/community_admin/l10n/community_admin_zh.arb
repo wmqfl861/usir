@@ -169,7 +169,7 @@
   "@adminIdentityNotSetUpText": {
     "description": "Why somebody is not invited: they have no encryption identity yet."
   },
-  "adminIdentityUpdatingText": "一般几秒钟就好。过一分钟再试一次。",
+  "adminIdentityUpdatingText": "一般几秒钟就好，过一会儿再试一次。",
   "@adminIdentityUpdatingText": {
     "description": "Why somebody is not invited: they are changing their key right now."
   },

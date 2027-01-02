@@ -318,7 +318,7 @@ abstract class CommunityAdminLocalizations {
   /// Why somebody is not invited: they are changing their key right now.
   ///
   /// In zh, this message translates to:
-  /// **'一般几秒钟就好。过一分钟再试一次。'**
+  /// **'一般几秒钟就好，过一会儿再试一次。'**
   String get adminIdentityUpdatingText;
 
   /// Why somebody is not invited: their identity failed its check.

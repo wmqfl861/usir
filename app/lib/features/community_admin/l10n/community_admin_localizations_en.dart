@@ -160,7 +160,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminIdentityUpdatingText =>
-      'That usually takes seconds. Try again in a minute.';
+      'That usually takes seconds. Try again in a little while.';
 
   @override
   String get adminIdentityRefusedText =>

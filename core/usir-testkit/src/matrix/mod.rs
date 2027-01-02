@@ -3589,7 +3589,9 @@ impl FakeMatrixClient {
     }
 
     /// A call reads or writes what the device has stored, which takes a
-    /// moment, and may then get nowhere ([`FakeMatrix::stand_still`]).
+    /// moment, and may then get nowhere ([`FakeMatrix::stand_still`]). Every
+    /// async method of the client begins with this, and the sync, which goes
+    /// on all the same, with [`Self::take_turn`].
     async fn use_stores(&self) {
         self.take_turn().await;
         self.server.goes_on().await;
