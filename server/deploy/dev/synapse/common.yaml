@@ -72,6 +72,8 @@ background_updates:
 max_event_delay_duration: 2d
 
 modules:
+  - module: usir_soak.Probe
+    config: {}
   # Development login: POST /_usir/client/v1/auth/dev/login. Never in a release image.
   - module: usir_synapse_dev.DevLoginModule
     config:
