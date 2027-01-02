@@ -675,6 +675,138 @@ abstract class AccountLocalizations {
   /// **'文件损坏了，读不出来。'**
   String get accountArchiveDamaged;
 
+  /// Why the message history cannot be opened when accountRepair can help.
+  ///
+  /// In zh, this message translates to:
+  /// **'存聊天记录的文件坏了一部分。先试试修复：还读得出的都能留下来。'**
+  String get accountArchiveRepairable;
+
+  /// Button and heading of the page that saves what can still be read of a damaged message history.
+  ///
+  /// In zh, this message translates to:
+  /// **'修复聊天记录'**
+  String get accountRepair;
+
+  /// Below accountRepair: what it does.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上存聊天记录的文件坏了一部分，那里面的消息读不出来了。修复会把还读得出的抄进一份新的，以后就用新的。'**
+  String get accountRepairIntro;
+
+  /// First of the things to know before accountRepairGo.
+  ///
+  /// In zh, this message translates to:
+  /// **'读不出来的找不回来'**
+  String get accountRepairLost;
+
+  /// Below accountRepairLost.
+  ///
+  /// In zh, this message translates to:
+  /// **'坏掉的那些消息，修复以后也不会回来。'**
+  String get accountRepairLostText;
+
+  /// Second of the things to know before accountRepairGo.
+  ///
+  /// In zh, this message translates to:
+  /// **'App 要停几秒钟'**
+  String get accountRepairRests;
+
+  /// Below accountRepairRests.
+  ///
+  /// In zh, this message translates to:
+  /// **'这段时间不收发消息，还没发出去的，修好以后接着发。记录很多的话，要久一点。'**
+  String get accountRepairRestsText;
+
+  /// Third of the things to know before accountRepairGo: what the phone is logged in with can be damaged as well.
+  ///
+  /// In zh, this message translates to:
+  /// **'可能要重新登录一次'**
+  String get accountRepairLogIn;
+
+  /// Below accountRepairLogIn; by the kind of account.
+  ///
+  /// In zh, this message translates to:
+  /// **'{kind, select, key{密钥还在这台手机上，点一下就行。} other{重新登录以后，要用恢复密钥或者备份文件，才能接着收发加密的消息。}}'**
+  String accountRepairLogInText(String kind);
+
+  /// Title of a warning before accountRepairGo: the account has no recovery key. recoveryHeading is the button that goes with it.
+  ///
+  /// In zh, this message translates to:
+  /// **'先留一把恢复密钥'**
+  String get accountRepairNoRecovery;
+
+  /// Below accountRepairNoRecovery.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个账号还没有恢复密钥。修好以后要是得重新登录，又没有它，就只能重新设置加密，和你私聊的人都会看到提醒。'**
+  String get accountRepairNoRecoveryText;
+
+  /// Button that begins with accountRepair.
+  ///
+  /// In zh, this message translates to:
+  /// **'开始修复'**
+  String get accountRepairGo;
+
+  /// Above the progress of accountRepair.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在抄还读得出的记录'**
+  String get accountRepairing;
+
+  /// Heading once accountRepair is through.
+  ///
+  /// In zh, this message translates to:
+  /// **'修好了'**
+  String get accountRepaired;
+
+  /// Below accountRepaired when nothing was lost.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录都在，接着用就行。'**
+  String get accountRepairedAll;
+
+  /// Below accountRepaired: how many messages were lost.
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 条消息没能找回，其余的都在。'**
+  String accountRepairedLost(int count);
+
+  /// Title of a note below accountRepaired: some settings were lost.
+  ///
+  /// In zh, this message translates to:
+  /// **'看一眼设置'**
+  String get accountRepairedSettings;
+
+  /// Below accountRepairedSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'有些设置可能回到了最初的样子，比如拉黑的人、通知和隐私。'**
+  String get accountRepairedSettingsText;
+
+  /// Below accountLogInAgainHeading on the page with accountRepaired.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上的登录信息在坏掉的那一部分里。登录以后，留下来的聊天记录接着用。'**
+  String get accountRepairedLogIn;
+
+  /// Error: accountRepair was stopped because the app went to the background.
+  ///
+  /// In zh, this message translates to:
+  /// **'App 到了后台，系统让修复停下了，什么也没有变。请再试一次，做完以前不要离开 App。'**
+  String get accountRepairSuspended;
+
+  /// Error: no space for accountRepair.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机的存储空间不够，什么也没有变。修复要先抄出一份新的，和现在的记录差不多大。请清理出一些空间再试。'**
+  String get accountRepairNoSpace;
+
+  /// Error: accountRepair cannot help. accountArchiveStartOver is on the page before.
+  ///
+  /// In zh, this message translates to:
+  /// **'这份记录一点也读不出来，修不好了。返回以后，可以从头再来。'**
+  String get accountRepairNothing;
+
   /// Why the message history cannot be opened: the app is too old.
   ///
   /// In zh, this message translates to:
@@ -1002,7 +1134,7 @@ abstract class AccountLocalizations {
   /// The same in full: both possible reasons, and that nothing is lost
   ///
   /// In zh, this message translates to:
-  /// **'服务器的运营者让每台手机都重新登录，或者这台手机上的登录信息坏了。聊天记录都还在，登录以后接着用。不要删掉 App：删了，记录就没有了。'**
+  /// **'服务器的运营者让每台手机都重新登录，或者这台手机上的登录信息坏了，修复聊天记录时也没能留住。聊天记录还在，登录以后接着用。不要删掉 App：删了，记录就没有了。'**
   String get accountLogInAgainText;
 
   /// Page about a phone that the server does not know any more
@@ -1226,6 +1358,18 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'这台服务器不再接受{method, select, email{用邮箱} phone{用手机号} google{用 Google 账号} apple{用 Apple 账号} other{这样}}登录，这个账号又没有别的登录方式。请联系服务器的运营者。'**
   String accountErrorWayClosed(String method);
+
+  /// Strip at the top: a part of the message history cannot be read; leads to accountRepair.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录坏了一部分，可以修复'**
+  String get accountNoticeDamaged;
+
+  /// Strip at the top after accountRepair, until the user has seen what was lost.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录修好了，有的没能找回'**
+  String get accountNoticeRepaired;
 
   /// At the top of the tabs: this phone is replacing the key of the account and goes on with that by itself. A tap shows how far it is
   ///

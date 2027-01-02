@@ -401,6 +401,95 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String get accountArchiveDamaged => 'The file is damaged and cannot be read.';
 
   @override
+  String get accountArchiveRepairable =>
+      'A part of the file that holds your messages is damaged. Try to repair it first: everything that can still be read stays.';
+
+  @override
+  String get accountRepair => 'Repair your messages';
+
+  @override
+  String get accountRepairIntro =>
+      'A part of the file that holds your messages on this phone is damaged, and the messages in there cannot be read any more. Repairing copies everything that can still be read into a new file, and the app goes on with that.';
+
+  @override
+  String get accountRepairLost => 'What cannot be read is lost';
+
+  @override
+  String get accountRepairLostText => 'The damaged messages do not come back.';
+
+  @override
+  String get accountRepairRests => 'The app stops for some seconds';
+
+  @override
+  String get accountRepairRestsText =>
+      'No messages come or go meanwhile. What has not been sent yet goes out afterwards. With very many messages it takes longer.';
+
+  @override
+  String get accountRepairLogIn => 'You may have to log in again';
+
+  @override
+  String accountRepairLogInText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'The key is still on this phone, so one tap is enough.',
+      'other': 'To go on with encrypted messages after that, you need your recovery key or a backup file.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get accountRepairNoRecovery => 'Keep a recovery key first';
+
+  @override
+  String get accountRepairNoRecoveryText =>
+      'This account has none yet. If you have to log in again without one, you can only set up encryption anew, and everyone you chat with sees a warning.';
+
+  @override
+  String get accountRepairGo => 'Start';
+
+  @override
+  String get accountRepairing => 'Copying what can still be read';
+
+  @override
+  String get accountRepaired => 'Repaired';
+
+  @override
+  String get accountRepairedAll => 'All your messages are here.';
+
+  @override
+  String accountRepairedLost(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages are lost',
+      one: '1 message is lost',
+    );
+    return '$_temp0. All others are here.';
+  }
+
+  @override
+  String get accountRepairedSettings => 'Look at your settings';
+
+  @override
+  String get accountRepairedSettingsText =>
+      'Some may be as they were at first, such as whom you have blocked, notifications and privacy.';
+
+  @override
+  String get accountRepairedLogIn =>
+      'What this phone was logged in with was in the damaged part. Once you have logged in, you go on with the messages that are here.';
+
+  @override
+  String get accountRepairSuspended =>
+      'The system stopped it because you left the app. Nothing has changed. Try again, and stay in the app until it is done.';
+
+  @override
+  String get accountRepairNoSpace =>
+      'This phone is out of space, and nothing has changed. Repairing first writes a new file about as large as your messages are now. Free some space and try again.';
+
+  @override
+  String get accountRepairNothing =>
+      'Nothing of it can be read, so it cannot be repaired. Go back, and start over.';
+
+  @override
   String get accountArchiveTooNew =>
       'A newer version of the app wrote them, and this version cannot open them. Update the app. Nothing was changed or deleted.';
 
@@ -623,7 +712,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountLogInAgainText =>
-      'The operator of your server has made every phone log in again, or what this phone was logged in with is damaged. Your messages are all here and go on once you have logged in. Do not delete the app: that would delete them.';
+      'The operator of your server has made every phone log in again, or what this phone was logged in with is damaged, or was lost when your messages were repaired. Your messages are still here and go on once you have logged in. Do not delete the app: that would delete them.';
 
   @override
   String get accountDeviceGoneHeading => 'This phone is no longer logged in';
@@ -777,6 +866,14 @@ class AccountLocalizationsEn extends AccountLocalizations {
     });
     return 'This server no longer lets anyone log in with $_temp0, and your account has no other way. Ask the operator of the server.';
   }
+
+  @override
+  String get accountNoticeDamaged =>
+      'Your messages are damaged and can be repaired';
+
+  @override
+  String get accountNoticeRepaired =>
+      'Your messages are repaired, and some things are lost';
 
   @override
   String get accountNoticeKeyReplacement =>

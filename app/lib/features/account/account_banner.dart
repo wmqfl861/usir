@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
+import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../core_api/generated/api/updates.dart';
 import '../../core_api/session.dart';
@@ -24,15 +25,17 @@ import '../updates/l10n/updates_localizations.dart';
 import '../updates/update_page.dart';
 import 'l10n/account_localizations.dart';
 import 'read_only_page.dart';
+import 'repair_page.dart';
 
 /// The `banner` of the three tabs, and of other pages where the account
 /// matters, for the one thing that counts most now: that this phone is not
 /// logged in any more, that it is replacing its key, what has happened to the
-/// security of the account, that this phone lacks the encryption keys, that
-/// the account is suspended, that messages do not go through, that a new key
-/// waits to be put in place, that there is a newer version of the app, or that
-/// nothing tells the user of new messages. A tap leads to what helps. Nothing
-/// while all is well.
+/// security of the account, that the message history is damaged, that this
+/// phone lacks the encryption keys, that the account is suspended, that
+/// messages do not go through, that a new key waits to be put in place, what
+/// a repair of the history has lost, that there is a newer version of the app,
+/// or that nothing tells the user of new messages. A tap leads to what helps.
+/// Nothing while all is well.
 class AccountBanner extends StatelessWidget {
   const AccountBanner({
     super.key,
@@ -54,7 +57,10 @@ class AccountBanner extends StatelessWidget {
     stream: (core) => core.sessionState(),
     builder: (context, session) => CoreValue(
       stream: (core) => core.security().securityState(),
-      builder: (context, security) => _of(context, session, security),
+      builder: (context, security) => CoreValue(
+        stream: (core) => core.auth().archiveState(),
+        builder: (context, archive) => _of(context, session, security, archive),
+      ),
     ),
   );
 
@@ -62,10 +68,19 @@ class AccountBanner extends StatelessWidget {
     BuildContext context,
     SessionState? session,
     SecurityState? security,
+    ArchiveState? archive,
   ) {
     final texts = AccountLocalizations.of(context);
     final isSuspended = session?.isSuspended ?? false;
+    final isDamaged = archive?.damaged ?? false;
+    final hasLost = archive?.lost != null;
     if (session?.phase == SessionPhase.readOnly && !isSuspended) {
+      // The messages are all that is left here. Logging in again comes first
+      // where a repair has ended the login, whose page says so.
+      if (isDamaged) return _damaged(context);
+      if (hasLost && session?.reason != SessionReason.logInAgain) {
+        return _repaired(context);
+      }
       return _readOnly(context, session?.reason);
     }
     if (security?.keyReplacement == KeyReplacement.underWay) {
@@ -82,6 +97,8 @@ class AccountBanner extends StatelessWidget {
     // until messages go through.
     final urgent = alerts.where((alert) => alertTone(alert) != Tone.info);
     if (urgent.firstOrNull case final alert?) return _alert(context, alert);
+    // It gets worse with time, and keeps what comes from being stored.
+    if (isDamaged) return _damaged(context);
     if (security?.encryption == EncryptionState.notHeld) {
       return StatusBanner(
         key: const Key('banner.notHeld'),
@@ -120,6 +137,7 @@ class AccountBanner extends StatelessWidget {
           text: KeysLocalizations.of(context).keysReplaceWaiting,
           onTap: () => openPage<void>(context, const ReplaceKeyPage()),
         ),
+      _ when hasLost => _repaired(context),
       _ => switch (alerts.firstOrNull) {
         final alert? => _alert(context, alert),
         null when onFirstTab => const _NewerVersion(orElse: _NoNotices()),
@@ -146,6 +164,19 @@ class AccountBanner extends StatelessWidget {
       onTap: () => openPage<void>(context, const ReadOnlyPage()),
     );
   }
+
+  static Widget _damaged(BuildContext context) => StatusBanner(
+    key: const Key('banner.damaged'),
+    text: AccountLocalizations.of(context).accountNoticeDamaged,
+    onTap: () => openRepair(context),
+  );
+
+  static Widget _repaired(BuildContext context) => StatusBanner(
+    key: const Key('banner.repaired'),
+    tone: Tone.info,
+    text: AccountLocalizations.of(context).accountNoticeRepaired,
+    onTap: () => openRepair(context),
+  );
 
   static Widget _alert(BuildContext context, SecurityAlert alert) =>
       StatusBanner(
