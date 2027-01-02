@@ -666,7 +666,7 @@ impl Server {
 
     /// A device of `user` writes `event_type`; lost when a test said so
     /// ([`FakeMatrix::lose_account_data_writes`](super::FakeMatrix::lose_account_data_writes)).
-    fn put(&mut self, user: &UserId, event_type: &str, content: Value) -> Result<()> {
+    pub(super) fn put(&mut self, user: &UserId, event_type: &str, content: Value) -> Result<()> {
         self.write(user)?;
         let lost = self
             .accounts

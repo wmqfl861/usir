@@ -183,7 +183,9 @@ impl Import<'_> {
             Some(leaving) => !self.goes_on(&leaving).await?,
             None => true,
         };
-        if fits && is_over && self.at(&key).await?.is_none() {
+        // The server's list does not say by what name the user knew an account.
+        let has_no_name = |ours: Vec<u8>| entry::<Block>(&key, &ours).is_some_and(|ours| ours.name.is_none());
+        if fits && is_over && self.at(&key).await?.is_none_or(has_no_name) {
             self.records.insert(key, value);
         }
         Ok(fits)

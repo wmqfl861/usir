@@ -70,6 +70,7 @@ pub enum Call {
     SendMessage,
     SendToDevice,
     UploadFile,
+    WriteIgnoreList,
     WritePushRule,
     WriteRecord,
 }
@@ -862,6 +863,15 @@ impl MatrixGateway for Network {
         lock(&self.in_rooms).push(content.clone());
         let write = self.matrix.set_room_account_data(room, event_type, content);
         self.pass(Call::WriteRecord, write).await
+    }
+
+    async fn ignore_list(&self) -> Result<Option<BTreeSet<UserId>>> {
+        self.matrix.ignore_list().await
+    }
+
+    async fn set_ignore_list(&self, users: &BTreeSet<UserId>) -> Result<()> {
+        self.pass(Call::WriteIgnoreList, self.matrix.set_ignore_list(users))
+            .await
     }
 
     async fn reserve_media(&self) -> Result<MediaUri> {

@@ -884,6 +884,9 @@ fn calls_in_the_wrong_state_fail() {
 fn a_blocked_account_gets_no_answer() {
     let mut world = World::new();
     let (mut alice, bob) = (world.phone("alice"), world.phone("bob"));
+    world.sync(&bob);
+    // Even before his server knows.
+    let write = bob.network.hold(Call::WriteIgnoreList);
     world.block(&bob, &alice.user).unwrap();
     let blocks = world.blocks(&bob);
     assert_eq!(blocks.len(), 1);
@@ -905,6 +908,7 @@ fn a_blocked_account_gets_no_answer() {
     );
 
     // Unblocked, she can ask again.
+    write.open();
     world.unblock(&bob, &alice.user).unwrap();
     assert_eq!(world.blocks(&bob), []);
     world.delete(&alice, &chat).unwrap();

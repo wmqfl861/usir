@@ -480,6 +480,7 @@ fn a_blocked_account_that_nothing_reaches_is_not_tried_for_ever() {
         let id = world.send(&alice, &chat, "Hello").unwrap();
         world.sync_all(&[&alice, &bob]);
         world.block(&alice, &bob.user).unwrap();
+        world.sync(&alice);
         world.set_online(&alice, false);
         world.recall(&alice, &chat, &id).unwrap();
         if has_phone {

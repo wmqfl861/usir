@@ -17,7 +17,7 @@ import { PROVIDERS, type Provider } from "../src/reauth.ts";
 import { DELETION, LANDING, OIDC, providerName } from "../src/strings.ts";
 import type { SiteConfig } from "./config.ts";
 import { downloadContent, downloadSummary, downloadTitle } from "./download.ts";
-import { drawing, drawingFile, ICON_FILE } from "./drawings.ts";
+import { codeDrawing, drawing, drawingFile, ICON_FILE } from "./drawings.ts";
 import { readFacts } from "./facts.ts";
 import { type Html, html, raw } from "./html.ts";
 import { type Document, type Known, markdown } from "./markdown.ts";
@@ -355,6 +355,7 @@ function landing(kind: "u" | "c"): Page {
 <p id="text">${words.linkText}</p>
 <p class="subject" id="subject" hidden></p>
 <p class="first" id="first" hidden></p>
+<p class="code" id="code" hidden>${codeDrawing(words.code, [])}</p>
 <p class="actions"><a class="button" id="open" hidden>${words.open}</a><a class="button secondary" id="download" href="/download">${words.download}</a><button class="button secondary" id="copy" type="button" hidden>${words.copy}</button></p>
 <p class="note" id="note" aria-live="polite">${words.noApp}</p>
 <p class="subject" id="link" hidden></p>

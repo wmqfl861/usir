@@ -114,7 +114,10 @@
   "messagesFollowText": "Changing the default on the Me page changes this chat too.",
   "messagesBlock": "Block",
   "messagesBlockTitle": "Block {name}?",
-  "messagesBlockText": "Their messages and requests no longer reach you, and neither does what they write in communities. They are not told.",
+  "messagesBlockText": "Their messages and requests no longer reach you. In communities that you are both in, you do not see their messages, announcements and files either. They are not told, but the operator of your server can see whom you blocked.",
+  "messagesBlockManaged": "They are also in “{name}”, which you run. Once they are blocked, you cannot see what they say there, so you cannot act on it.",
+  "messagesBlockManagedMany": "They are also in {count} communities that you run. Once they are blocked, you cannot see what they say there, so you cannot act on it.",
+  "messagesBlockManagedPerhaps": "If they are also in a community that you run, you cannot see what they say there once they are blocked, so you cannot act on it.",
   "messagesBlockRequestText": "If you want to report them, do so first: once they are blocked, this request no longer shows.",
   "messagesBlockConfirm": "Block",
   "messagesBlockedToast": "Blocked",
@@ -253,5 +256,7 @@
   "messagesForwardGoneText": "It was recalled or deleted, so it cannot be forwarded.",
   "messagesBlockedTitle": "Blocked accounts",
   "messagesBlockedEmpty": "Nobody is blocked",
+  "messagesBlockedAfter": "After you unblock somebody, the messages that you missed in your private chat still come, as far as the server has kept them. Those in communities do not.",
+  "messagesBlockedNoneText": "Once you block somebody, their messages and requests no longer reach you, and you do not see what they write in communities. You can block somebody in the details of a private chat or on the page of a member.",
   "messagesBlockedFromMembers": "From the member list of a community"
 }

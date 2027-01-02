@@ -35,9 +35,10 @@ impl Core {
         }
     }
 
-    /// The user hears from the peer of a chat again. This phone passed over
-    /// what the peer wrote meanwhile, and the peer's phone does not know that:
-    /// for it, the server has the message and will hand it over.
+    /// The user hears from the peer of a chat again, and so does the server.
+    /// This phone did not get what the peer wrote meanwhile, and the peer's
+    /// phone does not know that: for it, the server has the message and will
+    /// hand it over.
     pub fn go_over_again(&mut self, id: &ConversationId) {
         let is_answered = |chat: &&mut Chat| chat.state != ChatState::Incoming;
         if let Some(chat) = self.chats.get_mut(id).filter(is_answered) {
@@ -48,12 +49,13 @@ impl Core {
     }
 
     /// The gap of a chat to fill next: the latest one. `None` while the
-    /// user blocks the peer, before the answer to its request, as long as
-    /// nobody has said who the peer is, and until the server has the room.
+    /// user blocks the peer, or the server still keeps it away, before the
+    /// answer to its request, as long as nobody has said who the peer is, and
+    /// until the server has the room.
     pub fn next_gap(&self, id: &ConversationId) -> Option<&TimelineGap> {
         let chat = self.chats.get(id).filter(|chat| chat.room_lost.is_none())?;
         let is_known = chat.state != ChatState::Incoming && chat.registration.is_some();
-        let hears = is_known && !self.blocks.contains_key(&chat.peer);
+        let hears = is_known && !self.blocks.contains_key(&chat.peer) && !self.is_kept_away(&chat.peer);
         chat.gaps.last().filter(|_| hears)
     }
 
@@ -65,6 +67,7 @@ impl Core {
         let gap = self.next_gap(id).cloned();
         gap.is_some_and(|gap| self.tasks.goes_well(&Task::FillGap(id.clone(), gap)))
             || placed.any(|later| self.tasks.goes_well(&later.task()))
+            || self.will_go_over(id)
     }
 
     /// Takes in a page of what was missing. When this phone cannot open all

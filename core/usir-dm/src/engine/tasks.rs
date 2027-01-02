@@ -91,6 +91,8 @@ pub(super) enum Task {
     FillGap(ConversationId, TimelineGap),
     /// Have the server wake this phone for nudges, or not, as the user wants.
     KeepNudgeRule,
+    /// Tell the server whom the user blocks.
+    KeepIgnoreList,
 }
 
 impl Task {
