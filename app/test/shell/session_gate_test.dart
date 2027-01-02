@@ -84,6 +84,16 @@ void main() {
   }
 
   pageGolden(
+    'archive_damaged',
+    opened: false,
+    core: () => MockUsirApp(
+      phone: MockPhone.regular()..endSession(SessionReason.archiveDamaged),
+    ),
+    page: () =>
+        const ArchiveUnavailablePage(reason: SessionReason.archiveDamaged),
+  );
+
+  pageGolden(
     'archive_with_key',
     opened: false,
     core: () => _keyIdentity(SessionReason.archiveDamaged),
@@ -401,6 +411,8 @@ void main() {
       core.phone.endSession(reason);
       await startApp(tester, core);
       expect(find.byType(ArchiveUnavailablePage), findsOneWidget);
+      final canRepair = reason == SessionReason.archiveDamaged;
+      expect(key('archive.repair'), canRepair ? findsOneWidget : findsNothing);
       return core;
     }
 

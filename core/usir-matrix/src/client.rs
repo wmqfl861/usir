@@ -51,6 +51,7 @@ use matrix_sdk::{
     SqliteEventCacheStore, SqliteMediaStore, SqliteStateStore, SqliteStoreConfig,
 };
 use matrix_sdk_base::cross_process_lock::CrossProcessLockConfig;
+use matrix_sdk_base::crypto::olm::SenderDataType;
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore};
 use matrix_sdk_base::crypto::types::SecretsBundle;
 use matrix_sdk_base::crypto::vodozemac::megolm::MegolmMessage;
@@ -2254,6 +2255,29 @@ impl MatrixGateway for MatrixClient {
         content: Value,
     ) -> Result<SentMessage> {
         self.send(room, id.as_str().into(), event_type, content).await
+    }
+
+    async fn own_room_keys(&self, room: &RoomId) -> Result<Vec<RoomKeyId>> {
+        let sdk_room = self.room(room)?;
+        let device = self.client.encryption().curve25519_key().await;
+        let device = device.ok_or_else(UsirError::no_session)?;
+        // How well the store knows this device changes with the identity of
+        // the account, and a session keeps what it was made with.
+        let all = [
+            SenderDataType::UnknownDevice,
+            SenderDataType::DeviceInfo,
+            SenderDataType::VerificationViolation,
+            SenderDataType::SenderUnverified,
+            SenderDataType::SenderVerified,
+        ];
+        let sessions = room_keys::of_device(self.crypto_store.as_ref(), device, &all)
+            .await
+            .map_err(|e| store_error("read the keys of this device", e))?;
+        // One that came from elsewhere only says that it is of this device.
+        let own = sessions
+            .iter()
+            .filter(|session| session.room_id() == sdk_room.room_id() && !session.has_been_imported());
+        Ok(own.map(|session| RoomKeyId::new(session.session_id())).collect())
     }
 
     async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {

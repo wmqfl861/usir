@@ -27,7 +27,8 @@ const HUMAN_CHECK_EVERY: Duration = Duration::from_millis(200);
 /// The step of a task that solves a puzzle.
 const HUMAN_CHECK: &str = "human_check";
 
-/// The step of a task that writes what the server keeps, page by page.
+/// The step of a task that goes page by page: through what the server keeps,
+/// or through an archive.
 const PAGES: &str = "pages";
 
 /// Gives `listener` what `view` makes of the state now, and later whenever
@@ -54,6 +55,7 @@ pub(crate) async fn follow<S, T: Clone + PartialEq>(
 }
 
 pub(crate) fn session_state(state: &State) -> SessionState {
+    let state = state.to_the_user();
     // To the app a suspended account is one to read. A phone that is still
     // taking it over goes on with that first.
     let is_suspended = state.phase == Phase::SignedIn && state.suspension.is_some();
@@ -163,6 +165,34 @@ pub(crate) fn export_own_data(core: &Core, path: PathBuf) -> TaskHandle {
         }
         .boxed()
     });
+    task
+}
+
+/// See [`auth::AuthApi::archive_state`].
+pub(crate) fn archive_state(state: &State) -> auth::ArchiveState {
+    let state = state.to_the_user(); // Without an account nobody knows where its archive is.
+    let is_closed = state.reason == Some(Reason::ArchiveDamaged) && state.account.is_some();
+    auth::ArchiveState {
+        damaged: state.is_damaged || is_closed,
+        lost: state.losses.as_ref().map(|losses| auth::ArchiveLosses {
+            messages: u32::try_from(losses.messages).unwrap_or(u32::MAX),
+            settings: losses.settings,
+        }),
+    }
+}
+
+/// See [`auth::AuthApi::repair_archive`].
+pub(crate) fn repair_archive(core: &Core) -> TaskHandle {
+    let (task, reporter) = TaskHandle::start();
+    let step = backup::steps(&reporter);
+    let repair = core.online.repair_archive(move |done, all| {
+        step(TaskProgress {
+            done,
+            total: Some(all),
+            stage: PAGES.to_owned(),
+        })
+    });
+    core.runtime.spawn(async move { reporter.finish(repair.await) });
     task
 }
 
@@ -404,6 +434,7 @@ pub(crate) mod tests {
     mod own_data;
     mod reauth;
     mod reopen;
+    mod repair;
     mod security;
     mod settings;
 

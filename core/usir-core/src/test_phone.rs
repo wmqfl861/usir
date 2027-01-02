@@ -3,7 +3,8 @@
 //! For tests: a server that phones can log in to, and phones that are closed
 //! and opened again, lose their data, and fail or stop at any step.
 
-use std::fs;
+use std::fs::{self, File};
+use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
@@ -393,6 +394,70 @@ fn copy_dir(from: &Path, to: &Path) {
             copy_dir(&path, &copy);
         } else {
             fs::copy(&path, &copy).unwrap();
+        }
+    }
+}
+
+impl Phone {
+    /// The file of the archive. The app is closed.
+    fn archive(&self) -> File {
+        let path = self.place("archive").0.join("archive.db");
+        File::options().read(true).write(true).open(path).unwrap()
+    }
+
+    /// How many pages it has.
+    pub(crate) fn pages(&self) -> u64 {
+        self.archive().metadata().unwrap().len() / PAGE
+    }
+
+    /// The storage loses the page `number` of it, counted from 1.
+    pub(crate) fn lose_page(&self, number: u64) {
+        let nothing = [0; PAGE as usize];
+        self.archive().write_all_at(&nothing, (number - 1) * PAGE).unwrap();
+    }
+
+    /// The storage loses the first page of it that has that on it.
+    pub(crate) async fn loses(&self, world: &World, what: Gone) {
+        // The server is not to hear of the phones that are only to look.
+        world.server.set_reachable(false);
+        for page in 1.. {
+            let copy = self.copy().await;
+            copy.lose_page(page);
+            let account = copy.open().await;
+            in_time(world, account.repair_archive(|_, _| Ok(()))).await.unwrap();
+            if Gone::of(&account) == what {
+                self.lose_page(page);
+                break;
+            }
+        }
+        world.server.set_reachable(true);
+    }
+}
+
+/// How large the pages of an archive are.
+const PAGE: u64 = 4096;
+
+/// What the user loses with a page of the archive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Gone {
+    Nothing,
+    Messages,
+    Settings,
+    /// They have to log in again.
+    Login,
+}
+
+impl Gone {
+    /// As `account` says it after a repair.
+    pub(crate) fn of(account: &Account) -> Self {
+        let (goes_on, losses) = (account.state().login.is_some(), account.state().losses);
+        let losses = losses.unwrap_or_default();
+        match (goes_on, losses.messages, losses.settings) {
+            (true, 0, false) => Self::Nothing,
+            (true, 0, true) => Self::Settings,
+            (true, _, false) => Self::Messages,
+            (false, 0, false) => Self::Login,
+            other => panic!("{other:?}"),
         }
     }
 }

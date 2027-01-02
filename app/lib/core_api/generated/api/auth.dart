@@ -19,6 +19,10 @@ part 'auth.freezed.dart';
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AuthApi>>
 abstract class AuthApi implements RustOpaqueInterface {
+  /// How whole the archive of the account on this phone is: how it is now
+  /// first, then every change.
+  Stream<ArchiveState> archiveState();
+
   /// Reads `text` as 12 words, on every change of the field they are typed
   /// or pasted into. Asks no server: whether an account has them only
   /// logging in shows.
@@ -258,6 +262,9 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// this phone could not keep it.
   Future<LoginUnderWay?> loginUnderWay();
 
+  /// The user has seen what was lost ([`ArchiveState::lost`]).
+  Future<void> markLossesSeen();
+
   /// Solves a puzzle of `server` ahead of time, with which it keeps
   /// programs from signing up in masses: about a second of computing on a
   /// mid-range phone, more for a key identity or when the operator has
@@ -296,6 +303,39 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// Takes the login passphrase away, after the second verification;
   /// `None` when there was none.
   Future<Reauth?> removeLoginGuard();
+
+  /// Saves what can still be read of a damaged archive
+  /// ([`ArchiveState::damaged`]): a new one is made of it, and takes its
+  /// place. The app says first that
+  ///
+  /// - what cannot be read now is lost for good;
+  /// - nothing else works until it is over, mostly for some seconds;
+  /// - the user may have to log in again afterwards
+  ///   (`SessionReason::LogInAgain`), when something is lost of what the
+  ///   core library itself keeps there. All that was saved goes on then. A
+  ///   regular account needs once more what opens its encryption on a new
+  ///   phone (`EncryptionState::NotHeld`): without that its private chats
+  ///   can only be read.
+  ///
+  /// Returns at once with the task. It first waits until all that is under
+  /// way has stopped. Until it ends, whatever else the app asks for waits or
+  /// fails, and nothing comes: the app keeps the page that has started it in
+  /// front. `UsirApp::session_state` says nothing of that, only how the
+  /// account stands afterwards. The progress, in the stage `pages`, says how
+  /// much of the archive it has been through, in a unit that means nothing to
+  /// the user.
+  ///
+  /// When it fails or is cancelled nothing has changed, and the user can
+  /// try again. It ends with
+  ///
+  /// - `USIR_CLIENT_TIMEOUT` (`Unavailable`) when the system suspends the
+  ///   app: the user keeps it in front the next time;
+  /// - `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no space
+  ///   for the new archive, which takes as much as the messages do now;
+  /// - `USIR_ARCHIVE_UNREADABLE` (`Internal`) and `USIR_CLIENT_NOT_FOUND`
+  ///   (`NotFound`) when nothing of it can be read, or it is gone: what is
+  ///   left is to start over ([`Self::log_out`]).
+  Future<TaskHandle> repairArchive();
 
   /// Sends a code of six digits to an email address or a phone number, to
   /// log in to its account on `server` or to sign up with it. The server
@@ -458,6 +498,55 @@ class Announcement {
           language == other.language &&
           updatedAtMs == other.updatedAtMs &&
           unread == other.unread;
+}
+
+/// What an archive has lost.
+class ArchiveLosses {
+  /// Messages that were there and are not any more, as far as anybody can
+  /// still tell.
+  final int messages;
+
+  /// Settings may be back at what they were at first, such as who is
+  /// blocked and how the app tells the user of messages.
+  final bool settings;
+
+  const ArchiveLosses({required this.messages, required this.settings});
+
+  @override
+  int get hashCode => messages.hashCode ^ settings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ArchiveLosses &&
+          runtimeType == other.runtimeType &&
+          messages == other.messages &&
+          settings == other.settings;
+}
+
+/// How whole the archive of the account on this phone is. Without an account
+/// there is nothing to say.
+class ArchiveState {
+  /// Some of it cannot be read: [`AuthApi::repair_archive`] saves the rest.
+  /// Only what somebody has looked at can show that.
+  final bool damaged;
+
+  /// What a repair could not save; `None` once the user has seen it
+  /// ([`AuthApi::mark_losses_seen`]), and when it has saved everything.
+  final ArchiveLosses? lost;
+
+  const ArchiveState({required this.damaged, this.lost});
+
+  @override
+  int get hashCode => damaged.hashCode ^ lost.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ArchiveState &&
+          runtimeType == other.runtimeType &&
+          damaged == other.damaged &&
+          lost == other.lost;
 }
 
 @freezed

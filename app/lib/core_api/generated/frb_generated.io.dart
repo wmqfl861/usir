@@ -618,6 +618,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<ArchiveState> dco_decode_StreamSink_archive_state_Sse(
+    dynamic raw,
+  );
+
+  @protected
   RustStreamSink<ChatSettings> dco_decode_StreamSink_chat_settings_Sse(
     dynamic raw,
   );
@@ -784,7 +789,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ApplicationListDiff dco_decode_application_list_diff(dynamic raw);
 
   @protected
+  ArchiveLosses dco_decode_archive_losses(dynamic raw);
+
+  @protected
   ArchiveMeasurement dco_decode_archive_measurement(dynamic raw);
+
+  @protected
+  ArchiveState dco_decode_archive_state(dynamic raw);
 
   @protected
   ArchivedConversation dco_decode_archived_conversation(dynamic raw);
@@ -839,6 +850,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppUpdate dco_decode_box_autoadd_app_update(dynamic raw);
+
+  @protected
+  ArchiveLosses dco_decode_box_autoadd_archive_losses(dynamic raw);
 
   @protected
   AttachmentInfo dco_decode_box_autoadd_attachment_info(dynamic raw);
@@ -1676,6 +1690,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppUpdate? dco_decode_opt_box_autoadd_app_update(dynamic raw);
 
   @protected
+  ArchiveLosses? dco_decode_opt_box_autoadd_archive_losses(dynamic raw);
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
@@ -2473,6 +2490,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<ArchiveState> sse_decode_StreamSink_archive_state_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<ChatSettings> sse_decode_StreamSink_chat_settings_Sse(
     SseDeserializer deserializer,
   );
@@ -2669,9 +2691,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ArchiveLosses sse_decode_archive_losses(SseDeserializer deserializer);
+
+  @protected
   ArchiveMeasurement sse_decode_archive_measurement(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ArchiveState sse_decode_archive_state(SseDeserializer deserializer);
 
   @protected
   ArchivedConversation sse_decode_archived_conversation(
@@ -2730,6 +2758,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppUpdate sse_decode_box_autoadd_app_update(SseDeserializer deserializer);
+
+  @protected
+  ArchiveLosses sse_decode_box_autoadd_archive_losses(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AttachmentInfo sse_decode_box_autoadd_attachment_info(
@@ -3745,6 +3778,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ArchiveLosses? sse_decode_opt_box_autoadd_archive_losses(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
@@ -4698,6 +4736,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_archive_state_Sse(
+    RustStreamSink<ArchiveState> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_chat_settings_Sse(
     RustStreamSink<ChatSettings> self,
     SseSerializer serializer,
@@ -4929,10 +4973,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_archive_losses(ArchiveLosses self, SseSerializer serializer);
+
+  @protected
   void sse_encode_archive_measurement(
     ArchiveMeasurement self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_archive_state(ArchiveState self, SseSerializer serializer);
 
   @protected
   void sse_encode_archived_conversation(
@@ -5014,6 +5064,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_app_update(
     AppUpdate self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_archive_losses(
+    ArchiveLosses self,
     SseSerializer serializer,
   );
 
@@ -6369,6 +6425,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_app_update(
     AppUpdate? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_archive_losses(
+    ArchiveLosses? self,
     SseSerializer serializer,
   );
 

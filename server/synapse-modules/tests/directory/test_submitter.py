@@ -198,15 +198,28 @@ def test_failures_back_off_and_recover() -> None:
     expected = BACKOFF_MIN_MS
     for failures in (1, 2, 3):
         row = server.submission(sid)
-        assert row.failures == failures and row.listed is False
+        assert (row.failures, row.answer) == (failures, None)
         wait = row.due_ts - server.api.clock.now_ms
         assert expected <= wait <= expected + expected // 10 + 1
         server.api.clock.now_ms = row.due_ts
         server.tick()
         expected *= 2
     row = server.submission(sid)
-    assert (row.failures, row.listed) == (0, True)
+    assert (row.failures, row.answer) == (0, "taken")
     assert len(server.directory_service.submitted()) == 4
+
+
+def test_a_listing_taken_back_before_an_answer_came_is_submitted_too() -> None:
+    """Without an answer nobody knows whether the directory lists it by now."""
+    server = Server()
+    sid = server.community(1, listed=False)
+    server.directory_service.answer("/v1/submit", ConnectionResetError(), said("not_listed"))
+    server.list(sid)
+    server.api.advance(DEBOUNCE_MS)
+    server.list(sid, listed=False)
+    server.api.advance(DEBOUNCE_MS)
+    assert server.directory_service.submitted() == [sid, sid]
+    assert server.submission(sid) is None
 
 
 def test_too_many_requests_pauses_every_submission() -> None:
@@ -333,6 +346,34 @@ def test_a_pull_that_is_still_to_come_is_asked_about_again() -> None:
     assert row.due_ts - server.api.clock.now_ms >= RESUBMIT_MS
 
 
+def test_a_server_that_was_off_asks_soon_whether_the_directory_has_pulled() -> None:
+    server = Server()
+    sid = server.community(1)
+    server.directory_service.answer("/v1/submit", STILL_TO_COME, STILL_TO_COME, said("taken"))
+    server.set_state(sid, NAME, {"name": "停机以前改了名"})
+    server.api.advance(DEBOUNCE_MS)
+    server.api.clock.advance(RESUBMIT_MS)
+    server.tick()
+    assert submit_when_due(server, sid) < 3 * BACKOFF_MIN_MS
+    assert server.submission(sid).answer == "taken"
+
+
+@pytest.mark.parametrize("before", [[], [STILL_TO_COME]])
+def test_a_directory_that_was_down_is_asked_soon_whether_it_has_pulled(before: list[Any]) -> None:
+    """It hears of the change only now, or has to begin again, however long ago that was."""
+    server = Server()
+    sid = server.community(1)
+    down = [ConnectionResetError()] * 9
+    server.directory_service.answer("/v1/submit", *before, *down, STILL_TO_COME, said("taken"))
+    server.set_state(sid, NAME, {"name": "目录停着的时候改了名"})
+    server.api.advance(DEBOUNCE_MS)
+    waits = [submit_when_due(server, sid) for _ in [*before, *down]]
+    assert sum(waits) > 4 * 60 * BACKOFF_MIN_MS
+    assert server.submission(sid).failures == 0
+    assert submit_when_due(server, sid) < 2 * BACKOFF_MIN_MS
+    assert server.submission(sid).answer == "taken"
+
+
 @pytest.mark.parametrize("answer", [said("unreachable"), STILL_TO_COME, said("taken")])
 def test_a_delisted_community_is_submitted_until_the_directory_knows(answer: Any) -> None:
     server = Server()
@@ -382,6 +423,32 @@ def test_a_change_during_a_submission_is_submitted_afterwards() -> None:
     assert server.submission(sid).due_ts <= server.api.clock.now_ms + DEBOUNCE_MS
     server.api.advance(DEBOUNCE_MS)
     assert server.directory_service.submitted() == [sid, sid]
+
+
+def test_a_change_while_others_are_submitted_counts_as_one() -> None:
+    """Many are due at once after an outage, and each takes its time. One of them changes
+    before its turn comes: what the directory has yet to pull is asked about again soon."""
+    server = Server()
+    both = {server.community(seed, listed=False) for seed in (1, 2)}
+    for sid in both:
+        server.list(sid)
+    server.api.advance(DEBOUNCE_MS)
+    server.api.advance(DEBOUNCE_MS)
+    server.api.clock.advance(RESUBMIT_MS + RESUBMIT_JITTER_MS)
+    changed = []
+
+    def change_the_other() -> None:
+        if not changed:
+            [sid] = both - {server.directory_service.submitted()[-1]}
+            changed.append(sid)
+            server.set_state(sid, NAME, {"name": "轮到它以前改了名"})
+
+    server.directory_service.on_submit = change_the_other
+    server.directory_service.answer("/v1/submit", said("taken"), STILL_TO_COME, said("taken"))
+    server.tick()
+    assert server.directory_service.submitted()[-1:] == changed
+    assert submit_when_due(server, changed[0]) <= 2 * BACKOFF_MIN_MS
+    assert server.submission(changed[0]).changed_ts is None
 
 
 def test_a_full_batch_schedules_the_next_one() -> None:

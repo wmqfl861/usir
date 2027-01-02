@@ -60,7 +60,12 @@ impl Inner {
         let inner = Arc::downgrade(self);
         self.runtime.spawn(async move {
             while let Some(inner) = inner.upgrade() {
-                let wait = inner.ask_for_time(&login, &mut knows_others).await;
+                let wait = tokio::select! {
+                    biased;
+                    wait = inner.ask_for_time(&login, &mut knows_others) => wait,
+                    // Whoever has ended it waits until this lets go of the login.
+                    _ = states.wait_for(|state| !state.is_taking_over_as(&login.device_id)) => None,
+                };
                 drop(inner);
                 let Some(wait) = wait else { return };
                 let woken = async {

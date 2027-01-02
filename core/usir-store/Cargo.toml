@@ -11,6 +11,11 @@ publish.workspace = true
 [dependencies]
 usir-types.workspace = true
 async-trait.workspace = true
+# The pages of a damaged archive, read without SQLCipher (archive/repair).
+aes.workspace = true
+cbc.workspace = true
+hmac.workspace = true
+sha2.workspace = true
 # The files of messages: XChaCha20-Poly1305, a chunk at a time.
 chacha20poly1305.workspace = true
 futures.workspace = true

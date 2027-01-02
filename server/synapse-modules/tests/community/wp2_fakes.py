@@ -1677,6 +1677,18 @@ class RoomServer(FakeModuleApi):
             self.rooms[room_id], sender, target, action, dict(content), local=False
         )
 
+    def late_join(self, user_id: str, room_id: str) -> FakeEvent:
+        """A join from another server that a ban was faster than. Synapse answers it as if they
+        were in there now and tells the modules of it, but builds nothing on it."""
+        room = self.rooms[room_id]
+        event = self._event(room, MEMBER, user_id, {"membership": "join"}, user_id)
+        self._stored += 1
+        event.internal_metadata = FakeMetadata(self._stored, soft_failed=True)
+        room.timeline.append(event)
+        self.stored_events[event.event_id] = event
+        resolve(self._hs.event_rules.on_new_event(event.event_id))
+        return event
+
     def outside(
         self,
         sender: str,
