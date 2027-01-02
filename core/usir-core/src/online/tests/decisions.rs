@@ -65,8 +65,11 @@ async fn a_decision_is_news_until_the_user_has_seen_it() {
     // Nor does the next start of the app.
     let app = App::open(&world, app.close().await).await;
     let news = Shown::of(app.online.unseen_decision());
-    let mut decided = app.modules().await.report_decided;
-    decided.wait_for(|decided| *decided == Some(second)).await.unwrap();
+    let mut account = app.account.states();
+    account
+        .wait_for(|now| now.report_decided == Some(second))
+        .await
+        .unwrap();
     all_rest().await;
     news.is(None).await;
 
@@ -74,7 +77,7 @@ async fn a_decision_is_news_until_the_user_has_seen_it() {
     // again.
     decide(&other, None);
     takes(&world, SECOND, async {
-        decided.wait_for(|decided| *decided == Some(first)).await.unwrap();
+        account.wait_for(|now| now.report_decided == Some(first)).await.unwrap();
     })
     .await;
     all_rest().await;
@@ -87,4 +90,36 @@ async fn a_decision_is_news_until_the_user_has_seen_it() {
     news.is(None).await;
     let late = app.online.mark_decided_seen(third).await;
     assert_eq!(late.unwrap_err().code, error::codes::NO_SESSION);
+}
+
+/// On an iPhone everything rests while the user is away, and begins anew when
+/// they are back. What they have not looked at yet does not go away for that,
+/// also when the server cannot be asked.
+#[tokio::test]
+async fn a_decision_stays_news_when_the_user_is_back() {
+    let world = World::new();
+    let app = App::of_alice(&world).await;
+    let report = app.reports("!one").await;
+    world.server.decide_report(&report, Some(ReportOutcome::ActionTaken));
+    let decided = Some(world.clock.now());
+    let news = Shown::of(app.online.unseen_decision());
+    takes(&world, SECOND, news.is(decided)).await;
+
+    let mut begun = app.next_modules();
+    begun.next().await.unwrap();
+    app.host.set_lifecycle(LifecycleState::Background);
+    takes(&world, SECOND, app.online.rest_in_background()).await;
+    world.server.set_reachable(false);
+    app.host.set_lifecycle(LifecycleState::Foreground);
+    begun.next().await.unwrap();
+    all_rest().await;
+    news.is(decided).await;
+
+    // Another login has heard nothing yet.
+    app.account.log_out(true).await.unwrap();
+    news.is(None).await;
+    world.server.set_reachable(true);
+    world.log_in(&app.account, ALICE).await.unwrap();
+    assert_eq!(app.account.state().report_decided, None);
+    takes(&world, SECOND, news.is(decided)).await;
 }

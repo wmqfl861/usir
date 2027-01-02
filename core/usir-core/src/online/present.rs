@@ -366,6 +366,7 @@ mod tests {
             login: None,
             new_phone: None,
             suspension: None,
+            report_decided: None,
         });
         // The app is open as long as this is here.
         let open_app = watch::Sender::new(None);

@@ -26,13 +26,17 @@ impl Online {
     /// of the user's, until the user has seen it ([`Self::mark_decided_seen`]):
     /// how it is now, then every change. `None` before the server has said
     /// so, and without a login, when nobody could look at what came of it.
+    /// Stays as it is when what works for the account is made anew, as on an
+    /// iPhone each time that the user comes back to the app.
     pub fn unseen_decision(&self) -> BoxStream<'static, Option<Timestamp>> {
-        changes_only(self.follow(|present| {
+        let account = self.account.states();
+        changes_only(self.follow(move |present| {
             let Present::AtWork(modules) = present else {
                 return once(ready(None)).boxed();
             };
+            let decided = values(account.clone()).map(|now| now.report_decided);
             let seen = whenever_set(&modules.archive, &[SEEN], seen);
-            together(values(modules.report_decided), seen)
+            together(decided.boxed(), seen)
                 .map(|(decided, seen)| decided.filter(|at| seen.is_none_or(|seen| seen < *at)))
                 .boxed()
         }))

@@ -1842,17 +1842,19 @@ impl MatrixGateway for MatrixClient {
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>> {
         let room = self.room(room)?;
         let event_type = StateEventType::from(event_type);
-        let raw = room
-            .get_state_event(event_type.clone(), state_key)
-            .await
-            .map_err(|e| sdk("read state", e))?;
+        let read = async || {
+            let raw = room.get_state_event(event_type.clone(), state_key).await;
+            raw.map_err(|e| sdk("read state", e))
+        };
+        let mut raw = read().await?;
         // The syncs always tell of the account's own membership.
-        if event_type == StateEventType::RoomMember
-            && is_brought(&room)
-            && state_key != self.own_user()?.as_str()
-            && !self.lists.vouches(&room, raw.is_some()).await?
-        {
-            return self.ask_for_member(room.room_id(), state_key).await;
+        if event_type == StateEventType::RoomMember && is_brought(&room) && state_key != self.own_user()?.as_str() {
+            if !self.lists.vouches(&room, raw.is_some()).await? {
+                return self.ask_for_member(room.room_id(), state_key).await;
+            }
+            // The whole list may have come in between. Then what was here is
+            // from before it, and may be from an earlier stay.
+            raw = read().await?;
         }
         let event: Option<Value> = match raw {
             None => None,
