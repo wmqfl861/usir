@@ -64,7 +64,7 @@ async fn reports_of_listed_communities_go_into_the_queue() {
     hs1.offer(&report_id(1), &token(1), Answer::Json(copy.clone()));
 
     let (status, body) = dir.announce(HS1, &report_id(1), &token(1)).await;
-    assert_eq!((status, body), (202, json!({"v": 1})));
+    assert_eq!((status, body), (202, json!({"v": 1, "known": false})));
     let taken = dir.pick_up().await;
     let [Taken::Kept(id)] = taken.as_slice() else {
         panic!("not kept: {taken:?}");
@@ -110,7 +110,8 @@ async fn forged_announcements_are_dropped() {
 }
 
 /// Acceptance 7: a pickup token works once. Repeated announcements are picked
-/// up once, and an announcement of a report in the queue is not picked up again.
+/// up once, and an announcement of a report in the queue is not picked up again:
+/// the answer says that it is there, so that the other server stops announcing it.
 #[tokio::test]
 async fn a_report_is_picked_up_once() {
     let (hs1, hs2, dir, listed) = setup("").await;
@@ -120,17 +121,20 @@ async fn a_report_is_picked_up_once() {
         Answer::Json(handed_over(&report_id(4), HS1, &listed, BOB)),
     );
     for _ in 0..3 {
-        assert_eq!(dir.announce(HS1, &report_id(4), &token(4)).await.0, 202);
+        let (status, answer) = dir.announce(HS1, &report_id(4), &token(4)).await;
+        assert_eq!((status, &answer["known"]), (202, &json!(false)));
     }
     assert_eq!(kept(&dir.pick_up().await), 1);
-    assert_eq!(dir.announce(HS1, &report_id(4), &token(4)).await.0, 202);
+    let (status, answer) = dir.announce(HS1, &report_id(4), &token(4)).await;
+    assert_eq!((status, &answer["known"]), (202, &json!(true)));
     assert!(dir.pick_up().await.is_empty());
     assert_eq!(hs1.pickups().len(), 1);
     assert_eq!(queue(&dir).await.len(), 1);
     // The same report ID from another server is another report.
     let hs2_copy = handed_over(&report_id(4), HS2, &listed, BOB);
     hs2.offer(&report_id(4), &token(5), Answer::Json(hs2_copy));
-    assert_eq!(dir.announce(HS2, &report_id(4), &token(5)).await.0, 202);
+    let (status, answer) = dir.announce(HS2, &report_id(4), &token(5)).await;
+    assert_eq!((status, &answer["known"]), (202, &json!(false)));
     assert_eq!(kept(&dir.pick_up().await), 1);
     assert_eq!(queue(&dir).await.len(), 2);
     dir.finish().await;

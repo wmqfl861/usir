@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.11.0
+  version: 0.12.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -187,9 +187,10 @@ paths:
         the announcement and the target a community; it keeps the fields of
         HandedOverReport only, never a message_key, and drops the report otherwise, as it
         does when from_server answers the fetch with a 4xx or not in time. An
-        announcement of a report the queue has is answered 202 and not fetched again; a
-        new one of a report still waiting replaces its token. The token stays in memory
-        until the fetch.
+        announcement of a report the queue has is answered 202 with known true and not
+        fetched again; a new one of a report still waiting replaces its token. The token
+        stays in memory until the fetch. Until then the reporting server announces the
+        report again, as receiveReport in public-governance.yaml says.
 
         429 when too many announcements wait for their fetch, in all or from the caller's
         address; when the caller's address has announced too many reports in the last
@@ -213,10 +214,10 @@ paths:
                 pickup_token: {$ref: 'public-governance.yaml#/components/schemas/PickupToken'}
       responses:
         '202':
-          description: Queued for fetching.
+          description: Queued for fetching, or in the queue already (known).
           content:
             application/json:
-              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+              schema: {$ref: 'public-governance.yaml#/components/schemas/Announced'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403':
           description: USIR_DIRECTORY_REJECTED with the reason server_rejected.

@@ -240,9 +240,17 @@ FETCH, RECHECK, LIMITS, REPORTS = (
         f"最多翻到第 {LIMITS['max_offset']} 个左右",
         # Section 6: announcing a report, picking it up, and what it holds.
         f"发的一方等 {handover.ANNOUNCE_TIMEOUT_MS // SECOND} 秒",
-        f"{handover.FIRST_RETRY_MS // SECOND} 秒以后再通知，每次加倍，"
-        f"最长隔 {handover.MAX_RETRY_MS // MINUTE} 分钟",
-        f"口令从举报的时候起 {handover.TTL_MS // HOUR} 小时有效",
+        f"过一会儿再通知，从举报的时候算起最多 {handover.HAND_OVER_MS // DAY} 天",
+        f"| 没有得到 200 或 202 | {handover.FIRST_RETRY_MS // SECOND} 秒，以后每次加倍，"
+        f"最长 {handover.MAX_RETRY_MS // MINUTE} 分钟。"
+        f"举报过了 {handover.EAGER_MS // HOUR} 小时以后，每小时一次 |",
+        f"| 对方收下了，没有来取 | {handover.PICKUP_WAIT_MS // MINUTE} 分钟。"
+        f"举报过了 {handover.EAGER_MS // HOUR} 小时以后，{handover.SLOW_MS // HOUR} 小时 |",
+        f"| 对方来取了 | {handover.CHECKS_MS[0] // MINUTE} 分钟。",
+        f"分别是 {handover.CHECKS_MS[1] // HOUR} 小时、{handover.CHECKS_MS[2] // HOUR} 小时"
+        f"和 {handover.CHECKS_MS[3] // HOUR} 小时；"
+        f"取了 {len(handover.CHECKS_MS) + 1} 次的不再通知",
+        f"口令从第一次写在通知里的时候起 {handover.TTL_MS // HOUR} 小时有效",
         f"收的一方最多等 {handover.FETCH_TIMEOUT_MS // SECOND} 秒，"
         f"目录连同找服务器一共最多等 {REPORTS['pickup_timeout_ms'] // SECOND} 秒，"
         f"应答都最多读 {handover.FETCH_MAX_BYTES // MIB} MiB",

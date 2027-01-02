@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.23.0
+  version: 0.24.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -99,9 +99,10 @@ paths:
         evidence_viewed_ts and the operator in the governance log (report.view_evidence);
         nothing is recorded when there is no content to show. The content is deleted when
         the report has been resolved for the tunable governance.report_retention_days (90
-        by default; checked hourly), and with it who reported and the comment; the report
-        then shows neither of these and the evidence without content, also after it is
-        reopened. What was reported, the check results and the resolution stay. Of a
+        by default; checked hourly), but not while a recipient of the report may still come
+        for it (handed_over, 7 days at most), and with it who reported and the comment; the
+        report then shows neither of these and the evidence without content, also after it
+        is reopened. What was reported, the check results and the resolution stay. Of a
         private chat only the reported account stays, and of each evidence entry only
         type, status, verified_by, failure and from: the members of the room tell who
         reported, and room_id, event_id, sender and the times lead to the room. What the
@@ -1484,10 +1485,9 @@ components:
             handed_over:
               type: array
               description: >
-                local only. Where the report went, and whether the recipient picked it up
-                within the hour, in the order of recipients in the submit answer. A
-                recipient that refused the announcement or could not be reached stays
-                pending until the hour is over.
+                local only. Where the report went, and whether the recipient came for it, in
+                the order of recipients in the submit answer. Each of them is told of the
+                report for 7 days, if it does not come before.
               items:
                 type: object
                 required: [kind, server_name, state]
@@ -1498,9 +1498,12 @@ components:
                     $ref: 'common.yaml#/components/schemas/ServerName'
                   state:
                     description: >
-                      pending: not picked up yet, announced or not; picked_up; expired: not
-                      picked up within the hour.
-                    enum: [pending, picked_up, expired]
+                      pending: not picked up yet, announced or not. picked_up: at least
+                      once; the recipient is told once more, and comes again if it did not
+                      get the report or could not keep it. refused: the recipient does not
+                      take it, or this server no longer deals with the recipient. expired:
+                      not picked up within the 7 days.
+                    enum: [pending, picked_up, refused, expired]
             resolution:
               type: object
               required: [outcome, ts]

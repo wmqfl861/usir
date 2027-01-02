@@ -32,6 +32,10 @@ went to. (That a pickup token works once is checked by the module's tests,
 tests/governance/test_handover.py, and the directory's,
 server/directory/tests/reports.rs.)
 
+Ten minutes after a report was picked up hs1 announces it once more; this does not wait
+for them. hs2 and the directory say that they have it, and that is the end. One that hs2
+has lost, as if the answer with it had never come, it fetches again.
+
 What anybody does to the room afterwards keeps no report away: carol marks another chat
 as a channel of bob's community, lets eve into it, bans alice from it and leaves with
 eve, so that nobody of either server is in it; alice turns down a chat request of
@@ -736,7 +740,11 @@ def announce_to_hs2(from_server):
 
 # A forged announcement: hs1 never made this report, so hs2 drops it.
 forged, st, res = announce_to_hs2(ONE)
-check("hs2 answers the forged announcement at once", (st, res) == (200, {"v": 1}), got(st, res))
+check(
+    "hs2 answers the forged announcement at once",
+    (st, res) == (200, {"v": 1, "known": False}),
+    got(st, res),
+)
 time.sleep(5)
 check("hs2 keeps nothing of it", handed_to_hs2(forged, tries=1) is None, "")
 
@@ -774,6 +782,44 @@ check(
     ),
     "",
 )
+
+# The first announcement after a pickup, which is due ten minutes later.
+psql(
+    "hs2-db",
+    "synapse",
+    "synapse",
+    f"DELETE FROM usir_governance_reports WHERE source_report_id = '{report_id}'",  # noqa: S608
+)
+psql(
+    "hs1-db",
+    "synapse",
+    "synapse",
+    "UPDATE usir_governance_handovers SET next_try_ts = 0"  # noqa: S608
+    f" WHERE report_id IN ('{report_id}', '{dm_report}', '{listed_report}')"
+    " AND picked_up_ts IS NOT NULL AND next_try_ts IS NOT NULL",
+)
+again = handed_to_hs2(report_id, tries=120)
+check("a report that did not arrive is fetched once more", again is not None, "not handed over")
+check(
+    "without the message keys, which hs2 had: hs1's word stands for the encrypted ones",
+    checked((again or {}).get("evidence")) == [*[("verified", ONE)] * 3, ("verified", TWO)],
+    checked((again or {}).get("evidence")),
+)
+has_it = [
+    f"report {dm_report}: the peer_server has it",
+    f"report {listed_report}: the community_server has it",
+    f"report {listed_report}: the directory has it",
+]
+until("hs1 hears who has the others", lambda: all(s in logs("hs1", started) for s in has_it))
+still_due = psql(
+    "hs1-db",
+    "synapse",
+    "synapse",
+    "SELECT 'due ' || report_id FROM usir_governance_handovers"  # noqa: S608
+    f" WHERE report_id IN ('{dm_report}', '{listed_report}') AND next_try_ts IS NOT NULL",
+)
+check("nobody is told of them again", "due r_" not in still_due, still_due)
+
 log2 = logs("hs2", started)
 check(
     "hs2's log shows the hand-overs and the dropped forgery",

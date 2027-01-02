@@ -10,18 +10,23 @@ token (32 random bytes) for each; the database keeps its SHA-256 in
 Megolm message keys for the server holding the room, stay in memory only.
 The task ``governance_handover`` announces the report (``receiveReport``: the other
 server's ``/_usir/public/v1/reports/inbound`` through Synapse's federation client, or
-the directory's ``/v1/reports`` at its configured URL), again with backoff while the
-token is valid (1 hour); a recipient that answers another 4xx than 429 is not asked
-again. One that took the announcement and has not come for the report some minutes later
-is told again, too: it drops an announcement when its fetch fails, and forgets it when it
-is restarted before that. Several recipients are told at once, each of them of one report
-after the other, so that a slow one holds up only its own. The recipient fetches the
-details back with the token (``fetchReport``, the token in the body): once only. The copy
-never names the reporter; it carries the content when the evidence key sealed it, and the
-message keys only for the server holding the room, while this server has them: they go
-after that server's pickup or when the hour is over, and a restart loses them, so the
-recipient then keeps this server's results. After a restart the reports that were not
-picked up yet get new tokens, with the same end.
+the directory's ``/v1/reports`` at its configured URL), again with backoff for 7 days, as
+a server at home may be switched off for some of them; a recipient that refuses it (400,
+403) is not asked again. One that took the announcement and has not come for the report
+some minutes later is told again, too: it drops an announcement when its fetch fails, and
+forgets it when it is restarted before that. Several recipients are told at once, each of
+them of one report after the other, so that a slow one holds up only its own; when it
+gives no answer, its others wait for half a minute.
+
+The recipient fetches the details back with the token (``fetchReport``, the token in the
+body). A token works once and for 1 hour, and a later announcement brings another one. That
+is not the end of it: the answer can get lost on the way, and the recipient may have no
+room for it, and nobody here hears of either. So it is told once more after each pickup,
+until it answers that it has the report (``known``); it does not come for it again then.
+The copy never names the reporter; it carries the content when the evidence key sealed it,
+and the message keys only for the server holding the room, while this server has them: they
+go after that server's first pickup or an hour after the report, and a restart loses them,
+so the recipient then keeps this server's results.
 
 Inbound (``Inbound``). ``receiveReport`` answers at once and queues the fetch; the task
 ``governance_inbound_reports`` fetches from the named server through Synapse's
@@ -91,6 +96,7 @@ from usir_synapse.governance.evidence import (
 from usir_synapse.governance.lanes import Lanes
 from usir_synapse.governance.megolm import MegolmError, MessageKey
 from usir_synapse.governance.reports import (
+    HAND_OVER_MS,
     REPORT_ID_RE,
     CommunityTarget,
     Report,
@@ -126,6 +132,13 @@ MAX_RETRY_MS = 10 * 60 * 1000
 #: How long a recipient that took the announcement has to pick the report up, until it is
 #: told again.
 PICKUP_WAIT_MS = 10 * 60 * 1000
+#: Both go for the first hour of a report. After that its recipient is told once an hour.
+EAGER_MS = 60 * 60 * 1000
+SLOW_MS = 60 * 60 * 1000
+#: How long after its first, second … pickup a recipient is told once more, in case the
+#: report did not arrive, or could not be kept: its disk may be full for a day. One that
+#: came so often and still does not have it will not get it.
+CHECKS_MS = (PICKUP_WAIT_MS, 60 * 60 * 1000, 6 * 60 * 60 * 1000, 24 * 60 * 60 * 1000)
 TASK = "governance_handover"
 TASK_INTERVAL_MS = 30_000
 #: Recipients told at once.
@@ -142,7 +155,7 @@ ANNOUNCE_TIMEOUT_MS = 10_000
 FETCH_TIMEOUT_MS = 20_000
 #: The most we read of a report handed over to us; the directory caps its copy the same.
 FETCH_MAX_BYTES = 6 * 1024 * 1024
-#: The most we read of a receiveReport acknowledgement, which is ``{"v": 1}``.
+#: The most we read of the answer to an announcement, ``Announced`` of the contract.
 ANNOUNCE_MAX_BYTES = fed.SMALL_ANSWER_BYTES
 #: Reports whose tokens and message keys are in memory; past this the oldest go.
 MAX_PENDING = 10_000
@@ -221,8 +234,9 @@ class PeerError(Exception):
 
     @property
     def final(self) -> bool:
-        """An answer that asking again will not change: 4xx other than 429."""
-        return self.code is not None and 400 <= self.code < 500 and self.code != 429
+        """It refuses the report, and asking again will not change that. A 404 is none of
+        these: a server that is being set up, or moved, answers so for a while."""
+        return self.code in (400, 403)
 
     def __str__(self) -> str:
         return "no answer" if self.code is None else f"answer {self.code}"
@@ -265,7 +279,7 @@ class DirectoryAnnouncer:
         self._sender = sender
         self._url = url.rstrip("/") + DIRECTORY_PATH
 
-    async def announce(self, body: dict[str, Any]) -> None:
+    async def announce(self, body: dict[str, Any]) -> bytes:
         try:
             answer = await self._sender.send(
                 "POST",
@@ -277,6 +291,17 @@ class DirectoryAnnouncer:
             raise PeerError(None) from None
         if answer.code not in (200, 202):
             raise PeerError(answer.code)
+        return answer.body
+
+
+def known(answer: bytes) -> bool:
+    """Whether the recipient says that it has the report already, in its answer to the
+    announcement. Without a word about it, as from an older version, it is not known."""
+    try:
+        body = fed.parse(answer)
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("known") is True
 
 
 # ---- The hand-overs in the database -------------------------------------------------------
@@ -296,17 +321,21 @@ class Handover:
     attempts: int
     next_try_ts: int | None
     picked_up_ts: int | None
+    pickups: int
+    refused_ts: int | None
 
     def state(self, now_ms: int) -> str:
         """``handed_over[].state`` of admin-governance.yaml."""
         if self.picked_up_ts is not None:
             return "picked_up"
-        return "expired" if self.expires_ts <= now_ms else "pending"
+        if self.refused_ts is not None:
+            return "refused"
+        return "expired" if self.created_ts + HAND_OVER_MS <= now_ms else "pending"
 
 
 _SELECT = (
     "SELECT report_id, ordinal, kind, server_name, created_ts, expires_ts, announced_ts,"
-    " attempts, next_try_ts, picked_up_ts FROM usir_governance_handovers"
+    " attempts, next_try_ts, picked_up_ts, pickups, refused_ts FROM usir_governance_handovers"
 )
 
 
@@ -322,6 +351,8 @@ def _handover(values: tuple[Any, ...]) -> Handover:
         attempts,
         next_try,
         picked,
+        pickups,
+        refused,
     ) = values
     return Handover(
         report_id=str(report_id),
@@ -334,6 +365,8 @@ def _handover(values: tuple[Any, ...]) -> Handover:
         attempts=int(attempts),
         next_try_ts=None if next_try is None else int(next_try),
         picked_up_ts=None if picked is None else int(picked),
+        pickups=int(pickups),
+        refused_ts=None if refused is None else int(refused),
     )
 
 
@@ -347,38 +380,65 @@ class HandoverStore:
         )
 
     async def next_due(self, now_ms: int, without: Collection[str]) -> Handover | None:
-        """The announcement to make now, the one that is due the longest: not picked up,
-        not expired, and not to one of the servers ``without``."""
+        """The announcement to make now, the one that is due the longest, and not to one
+        of the servers ``without``."""
         return await self._db.run_db_interaction(
             "usir_governance_handovers_due", _next_due_txn, now_ms, tuple(without)
         )
 
     async def announced(self, report_id: str, kind: str, now_ms: int, again_ts: int) -> None:
-        """The recipient took the announcement. It is told again at ``again_ts``, unless it
-        has picked the report up by then, or even before it answered."""
+        """The recipient took the announcement made at ``now_ms`` and will come for the
+        report. It is told again at ``again_ts``; if it came before it answered, when
+        ``pick_up`` said."""
         await self._update(
-            "UPDATE usir_governance_handovers SET announced_ts = ?,"
-            " next_try_ts = CASE WHEN picked_up_ts IS NULL THEN ? END"
+            "UPDATE usir_governance_handovers SET announced_ts = ?, next_try_ts ="
+            " CASE WHEN picked_up_ts >= ? THEN next_try_ts ELSE ? END"
             " WHERE report_id = ? AND kind = ?",
-            (now_ms, again_ts, report_id, kind),
+            (now_ms, now_ms, again_ts, report_id, kind),
+        )
+
+    async def arrived(self, report_id: str, kind: str, now_ms: int) -> None:
+        """The recipient says that it has the report: that is the end. When it came for it
+        is not known here if the database was restored from a backup since."""
+        await self._update(
+            "UPDATE usir_governance_handovers SET announced_ts = ?, next_try_ts = NULL,"
+            " token_hash = NULL, picked_up_ts = COALESCE(picked_up_ts, ?)"
+            " WHERE report_id = ? AND kind = ?",
+            (now_ms, now_ms, report_id, kind),
         )
 
     async def failed(
-        self, report_id: str, kind: str, attempts: int, next_try_ts: int | None
+        self, report_id: str, kind: str, now_ms: int, attempts: int, next_try_ts: int | None
     ) -> None:
-        """An announcement that did not get through; ``next_try_ts`` None: not again.
-        A recipient that picked the report up while its answer got lost is done."""
+        """The announcement made at ``now_ms`` did not get through; ``next_try_ts`` None:
+        it is refused. Where only its answer got lost and the recipient picked the report
+        up, what ``pick_up`` said stays."""
         await self._update(
-            "UPDATE usir_governance_handovers SET attempts = ?, next_try_ts = ?"
-            " WHERE report_id = ? AND kind = ? AND picked_up_ts IS NULL",
-            (attempts, next_try_ts, report_id, kind),
+            "UPDATE usir_governance_handovers SET attempts = ?, next_try_ts = ?, refused_ts = ?"
+            " WHERE report_id = ? AND kind = ? AND (picked_up_ts IS NULL OR picked_up_ts < ?)",
+            (
+                attempts,
+                next_try_ts,
+                now_ms if next_try_ts is None else None,
+                report_id,
+                kind,
+                now_ms,
+            ),
         )
 
-    async def retoken(self, report_id: str, kind: str, hashed: str) -> None:
+    async def postpone(self, server_name: str, until_ts: int) -> None:
+        """Nothing is announced to this recipient before ``until_ts``."""
         await self._update(
-            "UPDATE usir_governance_handovers SET token_hash = ?"
-            " WHERE report_id = ? AND kind = ? AND picked_up_ts IS NULL",
-            (hashed, report_id, kind),
+            "UPDATE usir_governance_handovers SET next_try_ts = ?"
+            " WHERE server_name = ? AND next_try_ts < ?",
+            (until_ts, server_name, until_ts),
+        )
+
+    async def retoken(self, report_id: str, kind: str, hashed: str, expires_ts: int) -> None:
+        await self._update(
+            "UPDATE usir_governance_handovers SET token_hash = ?, expires_ts = ?"
+            " WHERE report_id = ? AND kind = ?",
+            (hashed, expires_ts, report_id, kind),
         )
 
     async def pick_up(self, report_id: str, hashed: str, now_ms: int) -> str | None:
@@ -388,7 +448,8 @@ class HandoverStore:
         )
 
     async def expire(self, now_ms: int) -> list[tuple[str, str]]:
-        """Forgets the tokens whose hour is over: (report ID, kind) of each."""
+        """Forgets the tokens whose hour is over, and whatever was to come of the reports
+        that are older than ``HAND_OVER_MS``: (report ID, kind) of those nobody came for."""
         return await self._db.run_db_interaction(
             "usir_governance_handovers_expire", _expire_txn, now_ms
         )
@@ -407,9 +468,12 @@ def _of_report_txn(txn: Any, report_id: str) -> list[Handover]:
 def _next_due_txn(txn: Any, now_ms: int, without: tuple[str, ...]) -> Handover | None:
     others = f" AND server_name NOT IN ({', '.join('?' * len(without))})" if without else ""
     txn.execute(
-        _SELECT + " WHERE next_try_ts IS NOT NULL AND next_try_ts <= ?"
-        " AND picked_up_ts IS NULL AND expires_ts > ?" + others + " ORDER BY next_try_ts LIMIT 1",
-        (now_ms, now_ms, *without),
+        _SELECT
+        + " WHERE next_try_ts IS NOT NULL AND next_try_ts <= ?"
+        + others
+        # The one that waits the longest.
+        + " ORDER BY next_try_ts LIMIT 1",
+        (now_ms, *without),
     )
     values = txn.fetchone()
     return None if values is None else _handover(values)
@@ -417,33 +481,41 @@ def _next_due_txn(txn: Any, now_ms: int, without: tuple[str, ...]) -> Handover |
 
 def _pick_up_txn(txn: Any, report_id: str, hashed: str, now_ms: int) -> str | None:
     txn.execute(
-        "SELECT kind FROM usir_governance_handovers WHERE report_id = ? AND token_hash = ?"
-        " AND picked_up_ts IS NULL AND expires_ts > ?",
+        "SELECT kind, pickups FROM usir_governance_handovers"
+        " WHERE report_id = ? AND token_hash = ? AND expires_ts > ?",
         (report_id, hashed, now_ms),
     )
     found = txn.fetchone()
     if found is None:
         return None
-    # Two pickups with the same token: the second finds the row taken.
+    kind, pickups = str(found[0]), int(found[1])
+    again = now_ms + CHECKS_MS[pickups] if pickups < len(CHECKS_MS) else None
+    # Two pickups with the same token: the second finds it used.
     txn.execute(
-        "UPDATE usir_governance_handovers SET picked_up_ts = ?, token_hash = NULL,"
-        " next_try_ts = NULL WHERE report_id = ? AND kind = ? AND picked_up_ts IS NULL",
-        (now_ms, report_id, found[0]),
+        "UPDATE usir_governance_handovers SET picked_up_ts = ?, pickups = ?, token_hash = NULL,"
+        " attempts = 0, next_try_ts = ? WHERE report_id = ? AND kind = ? AND token_hash = ?",
+        (now_ms, pickups + 1, again, report_id, kind, hashed),
     )
-    return str(found[0]) if txn.rowcount == 1 else None
+    return kind if txn.rowcount == 1 else None
 
 
 def _expire_txn(txn: Any, now_ms: int) -> list[tuple[str, str]]:
+    over_ts = now_ms - HAND_OVER_MS
     txn.execute(
         "SELECT report_id, kind FROM usir_governance_handovers"
-        " WHERE token_hash IS NOT NULL AND expires_ts <= ?",
-        (now_ms,),
+        " WHERE next_try_ts IS NOT NULL AND created_ts <= ? AND picked_up_ts IS NULL",
+        (over_ts,),
     )
     rows = [(str(r), str(k)) for r, k in txn.fetchall()]
     txn.execute(
-        "UPDATE usir_governance_handovers SET token_hash = NULL, next_try_ts = NULL"
-        " WHERE token_hash IS NOT NULL AND expires_ts <= ?",
-        (now_ms,),
+        "UPDATE usir_governance_handovers SET next_try_ts = NULL"
+        " WHERE next_try_ts IS NOT NULL AND created_ts <= ?",
+        (over_ts,),
+    )
+    txn.execute(
+        "UPDATE usir_governance_handovers SET token_hash = NULL"
+        " WHERE token_hash IS NOT NULL AND (expires_ts <= ? OR created_ts <= ?)",
+        (now_ms, over_ts),
     )
     return rows
 
@@ -463,11 +535,14 @@ class Limiter(Protocol):
 class _Pending:
     """What the database never holds of a report's hand-overs."""
 
-    expires_ms: int
+    #: The end of the last of the tokens.
+    expires_ms: int = 0
     #: Pickup tokens by kind of recipient, until it picked the report up.
     tokens: dict[str, str] = field(default_factory=dict)
-    #: The message key behind each result, for the copy of the server holding the room.
+    #: The message key behind each result, for the copy of the server holding the room,
+    #: and when they go, whether it came or not.
     keys: list[MessageKey | None] = field(default_factory=list)
+    keys_until_ms: int = 0
 
 
 class Handovers:
@@ -507,7 +582,7 @@ class Handovers:
         """The rows of ``usir_governance_handovers`` for the report's recipients, due at
         once; the tokens and message keys go into memory."""
         now = report.created_ts
-        pending = _Pending(now + TTL_MS)
+        pending = _Pending(expires_ms=now + TTL_MS)
         rows: list[tuple[Any, ...]] = []
         for ordinal, recipient in enumerate(report.recipients):
             token = new_token()
@@ -527,6 +602,7 @@ class Handovers:
         holder = any(r["kind"] in HOLDERS for r in report.recipients)
         if holder and any(key is not None for key in keys):
             pending.keys = list(keys)
+            pending.keys_until_ms = now + TTL_MS
         self._remember(report.report_id, pending)
         return rows
 
@@ -541,18 +617,26 @@ class Handovers:
         return pending
 
     def holds_keys(self, report_id: str) -> bool:
+        return any(key is not None for key in self._keys(report_id))
+
+    def _keys(self, report_id: str) -> Sequence[MessageKey | None]:
         pending = self._pending.get(report_id)
-        return pending is not None and any(k is not None for k in pending.keys)
+        if pending is None or pending.keys_until_ms <= self._clock_ms():
+            return ()
+        return pending.keys
 
     # -- announcing ----------------------------------------------------------------------
 
     async def run(self) -> None:
-        """The periodic task: what ends with the hour, and the announcements due again."""
+        """The periodic task: what ends by itself, and the announcements due again."""
         now = self._clock_ms()
-        for report_id in [r for r, p in self._pending.items() if p.expires_ms <= now]:
-            del self._pending[report_id]
+        for report_id, pending in list(self._pending.items()):
+            if pending.keys_until_ms <= now:
+                pending.keys = []
+            if pending.expires_ms <= now:
+                del self._pending[report_id]
         for report_id, kind in await self.store.expire(now):
-            logger.info("report %s: the %s did not pick it up within the hour", report_id, kind)
+            logger.info("report %s: the %s did not come for it", report_id, kind)
         self.kick()
 
     async def _announce_due(self) -> None:
@@ -573,51 +657,62 @@ class Handovers:
 
     async def _announce(self, h: Handover) -> None:
         now = self._clock_ms()
-        pending = self._pending.get(h.report_id) or self._remember(
-            h.report_id, _Pending(h.expires_ts)
-        )
         send = self._sender(h)
         if send is None:
-            await self.store.failed(h.report_id, h.kind, h.attempts, None)
-            pending.tokens.pop(h.kind, None)
+            await self.store.failed(h.report_id, h.kind, now, h.attempts, None)
             logger.info(
                 "report %s: not handed over to the %s, which is out of reach", h.report_id, h.kind
             )
             return
-        token = pending.tokens.get(h.kind)
-        if token is None:
-            # After a restart. The recipient may have the old token, and goes by the one of
-            # the last announcement. A new one, with the same end.
-            token = new_token()
-            await self.store.retoken(h.report_id, h.kind, token_hash(token))
-            pending.tokens[h.kind] = token
         body = {
             "v": 1,
             "report_id": h.report_id,
             "from_server": self._server_name,
-            "pickup_token": token,
+            "pickup_token": await self._token(h, now),
         }
+        eager = now < h.created_ts + EAGER_MS
         try:
-            await send(body)
+            answer = await send(body)
         except PeerError as e:
             attempts = h.attempts + 1
-            retry: int | None = now + min(FIRST_RETRY_MS << min(attempts - 1, 20), MAX_RETRY_MS)
-            if e.final or (retry is not None and retry >= h.expires_ts):
-                retry = None
-                pending.tokens.pop(h.kind, None)
-            await self.store.failed(h.report_id, h.kind, attempts, retry)
+            pause = min(FIRST_RETRY_MS << min(attempts - 1, 20), MAX_RETRY_MS) if eager else SLOW_MS
+            await self.store.failed(
+                h.report_id, h.kind, now, attempts, None if e.final else now + pause
+            )
+            if not e.final:
+                # It may be switched off, or have too much to do: no time for its others
+                # now. One of them goes first the next time.
+                await self.store.postpone(h.server_name, now + FIRST_RETRY_MS - 1)
             logger.info(
                 "report %s: the %s did not take the announcement (%s)%s",
                 h.report_id,
                 h.kind,
                 e,
-                "" if retry is not None else ", not asking again",
+                ", not asking again" if e.final else "",
             )
             return
-        await self.store.announced(h.report_id, h.kind, now, now + PICKUP_WAIT_MS)
+        if known(answer):
+            await self.store.arrived(h.report_id, h.kind, now)
+            logger.info("report %s: the %s has it", h.report_id, h.kind)
+            return
+        again = now + (PICKUP_WAIT_MS if eager else SLOW_MS)
+        await self.store.announced(h.report_id, h.kind, now, again)
         logger.info("report %s announced to the %s", h.report_id, h.kind)
 
-    def _sender(self, h: Handover) -> Callable[[dict[str, Any]], Awaitable[Any]] | None:
+    async def _token(self, h: Handover, now: int) -> str:
+        """The token to announce: that of the last time, as the recipient may come with it
+        just now, while it is good for as long as a recipient may take. Otherwise, and after
+        a pickup or a restart, a new one: the recipient goes by the last announcement."""
+        pending = self._pending.get(h.report_id) or self._remember(h.report_id, _Pending())
+        token = pending.tokens.get(h.kind)
+        if token is None or h.expires_ts < now + PICKUP_WAIT_MS:
+            token = new_token()
+            await self.store.retoken(h.report_id, h.kind, token_hash(token), now + TTL_MS)
+            pending.tokens[h.kind] = token
+            pending.expires_ms = now + TTL_MS
+        return token
+
+    def _sender(self, h: Handover) -> Callable[[dict[str, Any]], Awaitable[bytes]] | None:
         """How to announce to the recipient; None when it is out of reach now: this
         server left the directory, or blocked the server or stopped dealing with it."""
         if h.kind == "directory":
@@ -626,7 +721,7 @@ class Handovers:
             return None
         federation, server = self.federation, h.server_name
 
-        async def send(body: dict[str, Any]) -> Any:
+        async def send(body: dict[str, Any]) -> bytes:
             return await federation.post(
                 server, ANNOUNCE_PATH, body, ANNOUNCE_TIMEOUT_MS, ANNOUNCE_MAX_BYTES
             )
@@ -661,8 +756,7 @@ class Handovers:
     def copy(self, report: Report, kind: str) -> dict[str, Any]:
         """``HandedOverReport`` for a kind of recipient: never the reporter."""
         contents = self._reports.content_of(report)
-        pending = self._pending.get(report.report_id)
-        keys = pending.keys if pending is not None and kind in HOLDERS else []
+        keys = self._keys(report.report_id) if kind in HOLDERS else ()
         evidence = []
         for index, result in enumerate(report.evidence):
             item = dict(result)
@@ -911,12 +1005,14 @@ class Inbound:
         if key in self._waiting:
             # A newer announcement of a waiting one brings the token that works now.
             self._waiting[key].token = token
-        elif not await self._reports.store.has_source(from_server, report_id):
+        elif await self._reports.store.has_source(from_server, report_id):
+            return 200, {"v": 1, "known": True}
+        else:
             caller = self._callers.of(call.client_address)
             await self._check_share(caller, from_server)
             self._waiting[key] = _Waiting(token, caller)
             self._lanes.kick()
-        return 200, {"v": 1}
+        return 200, {"v": 1, "known": False}
 
     async def _check_share(self, caller: Caller, from_server: str) -> None:
         """429 when there is no place left for one more, or the caller had its share. Only

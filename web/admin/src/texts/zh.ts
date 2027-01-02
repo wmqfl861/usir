@@ -1097,9 +1097,10 @@ export const HANDED_OVER_KINDS = {
 } as const;
 
 export const HANDED_OVER_STATES = {
-  pending: "还没取走",
+  pending: "还没取走，7 天以内会一直再通知它",
   picked_up: "已取走",
-  expired: "一小时内没有取走",
+  refused: "没有交：对方不收，或者这台服务器不再和它往来",
+  expired: "7 天里没有取走，不再通知了",
 } as const;
 
 /** Texts that several pages use. */

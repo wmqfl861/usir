@@ -134,6 +134,9 @@ PURGE_TASK = "governance_report_content"
 PURGE_INTERVAL_MS = 60 * 60 * 1000
 #: Resolved reports forgotten in one transaction.
 FORGET_BATCH = 200
+#: So long a report is announced to a recipient that does not have it (``handover``), and
+#: stays whole for it.
+HAND_OVER_MS = 7 * DAY_MS
 
 #: Within this time a report is not taken twice, as long as the first is open.
 AGAIN_MS = 60 * 60 * 1000
@@ -865,9 +868,10 @@ def _forget_txn(txn: Any, resolved_before_ts: int, now_ms: int) -> int:
         "SELECT report_id, target, evidence FROM usir_governance_reports AS r"
         " WHERE NOT forgotten AND resolved_ts IS NOT NULL AND resolved_ts < ?"
         " AND NOT EXISTS (SELECT 1 FROM usir_governance_handovers AS h"
-        " WHERE h.report_id = r.report_id AND h.token_hash IS NOT NULL AND h.expires_ts > ?)"
+        " WHERE h.report_id = r.report_id AND h.created_ts > ?"
+        " AND (h.next_try_ts IS NOT NULL OR (h.token_hash IS NOT NULL AND h.expires_ts > ?)))"
         " LIMIT ?",
-        (resolved_before_ts, now_ms, FORGET_BATCH),
+        (resolved_before_ts, now_ms - HAND_OVER_MS, now_ms, FORGET_BATCH),
     )
     rows = []
     for report_id, target, evidence in txn.fetchall():

@@ -42,20 +42,27 @@ from usir_synapse.common.error_codes import (
     USIR_GOVERNANCE_PICKUP_TOKEN_INVALID,
     USIR_GOVERNANCE_SERVER_BLOCKED,
 )
+from usir_synapse.common.migrations import migrate, package_migrations
 from usir_synapse.common.ratelimit import Limit
 from usir_synapse.common.router import Group
-from usir_synapse.common.testing import FakeRequest, resolve
+from usir_synapse.common.testing import FakeModuleApi, FakeRequest, resolve
 from usir_synapse.governance import handover
 from usir_synapse.governance.callers import Budget, Caller
 from usir_synapse.governance.evidence import CONTENT_MAX
 from usir_synapse.governance.handover import (
     ANNOUNCE_PATH,
+    CHECKS_MS,
+    EAGER_MS,
+    FIRST_RETRY_MS,
+    HAND_OVER_MS,
     INBOUND_FETCHES,
     INBOUND_WAITING_PER_CALLER,
     PICKUP_WAIT_MS,
+    SLOW_MS,
     TASK_INTERVAL_MS,
     TTL_MS,
     CopyInvalid,
+    HandoverStore,
     PeerError,
     new_token,
     parse_copy,
@@ -118,6 +125,13 @@ def tick(world: World) -> None:
     """The periodic task, and the announcements it sets off."""
     resolve(world.governance.handovers.run())
     world.api.advance(0)
+
+
+def after(ms: int, world: World, network: Network) -> None:
+    """So much later: the periodic task, and what comes of it on both servers."""
+    world.api.clock.advance(ms)
+    tick(world)
+    network.settle()
 
 
 # ---- AC7: the community's server gets the report and its evidence ----------------------
@@ -267,7 +281,7 @@ def test_the_receiving_server_forgets_the_room_of_a_private_chat_too(net: Any) -
     assert report["evidence"] == [{"type": "room", "status": "verified", "verified_by": THERE}]
 
 
-def test_a_report_stays_whole_while_it_can_be_picked_up(net: Any) -> None:
+def test_a_report_stays_whole_until_its_recipient_has_it(net: Any) -> None:
     """Even one that is resolved at once on a server that keeps nothing afterwards: the
     recipient gets the room and what was said, or nothing of use."""
     hs1, hs2, network, _ = net
@@ -286,18 +300,19 @@ def test_a_report_stays_whole_while_it_can_be_picked_up(net: Any) -> None:
 
     assert forget(ids[0]) == dm()
     network.down.clear()
-    hs1.api.clock.advance(30_000)
-    tick(hs1)
-    network.settle()
+    after(FIRST_RETRY_MS, hs1, network)
     assert [r["target"] for r in inbound(hs2)] == [dm(), dm()]
-    # Picked up, nobody comes for them again.
+    # Picked up, but it comes once more if they did not arrive, until it says they did.
+    assert forget(ids[0]) == forget(ids[1]) == dm()
+    after(PICKUP_WAIT_MS, hs1, network)
     assert forget(ids[0]) == forget(ids[1]) == {"kind": "dm", "user_id": CAROL}
 
     network.down.add(THERE)
     late = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
     network.settle()
+    after(HAND_OVER_MS - TASK_INTERVAL_MS, hs1, network)
     assert forget(late) == dm()
-    hs1.api.clock.advance(TTL_MS)
+    after(TASK_INTERVAL_MS, hs1, network)
     assert forget(late) == {"kind": "dm", "user_id": CAROL}
 
 
@@ -381,8 +396,13 @@ def test_wrong_tokens_old_tokens_and_unknown_reports_answer_alike(net: Any) -> N
     hs1.api.clock.advance(TTL_MS)
     status, answer = directory_pickup(hs1, directory)
     assert (status, answer["errcode"]) == (403, USIR_GOVERNANCE_PICKUP_TOKEN_INVALID)
-    network.settle()
-    assert handed_over(hs1, report_id) == [("directory", DIRECTORY_NAME, "expired")]
+    # It is told again, with a token that works, and the old one does not for all that.
+    after(0, hs1, network)
+    status, answer = directory_pickup(hs1, directory, 0)
+    assert (status, answer["errcode"]) == (403, USIR_GOVERNANCE_PICKUP_TOKEN_INVALID)
+    assert handed_over(hs1, report_id) == [("directory", DIRECTORY_NAME, "pending")]
+    assert directory_pickup(hs1, directory)[0] == 200
+    assert handed_over(hs1, report_id) == [("directory", DIRECTORY_NAME, "picked_up")]
 
 
 @pytest.mark.parametrize(
@@ -463,15 +483,42 @@ def test_each_event_is_handed_over_with_its_own_key(net: Any) -> None:
 
 
 def test_keys_go_when_the_hour_is_over(net: Any) -> None:
-    hs1, _, network, _ = net
+    hs1, hs2, network, _ = net
     network.down.add(THERE)
     report_id = submit(hs1, report_body(community(), megolm("$a3"), forward=True))
     network.settle()
+    hs1.api.clock.advance(TTL_MS - 1)
+    tick(hs1)  # announced with another token, which lives longer than they do
     assert hs1.governance.handovers.holds_keys(report_id)
-    hs1.api.clock.advance(TTL_MS)
-    tick(hs1)
+    hs1.api.clock.advance(1)
     assert not hs1.governance.handovers.holds_keys(report_id)
-    assert handed_over(hs1, report_id)[0] == ("community_server", THERE, "expired")
+    tick(hs1)  # gone, and not only held back
+    assert hs1.governance.handovers._pending[report_id].keys == []
+    # The report still gets there, and this server's results with it.
+    network.down.clear()
+    after(SLOW_MS, hs1, network)
+    [summary] = inbound(hs2)
+    [entry] = details(hs2, summary["report_id"])["evidence"]
+    assert (entry["status"], entry["verified_by"]) == ("verified", HERE)
+
+
+def test_a_late_pickup_does_not_find_the_keys_before_they_are_cleared_away(net: Any) -> None:
+    """The task that clears them away runs every half minute."""
+    hs1, _, network, _ = net
+    network.down.add(HERE)
+    submit(hs1, report_body(community(), megolm("$a3")))
+    network.settle()
+    hs1.api.clock.advance(TTL_MS - 1)
+    tick(hs1)  # with a new token, good for another hour
+    hs1.api.clock.advance(1)
+    network.down.clear()
+    [body] = [b for _, to, path, b in network.sent if (to, path) == (THERE, ANNOUNCE)][-1:]
+    status, answer = public(
+        hs1, pickup_path(body["report_id"]), {"v": 1, "pickup_token": body["pickup_token"]}
+    )
+    assert status == 200
+    [entry] = answer["report"]["evidence"]
+    assert entry["status"] == "verified" and "message_key" not in entry
 
 
 def test_keys_never_reach_the_database(net: Any) -> None:
@@ -541,26 +588,221 @@ def test_a_report_that_was_not_picked_up_is_announced_again(net: Any, restarted:
     first, second = announcements(network)
     # Only its hash is in the database: a restart takes the token along.
     assert (first == second) is (restarted != HERE)
-    for _ in range(10):
-        hs1.api.clock.advance(TTL_MS // 10)
-        tick(hs1)
+
+
+def fetched(network: Network) -> int:
+    """How often the other server was given the details."""
+    return sum("report" in answer for answer in network.answers)
+
+
+def test_who_has_the_report_is_told_once_more_and_does_not_come_again(net: Any) -> None:
+    hs1, hs2, network, _ = net
+    report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    after(PICKUP_WAIT_MS - 1, hs1, network)
+    assert len(announcements(network)) == 1
+    after(1, hs1, network)
+    first, second = announcements(network)
+    assert first != second  # the first one was used
+    assert [a["known"] for a in network.answers if "known" in a] == [False, True]
+    # The second is good for nothing any more.
+    status, _ = public(hs1, pickup_path(report_id), {"v": 1, "pickup_token": second})
+    assert status == 403
+    for _ in range(8 * 24):
+        after(SLOW_MS, hs1, network)
     assert len(announcements(network)) == 2
+    assert fetched(network) == len(inbound(hs2)) == 1
+    assert handed_over(hs1, report_id) == [("peer_server", THERE, "picked_up")]
 
 
-def test_a_report_that_nobody_picks_up_is_announced_until_its_hour_is_over(net: Any) -> None:
+def test_a_report_whose_answer_got_lost_arrives_all_the_same(
+    net: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recipient came for it and nothing of it arrived: only that server knows."""
+    hs1, hs2, network, _ = net
+    post = network.post
+
+    async def lossy(origin: str, to: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        answer = await post(origin, to, path, body)
+        if to == HERE:
+            raise PeerError(None)
+        return answer
+
+    monkeypatch.setattr(network, "post", lossy)
+    report_id = submit(hs1, report_body(community(), megolm("$a3"), room(OPEN, "$spam")))
+    network.settle()
+    assert inbound(hs2) == []
+    assert handed_over(hs1, report_id)[0] == ("community_server", THERE, "picked_up")
+    monkeypatch.undo()
+    after(PICKUP_WAIT_MS, hs1, network)
+    [summary] = inbound(hs2)
+    evidence = details(hs2, summary["report_id"])["evidence"]
+    # The message key went with the copy that got lost: hs1's result stands, as hs1's.
+    assert [(e["status"], e["verified_by"]) for e in evidence] == [
+        ("verified", HERE),
+        ("verified", THERE),
+    ]
+    after(DAY_MS, hs1, network)
+    assert fetched(network) == 2
+
+
+def test_who_came_in_vain_twice_is_told_until_it_has_the_report(
+    net: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first answer got lost. The second time the recipient did not get through to
+    this server at all: it answered the announcement, as it does when all is well."""
+    hs1, hs2, network, _ = net
+    post = network.post
+    lost = ["answer", "request"]
+
+    async def lossy(origin: str, to: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        if to == THERE or not lost:
+            return await post(origin, to, path, body)
+        if lost.pop(0) == "answer":
+            await post(origin, to, path, body)
+        raise PeerError(None)
+
+    monkeypatch.setattr(network, "post", lossy)
+    report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    after(PICKUP_WAIT_MS, hs1, network)
+    assert lost == [] and inbound(hs2) == []
+    after(PICKUP_WAIT_MS, hs1, network)
+    assert len(inbound(hs2)) == 1
+    for _ in range(3):
+        after(DAY_MS, hs1, network)
+        assert len(announcements(network)) == 4
+    assert handed_over(hs1, report_id) == [("peer_server", THERE, "picked_up")]
+
+
+@pytest.mark.parametrize("room_again_after", [PICKUP_WAIT_MS, 20 * SLOW_MS, None])
+def test_a_recipient_that_cannot_keep_the_report_comes_for_it_again(
+    net: Any, monkeypatch: pytest.MonkeyPatch, room_again_after: int | None
+) -> None:
+    """Its disk is full, say: for a day it is told again, less and less often."""
+    hs1, hs2, network, _ = net
+    insert = hs2.governance.reports.store.insert_inbound
+    began = hs1.api.clock.now_ms
+    came: list[int] = []
+
+    async def insert_inbound(report: Any) -> bool:
+        came.append(hs1.api.clock.now_ms - began)
+        if room_again_after is None or came[-1] < room_again_after:
+            raise OSError("no space left on device")
+        return await insert(report)
+
+    monkeypatch.setattr(hs2.governance.reports.store, "insert_inbound", insert_inbound)
+    report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    for _ in range(8 * DAY_MS // PICKUP_WAIT_MS):
+        after(PICKUP_WAIT_MS, hs1, network)
+    asked = [sum(CHECKS_MS[:n]) for n in range(len(CHECKS_MS) + 1)]
+    if room_again_after is not None:
+        # The first time there is room, and never again.
+        asked = asked[: 1 + next(n for n, at in enumerate(asked) if at >= room_again_after)]
+    assert came == asked
+    assert len(inbound(hs2)) == (room_again_after is not None)
+    assert handed_over(hs1, report_id) == [("peer_server", THERE, "picked_up")]
+
+
+@pytest.mark.parametrize("days", [3, 7])
+def test_a_server_that_was_switched_off_for_days_gets_the_report(net: Any, days: int) -> None:
+    hs1, hs2, network, _ = net
+    network.down.add(THERE)
+    report_id = submit(hs1, report_body(community(), megolm("$a3"), room(OPEN, "$spam")))
+    network.settle()
+    while hs1.api.clock.now_ms < details(hs1, report_id)["received_ts"] + days * DAY_MS:
+        after(PICKUP_WAIT_MS, hs1, network)
+    # In the first hour it was asked after half a minute and then with longer pauses, after
+    # that once an hour.
+    first_hour = 1 + (EAGER_MS // PICKUP_WAIT_MS)
+    assert days * 24 <= len(announcements(network)) <= days * 24 + first_hour
+    network.down.clear()
+    after(SLOW_MS, hs1, network)
+    came = days < 7
+    assert len(inbound(hs2)) == came
+    state = "picked_up" if came else "expired"
+    assert handed_over(hs1, report_id)[0] == ("community_server", THERE, state)
+
+
+def test_a_recipient_that_has_the_report_is_believed(net: Any) -> None:
+    """This server knows nothing of a pickup, as after a backup of its database was
+    restored: the other one is not told for a week that it can come."""
+    hs1, _, network, directory = net
+    report_id = submit(hs1, report_body(community(), forward=False))
+    directory.has.add(report_id)
+    network.settle()
+    after(DAY_MS, hs1, network)
+    assert len(directory.announced) == 1
+    assert handed_over(hs1, report_id) == [("directory", DIRECTORY_NAME, "picked_up")]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        b'{"v": 1}',
+        b'{"v": 1, "known": 1}',
+        b'{"v": 1, "known": null}',
+        b'["known"]',
+        b"",
+        b"{",
+        b'"\xff"',
+        b"[" * 50_000,
+    ],
+)
+def test_what_does_not_say_known_says_nothing(net: Any, answer: bytes) -> None:
+    hs1, _, network, directory = net
+
+    async def announce(body: dict[str, Any]) -> bytes:
+        directory.announced.append(dict(body))
+        return answer
+
+    directory.announce = announce
+    report_id = submit(hs1, report_body(community(), forward=False))
+    network.settle()
+    after(PICKUP_WAIT_MS, hs1, network)
+    assert len(directory.announced) == 2
+    assert handed_over(hs1, report_id) == [("directory", DIRECTORY_NAME, "pending")]
+
+
+def test_a_report_that_nobody_picks_up_is_announced_for_a_week(net: Any) -> None:
     hs1, hs2, network, directory = net
     network.down.add(HERE)
     report_id = submit(hs1, report_body(community()))
     network.settle()
-    for _ in range(4 * TTL_MS // TASK_INTERVAL_MS):
-        hs1.api.clock.advance(TASK_INTERVAL_MS)
-        tick(hs1)
-        network.settle()
-    times = TTL_MS // PICKUP_WAIT_MS
+    for _ in range(8 * DAY_MS // PICKUP_WAIT_MS):
+        after(PICKUP_WAIT_MS, hs1, network)
+    times = EAGER_MS // PICKUP_WAIT_MS + HAND_OVER_MS // SLOW_MS - 1
     assert len(announcements(network)) == len(directory.announced) == times
-    assert len({body["pickup_token"] for body in directory.announced}) == 1
     assert {state for _, _, state in handed_over(hs1, report_id)} == {"expired"}
     assert inbound(hs2) == []
+    assert hs1.governance.handovers._pending == {}
+
+
+def test_a_token_is_announced_while_it_is_good_for_long_enough(net: Any) -> None:
+    """Told again, the recipient may be on its way with the token of the last time."""
+    hs1, _, network, directory = net
+    network.down.add(HERE)
+    submit(hs1, report_body(community(), forward=False))
+    network.settle()
+    for _ in range(EAGER_MS // PICKUP_WAIT_MS):
+        after(PICKUP_WAIT_MS, hs1, network)
+    tokens = [body["pickup_token"] for body in directory.announced]
+    # At 50 minutes the first one has ten minutes left, which is what a recipient may take.
+    assert tokens == [tokens[0]] * 6 + [tokens[-1]] and tokens[0] != tokens[-1]
+
+
+def test_the_token_that_replaced_one_is_used_as_long(net: Any) -> None:
+    hs1, _, network, directory = net
+    directory.answer = 503
+    submit(hs1, report_body(community(), forward=False))
+    network.settle()
+    for _ in range((EAGER_MS + PICKUP_WAIT_MS) // TASK_INTERVAL_MS):
+        after(TASK_INTERVAL_MS, hs1, network)
+    tokens = [body["pickup_token"] for body in directory.announced]
+    # Replaced in the last minutes of the hour, and announced ten minutes later as well.
+    assert tokens == [tokens[0]] * (len(tokens) - 2) + [tokens[-1]] * 2
+    assert tokens[0] != tokens[-1]
 
 
 def test_a_server_that_refuses_is_not_asked_again(net: Any) -> None:
@@ -568,23 +810,47 @@ def test_a_server_that_refuses_is_not_asked_again(net: Any) -> None:
     resolve(hs2.governance.blocked.put(HERE, None, 1))
     report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
     network.settle()
-    hs1.api.clock.advance(TTL_MS - 1)
-    tick(hs1)
-    assert sum(1 for _, to, _, _ in network.sent if to == THERE) == 1
+    for _ in range(3):
+        assert handed_over(hs1, report_id) == [("peer_server", THERE, "refused")]
+        after(3 * DAY_MS, hs1, network)
+    assert len(announcements(network)) == 1
     assert inbound(hs2) == []
-    assert handed_over(hs1, report_id) == [("peer_server", THERE, "pending")]
+
+
+@pytest.mark.parametrize(
+    ("code", "final"),
+    [(400, True), (403, True), *((code, False) for code in (401, 404, 408, 429, 502, None))],
+)
+def test_only_a_refusal_ends_it(net: Any, code: int | None, final: bool) -> None:
+    """Somebody is setting the server up again, or something in front of it answers: that
+    says nothing about the report."""
+    hs1, _, network, directory = net
+
+    async def announce(body: dict[str, Any]) -> bytes:
+        directory.announced.append(dict(body))
+        raise PeerError(code)
+
+    directory.announce = announce
+    report_id = submit(hs1, report_body(community(), forward=False))
+    network.settle()
+    after(FIRST_RETRY_MS, hs1, network)
+    assert len(directory.announced) == (1 if final else 2)
+    state = "refused" if final else "pending"
+    assert handed_over(hs1, report_id) == [("directory", DIRECTORY_NAME, state)]
 
 
 @pytest.mark.parametrize("lost", [True, False])
-def test_who_picks_up_before_answering_is_not_told_again(net: Any, lost: bool) -> None:
+def test_who_picks_up_before_answering_is_told_once_more(net: Any, lost: bool) -> None:
     hs1, _, network, _ = net
 
     class Quick(Directory):
         """Picks the report up at once; its answer to the announcement comes later, or is
         lost."""
 
-        async def announce(self, body: dict[str, Any]) -> None:
-            self.announced.append(dict(body))
+        async def announce(self, body: dict[str, Any]) -> bytes:
+            if body["report_id"] in self.has:
+                return await super().announce(body)
+            answer = await super().announce(body)
             request = FakeRequest(
                 "POST",
                 pickup_path(body["report_id"]),
@@ -594,35 +860,59 @@ def test_who_picks_up_before_answering_is_not_told_again(net: Any, lost: bool) -
             )
             status, _ = await hs1.module.ctx.router.dispatch(Group.PUBLIC, request)
             assert status == 200
+            self.has.add(body["report_id"])
             if lost:
                 raise PeerError(None)
+            return answer
 
     quick = Quick()
     hs1.governance.handovers.directory = quick
     report_id = submit(hs1, report_body(community(), forward=False))
     network.settle()
     [row] = resolve(hs1.governance.handovers.store.of_report(report_id))
-    assert row.next_try_ts is None
+    assert row.next_try_ts == hs1.api.clock.now_ms + PICKUP_WAIT_MS
     assert hs1.governance.handovers._pending[report_id].tokens == {}
-    for _ in range(10):
-        hs1.api.clock.advance(TTL_MS // 10 - 1)
-        tick(hs1)
+    after(PICKUP_WAIT_MS - 1, hs1, network)
     assert len(quick.announced) == 1
+    for _ in range(3):
+        after(DAY_MS, hs1, network)
+        assert len(quick.announced) == 2
     assert handed_over(hs1, report_id) == [("directory", DIRECTORY_NAME, "picked_up")]
+
+
+def test_who_is_away_when_it_is_told_once_more_hears_of_it_later(net: Any) -> None:
+    """It may have been switched off before it could keep the report. The pauses begin
+    anew, however many it took until it came for it."""
+    hs1, hs2, network, _ = net
+    network.down.add(THERE)
+    submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    after(FIRST_RETRY_MS, hs1, network)
+    network.down.clear()
+    after(2 * FIRST_RETRY_MS, hs1, network)
+    assert len(announcements(network)) == 3 and len(inbound(hs2)) == 1
+    network.down.add(THERE)
+    after(PICKUP_WAIT_MS, hs1, network)
+    after(FIRST_RETRY_MS, hs1, network)
+    after(2 * FIRST_RETRY_MS, hs1, network)
+    assert len(announcements(network)) == 6
+    network.down.clear()
+    for _ in range(3):
+        after(DAY_MS, hs1, network)
+        assert len(announcements(network)) == 7
 
 
 def test_a_server_blocked_since_the_report_is_not_told(net: Any) -> None:
     hs1, hs2, network, _ = net
     network.down.add(THERE)
-    submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
     network.settle()
     resolve(hs1.governance.blocked.put(THERE, None, 1))
     network.down.clear()
-    hs1.api.clock.advance(30_000)
-    tick(hs1)
-    network.settle()
+    after(FIRST_RETRY_MS, hs1, network)
     assert sum(1 for _, to, _, _ in network.sent if to == THERE) == 1
     assert inbound(hs2) == []
+    assert handed_over(hs1, report_id) == [("peer_server", THERE, "refused")]
 
 
 def test_after_a_restart_announcements_go_on_with_new_tokens(net: Any) -> None:
@@ -649,6 +939,34 @@ def test_after_a_restart_announcements_go_on_with_new_tokens(net: Any) -> None:
     ]
     _, shown = hs2.admin("POST", f"/reports/{summary['report_id']}/decrypt")
     assert shown["evidence"][0]["content"] == plain(3)["content"]
+
+
+def test_what_the_versions_before_gave_up_after_an_hour_is_announced_again() -> None:
+    """A report that nobody had come for by then stayed where it was."""
+    scripts = package_migrations()
+    before = {**scripts, "governance": [s for s in scripts["governance"] if s.version < 16]}
+    api = FakeModuleApi()
+    resolve(migrate(api, before))
+
+    def write(txn: Any) -> None:
+        txn.executemany(
+            "INSERT INTO usir_governance_handovers (report_id, ordinal, kind, server_name,"
+            " token_hash, created_ts, expires_ts, attempts, next_try_ts, picked_up_ts)"
+            " VALUES (?, 0, 'peer_server', ?, NULL, ?, ?, 7, ?, ?)",
+            [
+                ("given up", "a.test", 1000, 2000, None, None),
+                ("picked up", "b.test", 1000, 2000, None, 1500),
+                ("waiting", "c.test", 1000, 2000, 1800, None),
+            ],
+        )
+
+    resolve(api.run_db_interaction("write", write))
+    resolve(migrate(api, scripts))
+    store = HandoverStore(api)
+    rows = [resolve(store.of_report(r))[0] for r in ("given up", "picked up", "waiting")]
+    assert [row.next_try_ts for row in rows] == [2000, None, 1800]
+    assert [row.state(HAND_OVER_MS) for row in rows] == ["pending", "picked_up", "pending"]
+    assert [(row.pickups, row.refused_ts) for row in rows] == [(0, None)] * 3
 
 
 def test_without_an_evidence_key_the_copy_has_results_only() -> None:
@@ -679,7 +997,7 @@ def test_a_forged_announcement_is_dropped(net: Any, caplog: pytest.LogCaptureFix
     _, hs2, network, _ = net
     caplog.set_level(logging.INFO, logger="usir_synapse.governance.handover")
     status, answer = announce(hs2, announcement())
-    assert (status, answer) == (200, {"v": 1})
+    assert (status, answer) == (200, {"v": 1, "known": False})
     network.settle()
     # hs2 asked hs1, which knows no such token.
     assert [(to, path.endswith("/pickup")) for _, to, path, _ in network.sent] == [(HERE, True)]
@@ -740,8 +1058,7 @@ def test_a_report_already_here_is_not_fetched_again(net: Any) -> None:
     report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
     network.settle()
     sent = len(network.sent)
-    status, _ = announce(hs2, announcement(report_id=report_id))
-    assert status == 200
+    assert announce(hs2, announcement(report_id=report_id)) == (200, {"v": 1, "known": True})
     network.settle()
     assert len(network.sent) == sent
     assert len(inbound(hs2)) == 1
@@ -1361,19 +1678,39 @@ def test_what_is_due_again_reaches_each_recipient_at_once(net: Any) -> None:
     assert federation.waiting == [(THERE, ANNOUNCE_PATH)] and len(directory.announced) == 2
 
 
-def test_a_recipient_without_an_answer_is_asked_for_the_others_too(net: Any) -> None:
+def test_a_recipient_without_an_answer_has_time_until_it_hears_of_the_others(net: Any) -> None:
+    """A server that gives no answer holds one place for ten seconds, whatever waits for
+    it. Another report goes first the next time, as it may be this one that it cannot take."""
     hs1, _, _, _ = net
     federation = slow(hs1)
-    for n in range(2):
-        submit(hs1, report_body(dm(), room(DM_CAROL, "$carol"), comment=str(n)))
+    asked: list[str] = []
+    post = federation.post
+
+    async def noted(to: str, path: str, body: dict[str, Any], *limits: int) -> bytes:
+        asked.append(body["report_id"])
+        return await post(to, path, body, *limits)
+
+    federation.post = noted  # type: ignore[method-assign]
+    about = dm(), room(DM_CAROL, "$carol")
+    first, second = (submit(hs1, report_body(*about, comment=str(n))) for n in range(2))
+
+    def half_a_minute_later() -> None:
+        hs1.api.clock.advance(FIRST_RETRY_MS)
+        resolve(hs1.governance.handovers.run())
+        start(hs1)
+
     start(hs1)
     federation.answer(THERE, ANNOUNCE_PATH)
+    assert asked == [first] and federation.waiting == []
+    half_a_minute_later()
+    assert asked == [first, second]
     federation.answer(THERE, ANNOUNCE_PATH)
-    assert len(federation.asked) == 2 and federation.waiting == []
-    hs1.api.clock.advance(30_000)
-    resolve(hs1.governance.handovers.run())
-    start(hs1)
-    assert len(federation.asked) == 3
+    half_a_minute_later()
+    assert asked == [first, second, first]
+    # It is back: the other one follows at once, as soon as it is due.
+    federation.answer(THERE, ANNOUNCE_PATH, {"v": 1})
+    half_a_minute_later()
+    assert asked == [first, second, first, second]
 
 
 # ---- The log ------------------------------------------------------------------------------

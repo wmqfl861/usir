@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.7.1
+  version: 0.8.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -111,17 +111,24 @@ paths:
         answer comes at once; this server then fetches the details from from_server
         (fetchReport) with the Matrix discovery rules, and keeps the report only if that
         works. So a forged announcement is dropped: the named server does not know the
-        token. The sender retries the announcement with backoff while the token is valid
-        if it got no 200, and gives up on any other 4xx than 429. One that was answered 200
-        and not followed by a fetch for 10 minutes it makes again, also while the token is
-        valid: this server drops an announcement when its fetch fails, and forgets those
-        that wait when it restarts.
+        token.
+
+        The sender announces a report until this server says that it has it (known), for 7
+        days at most, as a server at home may be switched off for some of them. Without a
+        200 it does so again after 30 seconds and then with longer pauses, up to 10
+        minutes, and once an hour when the report is older than an hour; it gives up on a
+        400 or 403. After a 200 without a fetch it waits for 10 minutes, or for an hour
+        when the report is older than one: this server drops an announcement when its fetch
+        fails, and forgets those that wait when it restarts. After a fetch it waits for 10
+        minutes, too: nobody there knows whether the answer arrived, or this server had
+        room to keep it. When this server came for it again, the next pauses are 1, 6 and
+        24 hours, and after the fifth fetch the sender stops.
 
         A server that this server does not deal with (blocked, or not interoperating,
         GET /_usir/public/v1/version) gets 403 USIR_GOVERNANCE_SERVER_BLOCKED, and
         from_server cannot be this server (400). An announcement of a report this server
-        already has is answered 200 and not fetched again. 429 when too many fetches are
-        waiting. Rate limited per client address and per from_server.
+        already has is answered 200 with known true, and not fetched again. 429 when too
+        many fetches are waiting. Rate limited per client address and per from_server.
 
         After the fetch, this server keeps the report only if it concerns this server: a
         community created here (target.community.server_name), a dissolved one while its
@@ -152,10 +159,12 @@ paths:
                 pickup_token: {$ref: '#/components/schemas/PickupToken'}
       responses:
         '200':
-          description: Accepted. This server then fetches the details from from_server.
+          description: >
+            Accepted. Without known true, this server then fetches the details from
+            from_server.
           content:
             application/json:
-              schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+              schema: {$ref: '#/components/schemas/Announced'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
@@ -168,8 +177,9 @@ paths:
       description: >
         The token goes in the body, never in the URL: Synapse writes the URLs of the
         requests it receives and sends into its log. Each recipient gets its own token.
-        A token works once and for 1 hour; after a successful fetch it is gone. A wrong,
-        used or expired token and an unknown report ID are answered alike, 403
+        A token works once and for 1 hour; after a successful fetch it is gone, and only
+        another announcement brings a new one. A wrong, used or expired token and an
+        unknown report ID are answered alike, 403
         USIR_GOVERNANCE_PICKUP_TOKEN_INVALID. Rate limited per client address.
 
         The details never contain the reporter's account ID; the recipient sees which
@@ -180,8 +190,9 @@ paths:
         copy for the community's server or the other account's server, which hold the
         room and check the evidence against their own copy, then discard the keys;
         never in the copy for the directory. The reporting server keeps the keys only in
-        memory and deletes them after the last such pickup or when its token expires;
-        after a restart of the reporting server the copy comes without them.
+        memory and deletes them after the first such pickup, or an hour after the report
+        was made. A copy picked up after that, or after a restart of the reporting server,
+        comes without them.
       security: []
       parameters:
         - {name: report_id, in: path, required: true, schema: {$ref: '#/components/schemas/ReportId'}}
@@ -219,8 +230,22 @@ components:
       pattern: '^r_[A-Za-z0-9_-]{22}$'
     PickupToken:
       type: string
-      description: 32 random bytes in unpadded base64url, one per recipient.
+      description: >
+        32 random bytes in unpadded base64url. Each recipient has its own, and another one
+        once it has used that, or when it runs out.
       pattern: '^[A-Za-z0-9_-]{43}$'
+    Announced:
+      type: object
+      description: The answer to an announcement, here and at the directory (report in directory.yaml).
+      required: [v]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        known:
+          description: >
+            true: the recipient has the report. It does not come for it, and the sender has
+            nothing more to announce. false: it is about to come for it. Without this, as
+            from an older version, nobody knows, and it counts as false.
+          type: boolean
     HandedOverReport:
       type: object
       description: A report as handed over to another server or the directory. Never contains the reporter's account ID.
