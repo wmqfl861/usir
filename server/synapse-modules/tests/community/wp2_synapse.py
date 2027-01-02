@@ -107,10 +107,18 @@ def q(value: str) -> str:
     return urllib.parse.quote(value, safe="")
 
 
+#: Whoever asks the system for a free port is given none of these.
+_held: list[socket.socket] = []
+
+
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
+    """One that stays free for a server of this test, also while that is off: the tests next to
+    this one start servers, too. It is bound here, and nobody listens; so a server still can."""
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("127.0.0.1", 0))
+    _held.append(s)
+    return int(s.getsockname()[1])
 
 
 def write_config(

@@ -30,6 +30,8 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 . "$root/tests/e2e/wp9/emulator.sh"
 pin=2580
 caller=5550100
+# More that the phone has: one by itself, and two in one local network. The test knows them, too.
+addresses=(10.9.8.7/32 10.9.7.7/24 10.9.7.8/24)
 # Android 11 looks at new files only under this name of the place.
 pictures=/storage/emulated/0/Pictures
 # What the dialogs show of one: when it was taken, or its name, on Android 11
@@ -46,6 +48,7 @@ test=
 cleanup() {
   emulator gsm cancel $caller >/dev/null 2>&1 || true
   networks enable >/dev/null 2>&1 || true
+  for one in "${addresses[@]}"; do shell "su 0 ip address delete $one dev lo" >/dev/null 2>&1 || true; done
   browsers_on >/dev/null 2>&1 || true
   [ -z "$has_pin" ] || (clear_pin) >/dev/null 2>&1 || true
   stay_awake_no_more || true
@@ -481,6 +484,7 @@ put_picture red usir-test.png
 # Android 10 has looked for pictures at its start, and its list of files does not hear of the
 # first one.
 [ "$api" != 29 ] || shell 'am force-stop com.android.documentsui; am force-stop com.android.providers.media'
+for one in "${addresses[@]}"; do shell "su 0 ip address replace $one dev lo"; done
 # No steps from an earlier run.
 : >"$log"
 (cd "$root/app" && exec ../tools/ci/device-test.sh "$serial" integration_test/system_test.dart "$log") &

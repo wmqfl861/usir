@@ -188,6 +188,9 @@ class Community:
         #: The channels that were added so far.
         self.named = 0
         self.seen_rejected: set[str] = set()
+        #: What the server let one of several people do who may not, by all that they know. None:
+        #: nobody else does something in the same moment.
+        self.not_theirs: list[str] | None = None
         self.at_rest()
 
     def at_rest(self) -> None:
@@ -286,7 +289,7 @@ class Community:
         """What one of several people who act in the same moment knows."""
         hand = deepcopy(self)
         hand.at_rest()
-        hand.rests = False
+        hand.rests, hand.not_theirs = False, []
         return hand
 
     def join_hands(self, hands: list[Community]) -> None:
@@ -311,6 +314,11 @@ class Community:
         came = {key[1] for key, can_be in self.together.items() if "join" in can_be}
         self.crowded = len({*self.members(), *came}) > self.seats
 
+    def _had_roles(self) -> list[list[str]]:
+        """Who had one for a moment, by what several people did at once."""
+        owners = [settings["owner"] for settings in self.together.get(("settings",), ())]
+        return [owners, *self.together.get(("admins",), ())]
+
     def _can_hold(self, key: Key) -> list[Any]:
         kind = key[0]
         if kind in ("out", "pins") and key[-1] not in {ch["key"] for ch in self["channels"]}:
@@ -330,6 +338,8 @@ class Community:
         if kind == "admins":  # an admin who became the owner is no admin any more
             return [[user for user in admins if user != self.owner] for admins in can_hold]
         if kind == "listed" and self.together and self["settings"]["join_mode"] == "invite":
+            return [*can_hold, None]
+        if kind == "mute" and any(key[1] in who for who in self._had_roles()):
             return [*can_hold, None]
         if kind == "member" and self.crowded and key in self.together:
             return [*can_hold, "leave"]  # there was no room for them
