@@ -102,9 +102,9 @@ class Message:
     #: What came of that, "yes", "no" when it was refused, or "perhaps": for each time, as two
     #: can do it at the same time.
     went: list[str] = field(default_factory=list)
-    #: When the last time was, as `time.monotonic` tells it, and who did it.
+    #: When the last time was, as `time.monotonic` tells it, and who has done it so far.
     gone_at: float = 0
-    gone_by: str = ""
+    gone_by: set[str] = field(default_factory=set)
     #: Who may lack it. All the others, when Ada had put its writer out of the community: their
     #: server refuses it, and the writer's own one took it because it did not know yet. And
     #: whoever has blocked its writer.
@@ -146,6 +146,8 @@ class Walk:
         self._cut_off: set[str] = set()
         #: The drafts, by the place and who has begun to write there.
         self._drafts: dict[tuple[str, str], str] = {}
+        #: How often a phone was told to shut the page of a place.
+        self._shuts: Counter[tuple[str, str]] = Counter()
         #: Whether an announcement is pinned, None for not sure.
         self._pinned: dict[tuple[str, str], bool | None] = {}
         #: The communities, by their kind, where others than Ada have pinned something, too. When
@@ -567,9 +569,9 @@ class Walk:
             known or others, key=lambda it: (it.sent_at is None, it.is_sure), default=nobody
         )
         if message.is_gone == "no":
-            message.may_keep = set()
+            message.may_keep, message.gone_by = set(), set()
         message.sent_at, message.gone_at = item["at"], time.monotonic()
-        message.gone_by = phone.name
+        message.gone_by.add(phone.name)
         message.may_keep |= self._blockers_of(phone, place) | self._those_without_key(place)
         if message.by != phone.name and self._may_be_none(phone.name, place.community):
             message.may_keep |= self._elsewhere(phone.name)
@@ -671,12 +673,18 @@ class Walk:
             if (found := self._find(phone, places=self._talks(phone))) is None:
                 return
             place, at = found[0], found[1]["id"]
-        name, starts = place.calls[phone.name], phone.starts
+        name, key = place.calls[phone.name], (phone.name, place.name)
+        starts, shuts = phone.starts, self._shuts[key]
 
         def then(outcome: str) -> None:
             # It may have been killed after it answered.
-            if outcome == "done" and phone.starts == starts:
+            if outcome != "done" or phone.starts != starts:
+                return
+            if self._shuts[key] == shuts:
                 phone.pages.add(place.name)
+            else:
+                # The phone may have been told to shut it before it was open, or after that.
+                phone.begin("shut", place=name)
 
         what = f"opens the page of {place.name} at {at}"
         self._do(phone, what, "open", then, place=name, at=at)
@@ -689,8 +697,13 @@ class Walk:
         if how == "shut":
             if self._is_in(phone.name, place):
                 self._compare_page(phone, place, 0, is_quiet=False)
-            phone.pages.discard(place.name)
+            self._shut(phone, place)
         self._do(phone, f"{how} on the page of {place.name}", how, place=place.calls[phone.name])
+
+    def _shut(self, phone: Phone, place: Place) -> None:
+        """The page of `place` counts as shut, also one that is about to open."""
+        phone.pages.discard(place.name)
+        self._shuts[phone.name, place.name] += 1
 
     def _set_chat(self, phone: Phone) -> None:
         place = self.random.choice([it for it in self._places(phone.name) if it.is_chat])
@@ -716,7 +729,8 @@ class Walk:
             is_there = (message.place, message.says) in has
             if message.by == whom and not is_there:
                 message.may_lack.add(phone.name)
-            if message.is_gone != "no" and is_there:
+            # It may also come later than this, and nobody says then that it was taken back.
+            if message.is_gone != "no" and whom in message.gone_by:
                 message.may_keep.add(phone.name)
 
     def _has_of_communities(self, phone: Phone) -> set[tuple[str, str]]:
@@ -794,7 +808,8 @@ class Walk:
                 continue
             if place.is_for_admins and message.by == who and not is_there:
                 message.may_lack |= self._elsewhere(who)
-            if message.is_gone != "no" and message.gone_by == who != message.by and is_there:
+            took_it = who != message.by and who in message.gone_by
+            if message.is_gone != "no" and took_it and is_there:
                 message.may_keep |= self._elsewhere(who)
 
     def _dismiss_everybody(self) -> None:
@@ -870,8 +885,8 @@ class Walk:
         self._drafts = {key: text for key, text in self._drafts.items() if key[0] != name}
         for phone in self.world.phones.values():
             if name in phone.pages:
-                phone.pages.discard(name)
                 phone.begin("shut", place=place.calls[phone.name])
+            self._shut(phone, place)
 
     def _strays(self, who: str, community: str) -> set[str]:
         """The channels of `community` that `who` is in and that no place is for."""
