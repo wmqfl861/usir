@@ -30,6 +30,15 @@ export type Texts = Like<typeof zh>;
 
 const TEXTS: Readonly<Record<Language, Texts>> = { zh, en };
 
+/** The languages of the console, which are those of the app. */
+export const LANGUAGES: readonly Language[] = ["zh", "en"];
+
+/** In both, whatever the page is in (letters.ts). */
+export const LETTERS: Readonly<Record<Language, Texts["LETTERS"]>> = {
+  zh: zh.LETTERS,
+  en: en.LETTERS,
+};
+
 export const {
   ACCOUNT_STATES,
   ACCOUNT_TEXT,
@@ -37,6 +46,7 @@ export const {
   ACTION_KINDS,
   ACTION_LABELS,
   ADMIN_TEXT,
+  ADVICE_TEXT,
   ANNOUNCEMENT_TEXT,
   CLOSING_TEXT,
   CODES_TEXT,
@@ -443,7 +453,15 @@ export function failureLabel(word: string): string {
   return known(FAILURE_LABELS, word.startsWith("message_") ? "message_" : word) ?? word;
 }
 
+/** The last time that a browser has a date for (ECMAScript, "Time Values and Time Range"). */
+const LAST_DATE = 8_640_000_000_000_000;
+
+/** A time in the operator's words. In what others send, such as the time that another server
+ * gives to its message, it may be any number, also one without a date. */
 export function formatTime(ts: number): string {
+  if (ts > LAST_DATE) {
+    return COMMON_TEXT.noDate;
+  }
   return new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium", timeStyle: "short" }).format(
     new Date(ts),
   );

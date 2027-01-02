@@ -2,14 +2,15 @@
 // Why an operator suspends an account, closes a community, takes one off the directory or
 // deletes a message (admin-governance.yaml, directory.yaml): what its owner, or whoever
 // wrote it, reads in the app about it, which is a rule and a few words, and the note, which
-// only the operators read. The form for both, and how the pages and the governance log show
-// the first.
+// only the operators read. The form for both, with a few words to begin with in either
+// language (letters.ts), and how the pages and the governance log show the first.
 
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import type { Told } from "./governance.ts";
+import { hasBlanks, withLetter } from "./letters.ts";
 import { REPORT_REASONS } from "./reports.ts";
-import { reasonLabel, TOLD_TEXT } from "./strings.ts";
+import { LANG_LABELS, LANGUAGES, reasonLabel, TOLD_TEXT } from "./strings.ts";
 import { ConfirmForm, MAX_NOTE } from "./ui.tsx";
 
 /** What it is about: its owner is told, or whoever wrote the message. A ``listing`` is a
@@ -31,6 +32,7 @@ export function ToldForm({
   written,
   onSubmit,
   onCancel,
+  ready = true,
   children,
   ...confirm
 }: {
@@ -65,6 +67,7 @@ export function ToldForm({
   return (
     <ConfirmForm
       {...confirm}
+      ready={ready && !hasBlanks(message)}
       label={label}
       initial={written.note ?? ""}
       onSubmit={submit}
@@ -90,11 +93,30 @@ export function ToldForm({
         {T.message}
         <textarea
           name="message"
+          rows={6}
           maxLength={MAX_NOTE}
           value={message}
           onInput={(event) => setMessage(event.currentTarget.value)}
         />
       </label>
+      {reason === "minors" ? (
+        <p class="hint">{TOLD_TEXT.onlyReason}</p>
+      ) : (
+        <p class="actions">
+          <span>{TOLD_TEXT.ready}</span>
+          {LANGUAGES.map((language) => (
+            <button
+              key={language}
+              type="button"
+              lang={language}
+              onClick={() => setMessage(withLetter(message, language, about))}
+            >
+              {LANG_LABELS[language]}
+            </button>
+          ))}
+        </p>
+      )}
+      {hasBlanks(message) && <p class="confirm">{TOLD_TEXT.fillIn}</p>}
       <p class="hint">{T.hint}</p>
     </ConfirmForm>
   );

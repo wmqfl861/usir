@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 use usir_types::archive::{MessageRecord, Mutation, TimelineNote};
-use usir_types::{MessageId, Timestamp, UserId};
+use usir_types::{MessageId, Moment, Timestamp, UserId};
 
 use super::{Delivery, Step, millis, timestamp};
 
@@ -131,9 +131,9 @@ impl Delivery {
 
     /// The user confirmed a new identity of the peer: what this phone sends
     /// from now on goes to that one.
-    pub fn note_confirmed(&mut self, now: Timestamp) -> Step {
+    pub fn note_confirmed(&mut self, now: impl Into<Moment>) -> Step {
         let mut step = Step::default();
-        let at = self.tick(now);
+        let at = self.tick(now.into());
         let id = MessageId::new(format!("{CONFIRMED}-{at}"));
         step.mutations
             .push(self.line(id, &self.chat.me, at, TimelineNote::PeerConfirmed));

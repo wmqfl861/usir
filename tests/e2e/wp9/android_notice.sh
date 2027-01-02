@@ -304,9 +304,14 @@ until_true 20 has_told || connection_fails 'no notification of the message that 
 # Battery Saver and Data Saver keep the network from most apps that nobody looks at. This one
 # may use it: the user sees that its connection runs, and has let it work while the phone sleeps.
 withholds_network() { grep -q "Restrict $1: true" <<<"$(shell 'dumpsys netpolicy')"; }
+# A phone that still takes itself for plugged in says no, and does not do so later.
+save_battery() {
+  shell 'settings put global low_power 0; settings put global low_power 1' >/dev/null
+  until_true 5 withholds_network power
+}
 stay_awake
-shell 'dumpsys battery unplug; settings put global low_power 1' >/dev/null
-until_true 20 withholds_network power || fail 'the phone does not save its battery'
+shell 'dumpsys battery unplug' >/dev/null
+until_true 60 save_battery || fail 'the phone does not save its battery'
 shell 'input keyevent SLEEP'
 sleep 10
 message 'while the phone saves its battery'

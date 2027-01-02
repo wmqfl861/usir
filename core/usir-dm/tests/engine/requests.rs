@@ -499,14 +499,14 @@ fn a_newer_request_of_the_same_account_replaces_the_older_one() {
 }
 
 /// The room of a request of `from` with `note`.
-fn ask(world: &mut World, from: &Arc<FakeMatrixClient>, to: &UserId, note: &str) -> RoomId {
+pub fn ask(world: &mut World, from: &Arc<FakeMatrixClient>, to: &UserId, note: &str) -> RoomId {
     let room = world.invite(from, to);
     world.send_request(from, to, &room, note);
     room
 }
 
 /// The rooms of the chats that `phone` shows.
-fn rooms_of(phone: &Phone) -> BTreeSet<RoomId> {
+pub fn rooms_of(phone: &Phone) -> BTreeSet<RoomId> {
     phone.chats().iter().map(|chat| room_of(&chat.id)).collect()
 }
 

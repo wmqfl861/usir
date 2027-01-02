@@ -33,11 +33,16 @@
       "description": "Reason code, defined by WP5."
     },
     "sent_ts": {
-      "$ref": "../defs.schema.json#/$defs/ts_ms"
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "By the clock of the sender's phone."
+    },
+    "server_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "What time it was on the sender's own homeserver at sent_ts, as far as its last answer tells. Left out while the sender does not know. A receiver whose clock does not fit sent_ts judges the age of the message by this and by the time of its own homeserver."
     },
     "expires_ts": {
       "$ref": "../defs.schema.json#/$defs/ts_ms",
-      "description": "Receivers drop the message after this time."
+      "description": "Receivers drop the message after this time. By the clock of the sender's phone."
     }
   },
   "examples": [

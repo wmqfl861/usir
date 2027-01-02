@@ -21,7 +21,8 @@ use usir_types::content::{files_of, has_place};
 use usir_types::matrix::{DeviceTarget, EventEncryption, RoomEvent, ToDeviceEvent, check_encryptable};
 use usir_types::signaling::IncomingSignal;
 use usir_types::{
-    ConversationId, DeviceKey, ErrorKind, EventId, MasterKey, MessageId, Result, RoomId, Timestamp, UserId, UsirError,
+    ConversationId, DeviceKey, ErrorKind, EventId, MasterKey, MessageId, Moment, Result, RoomId, Timestamp, UserId,
+    UsirError,
 };
 
 use super::calls::peer_blocked;
@@ -98,6 +99,7 @@ pub(super) struct Phones {
 pub(super) struct Later {
     pub chat: ConversationId,
     pub event: EventId,
+    /// When it came, by the clock of the server.
     pub at: Timestamp,
     #[serde(skip)]
     pub look: Look,
@@ -302,8 +304,8 @@ impl Core {
     }
 
     /// Gives an input to the delivery of a chat.
-    pub fn deliver(&mut self, id: &ConversationId, input: impl FnOnce(&mut Delivery, Timestamp) -> Step) {
-        let now = self.now();
+    pub fn deliver(&mut self, id: &ConversationId, input: impl FnOnce(&mut Delivery, Moment) -> Step) {
+        let now = self.moment();
         if let Some(line) = self.lines.get_mut(id) {
             let step = input(line, now);
             self.keep(id, step);
@@ -369,10 +371,10 @@ impl Core {
         }
         if proceeds && let Some(phone) = self.phone(id).map(|(_, phone)| phone.device_id.clone()) {
             if self.lines[id].peer_device() != Some(&phone) {
-                self.deliver(id, |line, now| line.set_peer_device(phone, now));
+                self.deliver(id, |line, now| line.set_peer_device(phone, now.phone));
             }
             if self.lines[id].is_held() {
-                self.deliver(id, |line, now| line.peer_identity_confirmed(now));
+                self.deliver(id, |line, now| line.peer_identity_confirmed(now.phone));
             }
         }
         // To the device above, and before the server gets what waits.
@@ -380,10 +382,20 @@ impl Core {
         if server > self.lines[id].server_use() {
             self.open_server(id, server);
         }
-        let now = self.now();
-        if self.lines[id].next_expiry().is_some_and(|expiry| expiry <= now) {
-            self.deliver(id, |line, now| line.check_retention(now));
+        // Until the server has said what time it is, it still has everything.
+        if let (Some(expiry), Some(now)) = (self.lines[id].next_expiry(), self.server_said())
+            && expiry <= now
+        {
+            self.deliver(id, |line, _| line.check_retention(now));
         }
+    }
+
+    /// When the server lets go of the next message that the peer did not get,
+    /// by the clock of this phone.
+    pub fn next_expiry(&self) -> Option<Timestamp> {
+        let expiry = self.lines.values().filter_map(Delivery::next_expiry).min()?;
+        let left = expiry.saturating_duration_since(self.server_said()?);
+        Some(self.now().saturating_add(left))
     }
 
     /// Settings from a device that this phone could not place count once it
@@ -619,7 +631,7 @@ impl Core {
             .phones_of(&self.chats[id])
             .and_then(|phones| phones.devices.get(device));
         if let Some(phone) = phone.map(|phone| phone.device_id.clone()) {
-            self.deliver(id, |line, now| line.set_peer_device(phone, now));
+            self.deliver(id, |line, now| line.set_peer_device(phone, now.phone));
         }
     }
 
@@ -718,9 +730,8 @@ impl Core {
         // What still waits to be saved is older and must not come later.
         self.save().await?;
         let (mut chat, mut line) = (self.chats[id].clone(), self.lines[id].clone());
-        let now = self.now();
-        let (message, step) = line.send(content, reply_to, now, self.deps.rng.as_ref())?;
-        chat.last_activity = now;
+        let (message, step) = line.send(content, reply_to, self.moment(), self.deps.rng.as_ref())?;
+        chat.last_activity = self.time();
         let mut mutations = step.mutations;
         mutations.extend(with_notes(files(id, &message), &said)?);
         mutations.push(Mutation::PutConversation(chat.to_record()));
@@ -935,19 +946,25 @@ impl Core {
 
     /// The peer's phone sent something that it sends only in a chat. So the
     /// peer accepted the request, also when the server did not say so yet.
-    /// When the request counts as declined, the chat is over since.
+    /// When the request counts as declined, the chat is over since, unless it
+    /// only seemed so because the server had lost the room.
     pub fn take_as_accepted(&mut self, id: &ConversationId) {
-        let Some((state, server_blocked)) = self.chats.get(id).map(|chat| (chat.state, chat.server_blocked)) else {
+        let Some(chat) = self.chats.get(id) else {
             return;
         };
+        let (state, server_blocked, is_lost) = (chat.state, chat.server_blocked, chat.room_lost.is_some());
         if matches!(state, ChatState::Requested | ChatState::Declined) {
-            self.activate(id, self.now());
+            self.activate(id, self.time());
         }
-        if state == ChatState::Declined {
-            self.over(id, ChatState::PeerLeft, self.now());
-            if server_blocked {
-                self.ended_by_server(id, self.now());
-            }
+        if state != ChatState::Declined {
+            return;
+        }
+        if is_lost && self.way_back(id).is_some() {
+            return self.lose(id);
+        }
+        self.over(id, ChatState::PeerLeft, self.time());
+        if server_blocked {
+            self.ended_by_server(id, self.time());
         }
     }
 
@@ -990,7 +1007,7 @@ impl Core {
         let unread = self.unread(id).await.unwrap_or_default();
         self.set_unread(id, unread.saturating_add(1));
         self.note_unread(id, &message).await;
-        let now = self.now();
+        let now = self.time();
         if let Some(chat) = self.chats.get_mut(id) {
             chat.last_activity = now;
             self.unsaved.insert(Kept::Chat(id.clone()));
@@ -1068,7 +1085,7 @@ impl Core {
         let later = Later {
             chat: id.clone(),
             event: event.clone(),
-            at: self.now(),
+            at: self.server_now(),
             look: Look::NotYet,
         };
         let key = later.key();
@@ -1081,7 +1098,6 @@ impl Core {
         for (chat, event) in surplus(&self.later, |later| later.at, same, LATER_KEPT, usize::MAX) {
             self.forget_later(&chat, &event);
         }
-        self.drop_old_later();
     }
 
     /// The same until this phone looked for the devices of `peer`, who wrote
@@ -1103,9 +1119,13 @@ impl Core {
         }
     }
 
-    /// Forgets the messages that the server has deleted by now.
+    /// Forgets the messages that the server has deleted by now. Until it has
+    /// said what time it is, that can be none.
     pub fn drop_old_later(&mut self) {
-        let (now, kept) = (self.now(), self.deps.delivery.server_retention);
+        let Some(now) = self.server_said() else {
+            return;
+        };
+        let kept = self.deps.delivery.server_retention;
         for (id, event) in keys_where(&self.later, |later| later.at.saturating_add(kept) < now) {
             self.forget_later(&id, &event);
         }
@@ -1273,12 +1293,13 @@ impl Core {
             RECALL => self.on_recall_note(id, note).await,
             RECEIPT => {
                 if let Ok(ack) = ack_from_content(&self.chats[id].room_id, &note.content) {
-                    self.deliver(id, |line, now| line.on_ack(&ack, Path::Server, now));
+                    self.deliver(id, |line, now| line.on_ack(&ack, Path::Server, now.on_server()));
                 }
             }
             _ => {
                 if let Some((phone, message)) = note.sender_key.clone().zip(settings_in(note)) {
                     self.on_policy(id, phone, message);
+                    self.accepted_after_all(id);
                 }
             }
         }

@@ -476,7 +476,7 @@ class FakeStateController:
     async def get_current_state_ids(
         self, room_id: str, state_filter: Any = None, await_full_state: bool = True
     ) -> dict[tuple[str, str], str]:
-        ids = self._server.rooms[room_id].state_ids()
+        ids = dict(sorted(self._server.rooms[room_id].state_ids().items()))
         return ids if state_filter is None else state_filter.filter_state(ids)
 
     async def get_state_ids_for_event(self, event_id: str) -> dict[tuple[str, str], str]:
@@ -1267,6 +1267,19 @@ class RoomServer(FakeModuleApi):
         room.taken.append((event, before))
         for key, old in back.items():
             room.change(self._stored, key, old)
+        resolve(self._hs.event_rules.on_new_event(event.event_id))
+        return event
+
+    def in_vain(self, user_id: str, room_id: str, membership: str, **content: Any) -> FakeEvent:
+        """A change of their own membership that never holds: by what happened in the same
+        moment, they still are what they were."""
+        room = self.rooms[room_id]
+        event = self._event(room, MEMBER, user_id, {**content, "membership": membership}, user_id)
+        self._stored += 1
+        event.internal_metadata.stream_ordering = self._stored
+        event.received_ts = event.origin_server_ts
+        room.timeline.append(event)
+        self.stored_events[event.event_id] = event
         resolve(self._hs.event_rules.on_new_event(event.event_id))
         return event
 

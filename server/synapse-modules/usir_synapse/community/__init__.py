@@ -445,11 +445,16 @@ class Community:
 
     async def full_passes(self, pause: int = START_PAUSE) -> None:
         """A full pass of every local community, one after another: first those with
-        unfinished work (a pass stopped by a restart), the longest waiting first. After each
-        of the others it waits ``pause`` times as long as that one took."""
+        unfinished work (a pass stopped by a restart), the longest waiting first, unless that
+        is for other servers to go on with. After each of the others it waits ``pause`` times as
+        long as that one took."""
         started = self.ctx.clock_ms()
         self._last_full_pass_ms = started
-        pending = [s for s in await self.store.pending_spaces() if s in self.reconciler.spaces]
+        pending = [
+            space_id
+            for space_id in await self.store.pending_spaces()
+            if space_id in self.reconciler.spaces and not self.recovery.waits(space_id)
+        ]
         rest = sorted(self.reconciler.spaces - set(pending))
         slowest = paused = 0
         for number, space_id in enumerate([*pending, *rest]):

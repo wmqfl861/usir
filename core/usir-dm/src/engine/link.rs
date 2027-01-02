@@ -19,6 +19,8 @@ use std::time::Duration;
 
 use usir_types::Timestamp;
 
+use super::clock::moved;
+
 /// How long an offer may take, and how often there is one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinkConfig {
@@ -157,6 +159,14 @@ impl Link {
         if self.patience().is_some_and(|until| until <= now) {
             self.away = true;
         }
+    }
+
+    /// The user set the clock ahead by so many milliseconds, or back.
+    pub fn clock_was_set(&mut self, by: i64) {
+        if let Way::Attempt { since, .. } = &mut self.way {
+            *since = moved(*since, by);
+        }
+        self.tried = self.tried.map(|tried| moved(tried, by));
     }
 
     /// The attempt `number` begins, with an offer of this phone, and takes
@@ -336,6 +346,20 @@ mod tests {
             let turn = if first { 0 } else { 5 };
             assert_eq!(pauses, [30, 60, 120, 240, 480, 480, 480].map(|pause| pause + turn));
         }
+    }
+
+    /// By a hundred seconds here, back and ahead again.
+    #[test]
+    fn nothing_takes_longer_when_the_clock_is_set() {
+        let mut link = link(true);
+        link.offers(1, at(200));
+        link.clock_was_set(-100_000);
+        assert!(waits(&mut link, at(101)));
+        assert!(!waits(&mut link, at(102)));
+        link.over(at(110));
+        assert_eq!(link.next_offer(), Some(at(130)));
+        link.clock_was_set(100_000);
+        assert_eq!(link.next_offer(), Some(at(230)));
     }
 
     #[test]

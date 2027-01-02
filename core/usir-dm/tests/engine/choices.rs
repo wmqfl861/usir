@@ -215,6 +215,7 @@ fn an_exception_lasts_until_the_peer_has_the_message() {
     world.sync(&bob);
     bob.network.expire_messages(false);
     world.restart(&mut alice);
+    world.sync(&alice);
     world.pass(SECOND * 2);
     let progress = [Progress::NotReceived, ASKS];
     assert_eq!(world.progress(&alice, &chat), progress);

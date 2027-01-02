@@ -40,11 +40,16 @@
       "type": "boolean"
     },
     "sent_ts": {
-      "$ref": "../defs.schema.json#/$defs/ts_ms"
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "By the clock of the sender's phone."
+    },
+    "server_ts": {
+      "$ref": "../defs.schema.json#/$defs/ts_ms",
+      "description": "What time it was on the sender's own homeserver at sent_ts, as far as its last answer tells. Left out while the sender does not know. A receiver whose clock does not fit sent_ts judges the age of the message by this and by the time of its own homeserver."
     },
     "expires_ts": {
       "$ref": "../defs.schema.json#/$defs/ts_ms",
-      "description": "Receivers drop the message after this time."
+      "description": "Receivers drop the message after this time. By the clock of the sender's phone."
     }
   },
   "examples": [
@@ -55,8 +60,9 @@
       "sdp": "v=0...",
       "nonce": "3q2-796tvu_erb7v3q2-796tvu_erb7v3q2-796tvu8",
       "relay_only": false,
-      "sent_ts": 1797465601000,
-      "expires_ts": 1797465611000
+      "sent_ts": 1797462001000,
+      "server_ts": 1797465601000,
+      "expires_ts": 1797462011000
     }
   ]
 }

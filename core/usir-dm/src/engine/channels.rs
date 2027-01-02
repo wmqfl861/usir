@@ -29,6 +29,7 @@ use usir_types::{
     UsirError,
 };
 
+use super::clock::moved;
 use super::files::Carriers;
 use super::giving::Order;
 use super::link::Link;
@@ -147,6 +148,14 @@ impl Connection {
             resume: false,
             hides: false,
             relay_file_limit: None,
+        }
+    }
+
+    /// The user set the clock ahead by so many milliseconds, or back.
+    pub fn clock_was_set(&mut self, by: i64) {
+        self.link.clock_was_set(by);
+        if let Some(offer) = &mut self.offer {
+            offer.until = moved(offer.until, by);
         }
     }
 
@@ -651,16 +660,16 @@ impl Core {
                 self.set_watcher(id, None);
                 self.on_told(id, hello.policy);
                 if let Some(summary) = hello.summary {
-                    self.deliver(id, |line, now| line.on_summary(&summary, now));
+                    self.deliver(id, |line, now| line.on_summary(&summary, now.phone));
                 }
             }
-            Body::Summary(summary) => self.deliver(id, |line, now| line.on_summary(&summary, now)),
+            Body::Summary(summary) => self.deliver(id, |line, now| line.on_summary(&summary, now.phone)),
             Body::Msg(msg) => {
                 if let Ok(msg) = IncomingMsg::from_frame(&msg, &phone.device_id) {
                     self.receive(id, msg, path).await;
                 }
             }
-            Body::Ack(ack) => self.deliver(id, |line, now| line.on_ack(&ack, path, now)),
+            Body::Ack(ack) => self.deliver(id, |line, now| line.on_ack(&ack, path, now.on_server())),
             Body::Policy(policy) => self.on_told(id, Some(policy)),
             Body::Ping(ping) => self.send_frame(id, Body::Pong(frame::Pong { nonce: ping.nonce })),
             Body::Bye(_) => {

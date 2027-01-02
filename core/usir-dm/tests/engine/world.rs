@@ -30,7 +30,7 @@ use usir_dm::view::{self, ChatRow, ChatView};
 use usir_dm::{Engine, Runner};
 use usir_media::{Expected, Media, Parts};
 use usir_p2p::MatrixSignaling;
-use usir_testkit::clock::ManualClock;
+use usir_testkit::clock::{ManualClock, PhoneClock};
 use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient, LARGEST_FILE};
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, SeededRng};
@@ -47,7 +47,7 @@ use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session, SyncItem
 use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId, SignalBody, SignalingConfig};
 use usir_types::{
     Archive, Clock, Connectivity, ConversationId, CryptoGateway, DeviceKey, ErrorKind, EventId, MasterKey, MessageId,
-    NetworkState, Result, RoomId, ServerApi, Signaling, Timestamp, UserId,
+    NetworkState, Result, RoomId, ServerApi, ServerTime, Signaling, Timestamp, UserId,
 };
 
 use crate::network::{Disk, LoggedOut, Network, Replaced};
@@ -80,6 +80,8 @@ pub struct World {
     logged_out: LoggedOut,
     replaced: Replaced,
     phones: u64,
+    /// By how many minutes the clocks of new phones are ahead.
+    new_clocks: i64,
 }
 
 /// One phone. Its engine is gone while the app is closed.
@@ -95,6 +97,7 @@ pub struct Phone {
     rng: Arc<SeededRng>,
     /// Whether the account's server has a relay.
     relay: Arc<AtomicBool>,
+    clock: PhoneClock,
     /// What the app tells the engine when it opens: whether the account is
     /// suspended.
     pub suspended: bool,
@@ -246,6 +249,7 @@ impl World {
             logged_out: LoggedOut::default(),
             replaced: Replaced::default(),
             phones: 0,
+            new_clocks: 0,
         }
     }
 
@@ -417,17 +421,32 @@ impl World {
     /// run meanwhile.
     pub fn import(&mut self, phone: &mut Phone, rows: &[ArchiveRow], from: ImportSource) -> ModuleImported {
         self.close(phone);
-        let imported = self.import_to(&phone.disk, rows, from);
+        let imported = self.take_in(&phone.disk, &phone.clock, rows, from);
         self.open(phone);
         imported
     }
 
-    /// The rows of a backup come to `disk`, as usir-security does it: a few at
-    /// a time, those of the direct chats through the engine's own
-    /// [`BackupImport`], and the messages last.
+    /// The rows of a backup come to `disk`, the one of a phone that is not
+    /// there yet.
     pub fn import_to(&mut self, disk: &Arc<Disk>, rows: &[ArchiveRow], from: ImportSource) -> ModuleImported {
+        let clock = PhoneClock::new(Arc::new(self.clock.clone()));
+        self.take_in(disk, &clock, rows, from)
+    }
+
+    /// Does it as usir-security does: a few rows at a time, those of the
+    /// direct chats through the engine's own [`BackupImport`], and the
+    /// messages last.
+    fn take_in(
+        &mut self,
+        disk: &Arc<Disk>,
+        clock: &PhoneClock,
+        rows: &[ArchiveRow],
+        from: ImportSource,
+    ) -> ModuleImported {
         let archive: Arc<dyn Archive> = disk.clone();
-        let direct_chats = BackupImport::new(archive.clone(), Arc::new(self.clock.clone()));
+        let there = self.clock.clone();
+        let server_time: ServerTime = Arc::new(move || Some(there.now()));
+        let direct_chats = BackupImport::new(archive.clone(), Arc::new(clock.clone()), server_time);
         let rows = rows.to_vec();
         self.call(async move {
             let mut imported = ModuleImported::default();
@@ -485,8 +504,9 @@ impl World {
         self.phones += 1;
         let session = client.session().unwrap();
         let rng = Arc::new(SeededRng::new(self.phones));
-        let clock = Arc::new(self.clock.clone());
-        let identity = FakeIdentity::new(&self.identities, client.clone(), clock, rng.clone());
+        let clock = PhoneClock::new(Arc::new(self.clock.clone()));
+        clock.set_ahead(self.new_clocks);
+        let identity = FakeIdentity::new(&self.identities, client.clone(), Arc::new(clock.clone()), rng.clone());
         let identity = Arc::new(identity);
         if record_key == RecordKey::Here {
             // As the app does right after it set up the recovery or used it.
@@ -494,6 +514,9 @@ impl World {
             self.call(async move { provider.set_up_record_key(Some(&secret)).await.unwrap() });
         }
         let modules = Arc::new(self.modules.api(Some(&session.access_token)));
+        // The app asks its server about itself, and hears what time it is.
+        let server = modules.clone();
+        self.call(async move { server.server_info().await.unwrap() });
         let (logged_out, replaced) = (self.logged_out.clone(), self.replaced.clone());
         let server = self.server.clone();
         let network = Network::new(server, client.clone(), identity.clone(), modules, logged_out, replaced);
@@ -509,6 +532,7 @@ impl World {
             lifecycle: Arc::new(ManualLifecycle::new(LifecycleState::Background)),
             rng,
             relay: Arc::new(AtomicBool::new(true)),
+            clock,
             suspended: false,
             refusals: Arc::default(),
             app: None,
@@ -559,9 +583,11 @@ impl World {
     /// The app has its engine, which does not run before
     /// [`Self::run_app`].
     pub fn prepare_app(&mut self, phone: &mut Phone) -> Runner {
-        let clock = Arc::new(self.clock.clone());
-        let config = SignalingConfig::default();
-        let signaling = Arc::new(MatrixSignaling::new(phone.network.clone(), clock.clone(), config));
+        let clock = Arc::new(phone.clock.clone());
+        let server = phone.network.clone();
+        let server_time: ServerTime = Arc::new(move || server.server_time());
+        let signaling = MatrixSignaling::new(phone.network.clone(), clock.clone(), SignalingConfig::default());
+        let signaling = Arc::new(signaling.with_server_time(server_time.clone()));
         let parts = Parts {
             matrix: phone.network.clone(),
             server: phone.network.clone(),
@@ -579,6 +605,7 @@ impl World {
             uploads: Arc::new(media.clone()),
             downloads: Arc::new(media.clone()),
             clock: clock.clone(),
+            server_time,
             rng: phone.rng.clone(),
             connectivity: phone.connectivity.clone(),
             lifecycle: phone.lifecycle.clone(),
@@ -785,6 +812,18 @@ impl World {
         }
         self.clock.set(end);
         self.run();
+    }
+
+    /// The user sets the clock of the phone to so many minutes ahead of the
+    /// right time, or behind it.
+    pub fn set_clock(&mut self, phone: &Phone, minutes_ahead: i64) {
+        phone.clock.set_ahead(minutes_ahead);
+        self.run();
+    }
+
+    /// The same for the clocks of the phones that come after this.
+    pub fn set_new_clocks(&mut self, minutes_ahead: i64) {
+        self.new_clocks = minutes_ahead;
     }
 
     /// The phone loses the network, or has it again.
@@ -1266,12 +1305,13 @@ impl World {
     }
 
     /// The records of the engine in the archive of `phone` under `prefix`,
-    /// but for the two about the phone itself.
+    /// but for those about the phone itself.
     pub fn kept(&mut self, phone: &Phone, prefix: &str) -> Vec<String> {
         let (disk, prefix) = (phone.disk.clone(), prefix.to_owned());
         let records = self.call(async move { disk.records("dm", &prefix).await.unwrap() });
         let keys = records.into_iter().map(|(key, _)| key);
-        keys.filter(|key| key != "device" && key != "record_key").collect()
+        let of_phone = ["device", "record_key", "clock_lead"];
+        keys.filter(|key| !of_phone.contains(&&**key)).collect()
     }
 
     /// The one of them under `key`.

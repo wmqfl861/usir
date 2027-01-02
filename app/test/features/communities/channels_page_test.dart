@@ -119,6 +119,15 @@ void main() {
     }
   }
 
+  /// That a message did not go, or that nobody knows, because of [code].
+  SendState failed(String code) => SendState.failed(
+    error: UsirError(
+      kind: ErrorKind.conflict,
+      code: code,
+      message: 'mock error for tests',
+    ),
+  );
+
   /// Finds the message of the channel [channel].
   Finder messageIn(String channel) => find.text('在 $channel 里');
 
@@ -166,6 +175,37 @@ void main() {
       ),
     ),
     page: () => const CommunityPage(communityId: hiking),
+  );
+
+  // An answer of the server got lost, and the user was muted meanwhile.
+  pageGolden(
+    'channels_not_sent',
+    core: () {
+      final now = communities();
+      final messages = [
+        talk.incoming('meet', '周六早上八点，老地方见。', sender: talk.ada),
+        talk.outgoing(
+          'unsure',
+          '我晚到十分钟，你们先走。',
+          sending: const SendState.failed(error: talk.unsure),
+        ),
+        talk.outgoing(
+          'refused',
+          '',
+          content: const MessageContent.file(
+            file: AttachmentInfo(
+              name: '保险单.pdf',
+              state: AttachmentState.local(),
+            ),
+          ),
+          sending: failed('USIR_MEDIA_NOT_ALLOWED'),
+        ),
+      ];
+      messages.forEach(now.inside.channels['general']!.receive);
+      return signedIn(now);
+    },
+    page: () => const CommunityPage(communityId: hiking),
+    act: settle,
   );
 
   pageGolden(
@@ -607,22 +647,24 @@ void main() {
   });
 
   testWidgets('says why a message of the user did not go', (tester) async {
-    final now = communities();
-    const unsure = 'USIR_CHANNEL_MAY_BE_SENT';
-    const refused = ['M_FORBIDDEN', 'USIR_MATRIX_OUTSIDE_COMMUNITY'];
-    for (final code in [unsure, ...refused]) {
-      final error = UsirError(
-        kind: ErrorKind.conflict,
-        code: code,
-        message: 'mock error for tests',
-      );
+    for (final (code, state, why, button) in [
+      (talk.unsure.code, '可能已发出', '别人可能会看到两条', '再发一次'),
+      for (final refused in [
+        'M_FORBIDDEN',
+        'USIR_MATRIX_OUTSIDE_COMMUNITY',
+        'USIR_MEDIA_NOT_ALLOWED',
+      ])
+        (refused, '发送失败', '可能已经不在这个社群里', '重试'),
+    ]) {
+      final now = communities();
       now.inside.channels['general']!.receive(
-        talk.outgoing(code, code, sending: SendState.failed(error: error)),
+        talk.outgoing('own', '在路上了', sending: failed(code)),
       );
+      await pumpPage(tester, signedIn(now), page);
+      expect(find.text(state), findsOneWidget, reason: code);
+      expect(find.textContaining(why), findsOneWidget, reason: code);
+      expect(find.text(button), findsOneWidget, reason: code);
     }
-    await pumpPage(tester, signedIn(now), page);
-    expect(find.textContaining('别人可能会看到两条'), findsOneWidget);
-    expect(find.textContaining('可能已经不在这个社群里'), findsNWidgets(2));
   });
 
   testWidgets('says that a message of the user is still there', (tester) async {

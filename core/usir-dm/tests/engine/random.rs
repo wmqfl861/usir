@@ -162,6 +162,9 @@ enum Op {
     Sync(usize),
     SyncAll,
     Pass(Duration),
+    /// The user sets the clock of the phone to so many minutes ahead of the
+    /// right time, or behind it.
+    SetClock(usize, i64),
     Restart(usize),
     SetOnline(usize, bool),
     ChangeNetwork(usize),
@@ -393,6 +396,12 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
                 .prop_map(|secs| Op::Pass(Duration::from_secs(secs)))
                 .boxed(),
         ),
+        (
+            3,
+            (phone(), minutes_ahead())
+                .prop_map(|(i, minutes)| Op::SetClock(i, minutes))
+                .boxed(),
+        ),
         (3, phone().prop_map(Op::Restart).boxed()),
         (
             3,
@@ -453,6 +462,12 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         ops.push((3, pair().prop_map(|(i, j)| Op::Confirm(i, j)).boxed()));
     }
     Union::new_weighted(ops)
+}
+
+/// How far off the clock of a phone is: little, by a wrong time zone, or by
+/// days.
+fn minutes_ahead() -> impl Strategy<Value = i64> {
+    prop_oneof![2 => Just(0), 2 => -10..10i64, 2 => (-12..12i64).prop_map(|hours| hours * 60), 1 => -5_000..5_000i64]
 }
 
 /// How long a frame is on its way.
@@ -558,6 +573,7 @@ fn talk_and_moves() -> impl Strategy<Value = Op> {
         8 => phone().prop_map(Op::Sync),
         3 => Just(Op::SyncAll),
         3 => (1..7_200u64).prop_map(|secs| Op::Pass(Duration::from_secs(secs))),
+        2 => (phone(), minutes_ahead()).prop_map(|(i, minutes)| Op::SetClock(i, minutes)),
         2 => phone().prop_map(Op::Restart),
         4 => (phone(), any::<bool>()).prop_map(|(i, online)| Op::SetOnline(i, online)),
         2 => (phone(), any::<bool>()).prop_map(|(i, hold)| Op::HoldKeys(i, hold)),
@@ -1006,6 +1022,12 @@ impl Run {
             }
             Op::SyncAll => self.sync_all(),
             Op::Pass(duration) => self.world.pass(duration),
+            Op::SetClock(i, minutes) => {
+                self.world.set_clock(&self.phones[i], minutes);
+                // Back from the settings, the user does something in the app.
+                let me = self.user(i);
+                self.call(i, async move |engine| engine.unblock(me).await);
+            }
             Op::Restart(i) => self.restart(i),
             Op::SetOnline(i, online) => self.world.set_online(&self.phones[i], online),
             Op::ChangeNetwork(i) => self.world.change_network(&self.phones[i]),

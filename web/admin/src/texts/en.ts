@@ -267,6 +267,12 @@ export const ACCOUNT_TIERS = {
  * why (told.tsx). */
 export const TOLD_TEXT = {
   noReason: "Do not say",
+  /** Buttons with the two languages follow (letters.ts). */
+  ready: "Words to begin with:",
+  fillIn: "What is in brackets still has to be replaced or deleted before you can go on.",
+  /** Instead of those, when the reason is harm to minors. */
+  onlyReason:
+    "The reason is enough here: do not write which messages it is about, nor whom you reported it to.",
   account: {
     reason: "Tell the owner which rule the account broke",
     message: "To the owner, who reads it in the app (up to 1000 characters)",
@@ -299,6 +305,22 @@ export const TOLD_TEXT = {
     words: (words: string) => `To the owner: ${words}`,
     nothing: "The owner is not told why the community was taken off.",
   },
+} as const;
+
+/**
+ * A few words to begin with for whomever an operator tells why (letters.ts). The app shows the
+ * reason, the day and how to appeal by itself, so what is left to say is what it is about and
+ * what can be done: that is in brackets, for the operator to fill in.
+ */
+export const LETTERS = {
+  account:
+    "Your account is suspended because of something that you sent: [what it was and roughly when; if it was in a private chat, do not say with whom]. [What has to happen for it to be restored; or: If it happens again, it will be deactivated.]",
+  community:
+    "The community is being closed because of what is in it: [what it is, in which channel, and roughly when it was sent]. [If the closing can be taken back, say what has to change; if not, remind the members to export their chats in time.]",
+  message:
+    "This message was deleted because [what in it breaks the rules]. [If it can be sent again once something is changed, say what.]",
+  listing:
+    "The community was taken off the directory because of [what in its name, description, picture or channels]. [If it can come back once something is changed, say what, and how to tell us that it is done.]",
 } as const;
 
 export const COMMUNITY_TEXT = {
@@ -1211,6 +1233,9 @@ export const COMMON_TEXT = {
   aside: (text: string) => ` (${text})`,
   guide: (section: string) => `“${section}” in the guide to running a server`,
   loading: "Loading…",
+  broken: "Something went wrong on this page, so it can't be shown. The other pages still work.",
+  drawAgain: "Open it once more",
+  noDate: "(a time that can't be right)",
   empty: "None.",
   more: "Load more",
   all: "All",
@@ -1363,18 +1388,80 @@ export const STATUS_LABELS = {
 };
 
 /** client-governance.yaml ReportReason; unknown values show as other. */
+/** As the app offers them to whoever reports, and as the rules of use on the website begin. */
 export const REASON_LABELS = {
-  spam: "Spam",
+  spam: "Spam or advertising",
   scam: "Fraud",
-  harassment: "Harassment",
-  hate: "Hatred",
-  violence: "Violence",
+  harassment: "Harassment or insults",
+  hate: "Hatred or discrimination",
+  violence: "Violence or threats",
   sexual: "Sexual content",
   minors: "Harm to minors",
-  illegal: "Illegal content",
+  illegal: "Something else that is illegal",
   impersonation: "Posing as somebody else",
   other: "Something else",
 };
+
+/** What to look at first and what to do, by the reason of a report (advice.tsx). */
+export const ADVICE_TEXT = {
+  summary: (reason: string) => `“${reason}”: what to look at, what to do`,
+  look: "Look at",
+  act: "What to do",
+  communityElsewhere: (server: string) =>
+    `This community was created on ${server}, and only the operator there can close it or delete messages in it. You can block it on the page “${PAGE_TITLES.communities}” and quarantine files from it on the page “${PAGE_TITLES.media}”. If an account of yours sent the messages, you can suspend it as well.`,
+  accountElsewhere: (server: string) =>
+    `This account is on ${server}, and only the operator there can suspend it. What you can do is block the whole server on the page “${PAGE_TITLES.servers}”. The reporter can block the other person.`,
+  privateChat:
+    "You cannot delete messages in a private chat. If it is not bad enough to suspend the account, you can leave it alone: the reporter can block the other person.",
+  unconfirmed:
+    "None of the evidence is “Confirmed” by your server, so take it as a lead, and do not act on it alone.",
+  /** In place of what to do, about a community in the directory. */
+  listing: `If it is true, take the community off the directory, and say why and what has to change for it to come back. If it was created on this server, see whether the page “${PAGE_TITLES.reports}” has the same report, and deal with the account and the community there.`,
+  minorsListing:
+    "Once this is confirmed, take the community off at once. Tell the owner only the reason, not which messages it is about, nor whom you reported it to.",
+  reasons: {
+    spam: {
+      look: "Whether the same thing went to many people, or to a channel again and again, and whether it was reported before.",
+      act: "If it is the first time and not much, it is enough to delete the messages and say why. Suspend an account that is only there to advertise, or that goes on after that.",
+    },
+    scam: {
+      look: "Whether it asks for money, codes or keys, and whether there are false links, investments, prizes or jobs.",
+      act: `Once it is confirmed, suspend the account and do not wait for a second time: others may be falling for it right now. Close a community that is all about it. Quarantine files such as payment codes and installers on the page “${PAGE_TITLES.media}”.`,
+    },
+    harassment: {
+      look: "Whether it went on after the other person did not want it any more, whether there are threats, and whether it gives away somebody's address, phone number or papers. There are only a few messages here, so you may not see the whole of a quarrel.",
+      act: "If a message gives away somebody's address or phone number, delete it first. Suspend an account that keeps pursuing somebody or gets others to join in. A single quarrel can be left alone.",
+    },
+    hate: {
+      look: "Whether it is about people because of their ethnicity, nationality, religion, gender, sexual orientation or a disability, and whether it is their own view or a quote that they object to.",
+      act: "Delete the messages and say why. Suspend an account that goes on with it or stirs up others. Close a community that is all about it.",
+    },
+    violence: {
+      look: "Whether it names a person, a time or a place.",
+      act: "If somebody's life or safety is in danger, call the police first. Once it is confirmed, suspend an account that threatens to hurt somebody or calls for violence. Somebody who speaks of hurting themselves breaks no rule. Do not suspend them: that would cut them off from help. If you can tell where they are and it is urgent, call the emergency services or the police there.",
+    },
+    sexual: {
+      look: `Whether anybody in it may be a minor. If there is any chance of that, deal with it as “${REASON_LABELS.minors}”.`,
+      act: "Intimate pictures and videos that are shared without consent, generated ones too: quarantine the file, delete the message and suspend the account at once. For anything else, go by your own rules; often it is enough to delete the message.",
+    },
+    minors: {
+      look: "Look only until you can tell. Do not download it, take a screenshot of it or show it to anybody: in many places, that is a crime in itself.",
+      act: "Once it is confirmed, quarantine the file and suspend the account at once. If it is a community, close it and take it off the directory. Do not delete the file yet, because it is evidence. Tell them only the reason, not which messages it is about, nor whom you reported it to. In many places, the law obliges operators to report this to the police or to a special body. Once a report is resolved, the evidence is only kept for some time (the setting governance.report_retention_days), so resolve it when the case is over.",
+    },
+    illegal: {
+      look: "Trading in drugs, guns, forged papers or personal data is mostly plain to see. With copyright or libel, the evidence does not show who is right.",
+      act: "If it is plain, suspend the account, and close a community that is there for it. Somebody who says that their copyright was infringed should write to you, as the author or for them, and name the work. If you are not sure, quarantine the file first and ask a lawyer: a file can be released again, but a deleted one does not come back.",
+    },
+    impersonation: {
+      look: "Whose name, picture or description it looks like, and whether it says that it is a joke or made by fans.",
+      act: `If it poses as a friend or an operator to get money or codes, deal with it as “${REASON_LABELS.scam}”. Otherwise suspend the account and say why. A suspended account cannot change its name or picture, so if they agree to change it, restore the account first and look again after a few days.`,
+    },
+    other: {
+      look: "What the reporter wrote, and what the evidence shows of it.",
+      act: `If it spreads malware, quarantine the file and suspend the account. If your rules do not forbid it, choose “${OUTCOME_LABELS.no_action}”.`,
+    },
+  },
+} as const;
 
 export const EVIDENCE_LABELS = {
   verified: "Confirmed",

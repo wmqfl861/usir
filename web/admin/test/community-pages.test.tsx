@@ -477,6 +477,15 @@ describe("the blocked communities", () => {
     expect(asked(server)).toEqual([BLOCKED, CLOSING, LISTED]);
   });
 
+  it("offer no delisting of what the directory cannot have", async () => {
+    const server = new FakeServer();
+    listing(server, [blocked(), blocked({ space_id: "!old:hs2.usir.test", name: "旧的" })]);
+    show(server, { hasDirectory: true });
+    await page.shows("旧的");
+    expect(page.buttons(listed()[0])).toContain(T.delistToo);
+    expect(page.buttons(listed()[1])).not.toContain(T.delistToo);
+  });
+
   it("are delisted in the directory with a note, on the official server", async () => {
     const server = new FakeServer();
     listing(server, [

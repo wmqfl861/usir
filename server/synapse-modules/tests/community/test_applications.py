@@ -22,6 +22,8 @@ from wp2_fakes import SERVICE, Server, start_server
 
 from usir_synapse.common.testing import FakePolicy, resolve
 from usir_synapse.community import events as ev
+from usir_synapse.community.applications import AGAIN_MS
+from usir_synapse.community.plan import MEMBER
 
 OWNER = "@owner:hs1.usir.test"
 RITA = "@rita:hs2.usir.test"
@@ -59,6 +61,13 @@ def kick(server: Server, sender: str, target: str, space_id: str, **content: Any
     event = resolve(server.api.update_room_membership(sender, target, space_id, "kick", content))
     server.settle()
     return str(event.event_id)
+
+
+def dissolve(server: Server, space_id: str) -> None:
+    content = {"v": 1, "dissolved_ts": server.api.clock.now_ms}
+    place = {"room_id": space_id, "type": ev.DISSOLVED, "state_key": ""}
+    event = {**place, "sender": OWNER, "content": content}
+    resolve(server.api.create_and_send_event_into_room(event))
 
 
 def test_a_refused_applicant_of_another_server_hears_it_with_the_reason() -> None:
@@ -181,17 +190,7 @@ def test_waiting_applicants_hear_of_the_dissolution() -> None:
     server.api.remote(member, member, space_id, "join")
     server.api.remote(RITA, RITA, space_id, "knock", reason="答案")
     server.settle()
-    resolve(
-        server.api.create_and_send_event_into_room(
-            {
-                "type": ev.DISSOLVED,
-                "room_id": space_id,
-                "sender": OWNER,
-                "state_key": "",
-                "content": {"v": 1, "dissolved_ts": server.api.clock.now_ms},
-            }
-        )
-    )
+    dissolve(server, space_id)
     server.settle()
     assert server.api.room(space_id).members() == {SERVICE}
     removal = next(
@@ -215,6 +214,82 @@ def test_waiting_applicants_hear_of_the_dissolution() -> None:
             },
         )
     ]
+
+
+def test_who_applies_just_as_they_are_banned_hears_of_the_ban() -> None:
+    server = start_server()
+    space_id = community(server)
+    resolve(server.api.update_room_membership(OWNER, RITA, space_id, "ban", {"reason": "广告"}))
+    ban = server.api.room(space_id).state[(MEMBER, RITA)]
+    server.api.in_vain(RITA, space_id, "knock", reason="答案")
+    server.api.advance(AGAIN_MS - 1)
+    assert sent(server) == []
+    server.settle()
+    assert sent(server) == [
+        (
+            RITA,
+            {
+                "v": 1,
+                "community": {"server_name": "hs1.usir.test", "space_id": space_id},
+                "outcome": "banned",
+                "event_id": ban.event_id,
+                "ts": ban.origin_server_ts,
+                "reason": "广告",
+            },
+        )
+    ]
+
+
+def test_who_applies_just_as_no_more_applications_are_taken_can_try_again() -> None:
+    """Nothing ended the application, so the message names the application itself."""
+    server = start_server()
+    space_id = community(server)
+    first = server.api.in_vain(RITA, space_id, "knock", reason="答案")
+    server.settle()
+    server.api.remote(RITA, RITA, space_id, "knock")
+    server.api.remote(RITA, RITA, space_id, "leave", reason="算了")
+    second = server.api.in_vain(RITA, space_id, "knock")
+    server.settle()
+    assert sent(server) == [
+        (
+            RITA,
+            {
+                "v": 1,
+                "community": {"server_name": "hs1.usir.test", "space_id": space_id},
+                "outcome": "refused",
+                "event_id": knock.event_id,
+                "ts": knock.origin_server_ts,
+            },
+        )
+        for knock in (first, second)
+    ]
+
+
+def test_who_applies_just_as_the_community_is_dissolved_hears_of_that() -> None:
+    server = start_server()
+    space_id = community(server)
+    dissolve(server, space_id)
+    knock = server.api.in_vain(RITA, space_id, "knock")
+    server.settle()
+    [(told, message)] = sent(server)
+    assert (told, message["outcome"]) == (RITA, "dissolved")
+    assert (message["event_id"], message["ts"]) == (knock.event_id, knock.origin_server_ts)
+
+
+def test_who_is_let_in_or_takes_it_back_at_once_hears_nothing() -> None:
+    server = start_server()
+    space_id = community(server)
+    server.api.remote(RITA, RITA, space_id, "knock")
+    server.api.remote(RITA, RITA, space_id, "leave")
+    server.settle()
+    server.api.remote(RITA, RITA, space_id, "knock")
+    resolve(server.api.update_room_membership(OWNER, RITA, space_id, "invite"))
+    server.api.in_vain(RITA, space_id, "knock")  # and is invited just then
+    server.settle()
+    server.api.remote(RITA, RITA, space_id, "join")
+    server.api.in_vain(RITA, space_id, "knock")
+    server.settle()
+    assert sent(server) == []
 
 
 def test_servers_this_one_does_not_deal_with_are_not_told() -> None:

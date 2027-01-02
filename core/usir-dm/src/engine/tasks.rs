@@ -12,6 +12,7 @@ use futures::future::BoxFuture;
 use usir_types::matrix::TimelineGap;
 use usir_types::{ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError};
 
+use super::clock::moved;
 use super::jobs::{Finding, Outcome};
 use super::stopper::Stopper;
 
@@ -406,6 +407,16 @@ impl Tasks {
         self.waiting().map(|(_, entry)| entry.due).min()
     }
 
+    /// The user set the clock ahead by so many milliseconds, or back. The
+    /// tasks are due as soon as before.
+    pub fn clock_was_set(&mut self, by: i64) {
+        for entry in self.entries.values_mut() {
+            entry.due = moved(entry.due, by);
+            entry.not_before = moved(entry.not_before, by);
+            entry.again = entry.again.map(|again| moved(again, by));
+        }
+    }
+
     /// The network is back: what failed for want of it is due now.
     pub fn back_online(&mut self, now: Timestamp) {
         for entry in self.entries.values_mut() {
@@ -487,6 +498,27 @@ mod tests {
         assert_eq!(tasks.next_due(), Some(at(3_600)), "whoever asks for it meanwhile");
         tasks.schedule(leave(1), at(1));
         assert_eq!(tasks.next_due(), Some(at(1)));
+    }
+
+    /// By a thousand seconds here, back and ahead again.
+    #[test]
+    fn what_is_due_moves_along_when_the_clock_is_set() {
+        let mut tasks = Tasks::default();
+        tasks.schedule(leave(0), at(0));
+        let run = start(&mut tasks, at(0));
+        let limited = UsirError::new(ErrorKind::RateLimited, "M_LIMIT_EXCEEDED", "429").with_retry_after_ms(60_000);
+        tasks.failed(&run, &limited, at(0));
+        tasks.clock_was_set(-1_000_000);
+        assert_eq!(tasks.next_due(), Some(at(60 - 1_000)));
+        tasks.schedule(leave(0), at(-1_000));
+        assert_eq!(tasks.next_due(), Some(at(60 - 1_000)), "the server asked for that");
+
+        // Somebody asks for it again while it runs.
+        let run = start(&mut tasks, at(60 - 1_000));
+        tasks.schedule(leave(0), at(90 - 1_000));
+        tasks.clock_was_set(1_000_000);
+        assert!(tasks.done(&run));
+        assert_eq!(tasks.next_due(), Some(at(90)));
     }
 
     #[test]

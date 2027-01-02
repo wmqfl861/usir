@@ -115,6 +115,11 @@
 //!   not let the account in, or gives no answer for a day. One with an account
 //!   of the same server is over at once, and so is a request that the peer has
 //!   not answered: the user has to ask again.
+//! - The clock of the phone may be wrong, and the user may set it at any time.
+//!   Once it is a minute ahead of the server's, messages bear the time of the
+//!   server, and the chats in the list go by that too. What the server still
+//!   has goes by its clock alone. What waits for later comes when it would
+//!   have come, whatever the user does to the clock meanwhile.
 //! - Messages go over a channel between the two phones when there is one,
 //!   direct or through relays, and through relays only when one side hides
 //!   its address; without a relay of its own server a phone has none then.
@@ -181,6 +186,7 @@
 
 mod calls;
 mod channels;
+mod clock;
 mod fetching;
 mod files;
 mod found;
@@ -228,8 +234,8 @@ use usir_types::signaling::IncomingSignal;
 use usir_types::transport::Connector;
 use usir_types::{
     AppLifecycle, Archive, Clock, CommunityRef, Connectivity, ConversationId, Downloads, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, RoomId, RoomKeyId, Signaling, Timestamp, Uploads,
-    UserId, UsirError,
+    MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, RoomId, RoomKeyId, ServerTime, Signaling,
+    Timestamp, Uploads, UserId, UsirError,
 };
 
 #[cfg(doc)]
@@ -287,6 +293,9 @@ pub struct Deps {
     pub downloads: Arc<dyn Downloads>,
     /// Time.
     pub clock: Arc<dyn Clock>,
+    /// The time on the account's server. The messages go by it too: the user
+    /// can have set the clock of the phone wrong.
+    pub server_time: ServerTime,
     /// Random numbers.
     pub rng: Arc<dyn Rng>,
     /// The state of the network.
@@ -949,7 +958,9 @@ impl Runner {
             self.core.settle().await;
             self.jobs.extend(self.core.start_jobs().await);
             self.channels.extend(self.core.channel_steps());
-            match self.next_of_concern().await {
+            let input = self.next_of_concern().await;
+            self.core.mind_the_clock();
+            match input {
                 Input::Settings => self.core.settings_due = true,
                 Input::Command(command) => self.core.on_command(command).await,
                 Input::Done(done) => self.core.on_done(done).await,
