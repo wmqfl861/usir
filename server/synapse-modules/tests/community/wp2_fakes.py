@@ -20,8 +20,10 @@ from __future__ import annotations
 import contextlib
 import copy
 import heapq
+import itertools
 import json
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -39,9 +41,13 @@ from synapse.api.errors import (
     NotFoundError,
     RequestSendFailed,
 )
+from synapse.events.snapshot import UnpersistedEventContext
+from synapse.handlers.worker_lock import NEW_EVENT_DURING_PURGE_LOCK_NAME
 from synapse.http.client import BodyExceededMaxSize, read_body_with_max_size
+from synapse.module_api import NOT_SPAM
 from synapse.module_api.errors import Codes, SynapseError
 from synapse.types import RoomStreamToken
+from synapse.util.async_helpers import Linearizer
 from synapse.util.clock import Clock
 from synapse.util.retryutils import NotRetryingDestination
 from twisted.internet import defer, task
@@ -133,6 +139,8 @@ class FakeEvent:
     #: When this server got it (``FakeRoom.arrivals``); below zero for what it fetched
     #: later from the past of the room, the last such event first.
     received_ts: int = 0
+    #: The state before it, where it is made to be stored with others (``write_together``).
+    goes_by: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def get_state_key(self) -> str | None:
         return self.state_key
@@ -325,14 +333,27 @@ class FakeRoom:
         return int(pl.get(name, default))
 
 
+class FakeLimiter:
+    """Synapse's count of those who came into each room, for which others have to wait."""
+
+    def __init__(self) -> None:
+        self.counts: Counter[str] = Counter()
+
+    def record_action(self, requester: Any, key: str, n_actions: int = 1) -> None:
+        self.counts[key] += n_actions
+
+
 class FakeMemberHandler:
     """Synapse's ``RoomMemberHandler.update_membership``, which ``ModuleRooms`` calls
     instead of ``ModuleApi.update_room_membership`` to skip the rate limits."""
 
-    def __init__(self, server: RoomServer) -> None:
+    def __init__(self, server: RoomServer, clock: Clock) -> None:
         self._server = server
         #: The ``ratelimit`` argument of every call.
         self.ratelimits: list[bool] = []
+        #: Held while ``community.together`` changes many memberships of a room at once.
+        self.member_linearizer = Linearizer(name="member", clock=clock)
+        self._join_rate_per_room_limiter = FakeLimiter()
         # ``community.restricted_joins`` and ``community.new_names`` replace them, see
         # ``FakeHomeServer``.
         self._should_perform_remote_join: Any = None
@@ -351,15 +372,27 @@ class FakeMemberHandler:
     ) -> tuple[str, int]:
         self.ratelimits.append(ratelimit)
         user_id = requester.user.to_string()
+        if action == "join":
+            store = self._server._hs.datastores.main
+            checks = self._server._hs.get_module_api_callbacks().spam_checker
+            if user_id in store.suspended:
+                raise SynapseError(403, "the account is suspended", Codes.USER_ACCOUNT_SUSPENDED)
+            if room_id in store.blocked:
+                raise SynapseError(403, "This room has been blocked on this server")
+            if await checks.user_may_join_room(user_id, room_id, is_invited=False) != NOT_SPAM:
+                raise SynapseError(403, "Not allowed to join this room", Codes.FORBIDDEN)
         event = await self._server.update_room_membership(
             user_id, target.to_string(), room_id, action, content, remote_room_hosts
         )
+        if action == "join":
+            self._join_rate_per_room_limiter.record_action(None, room_id)
         return event.event_id, 0
 
 
 class FakeEventCreationHandler:
     """Synapse's ``EventCreationHandler``, with which ``community.merges`` writes events that
-    follow others than the latest, and ``common.lost_rooms`` one that follows them all."""
+    follow others than the latest, ``common.lost_rooms`` one that follows them all, and
+    ``community.together`` many at once."""
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
@@ -372,10 +405,19 @@ class FakeEventCreationHandler:
         event_dict: dict[str, Any],
         prev_event_ids: list[str] | None = None,
         auth_event_ids: list[str] | None = None,
+        depth: int | None = None,
+        state_map: dict[tuple[str, str], str] | None = None,
+        for_batch: bool = False,
     ) -> tuple[FakeEvent, Any]:
-        assert requester.user.to_string() == event_dict["sender"]
         if self.meanwhile:
             self.meanwhile.pop(0)()
+        if for_batch:
+            assert prev_event_ids is not None and state_map is not None
+            # Synapse makes text of this for every event.
+            assert len(repr(state_map)) < 100
+            made = self._server.one_of_several(event_dict, prev_event_ids, depth, state_map)
+            return made, UnpersistedEventContext(None, 1, None, {}, None, None, False, state_map)
+        assert requester.user.to_string() == event_dict["sender"]
         event = self._server.made_after(event_dict, prev_event_ids, auth_event_ids)
 
         async def persist(made: FakeEvent) -> FakeEvent:
@@ -390,9 +432,12 @@ class FakeEventCreationHandler:
         ratelimit: bool = True,
         ignore_shadow_ban: bool = False,
     ) -> FakeEvent:
-        assert not ratelimit and ignore_shadow_ban
-        [(event, context)] = events_and_context
-        assert context is event
+        assert not ratelimit
+        event, context = events_and_context[0]
+        if context is not event:
+            self._server.write_together([event for event, _ in events_and_context])
+            return event
+        assert len(events_and_context) == 1 and ignore_shadow_ban
         return self._server.write_after(event)
 
     async def _send_dummy_event_after_room_join(self, room_id: str) -> None:
@@ -475,7 +520,7 @@ class FakeFederationHandler:
 
 
 class FakeStateController:
-    """Synapse's ``StateStorageController.get_current_hosts_in_room``."""
+    """Synapse's ``StateStorageController``. The group of an event is its place."""
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
@@ -488,9 +533,30 @@ class FakeStateController:
         ids = dict(sorted(self._server.rooms[room_id].state_ids().items()))
         return ids if state_filter is None else state_filter.filter_state(ids)
 
+    async def get_current_state(
+        self, room_id: str, state_filter: Any
+    ) -> dict[tuple[str, str], FakeEvent]:
+        ids = await self.get_current_state_ids(room_id, state_filter)
+        return {key: self._server.stored_events[event_id] for key, event_id in ids.items()}
+
     async def get_state_ids_for_event(self, event_id: str) -> dict[tuple[str, str], str]:
         event = self._server.stored_events[event_id]
         return self._server.rooms[event.room_id].state_ids(event)
+
+    async def get_state_group_for_events(self, event_ids: list[str]) -> dict[str, int]:
+        events = [self._server.stored_events[event_id] for event_id in event_ids]
+        return {e.event_id: e.internal_metadata.stream_ordering or 0 for e in events}
+
+    async def get_state_ids_for_group(self, group: int) -> dict[tuple[str, str], str]:
+        events = self._server.stored_events.values()
+        [event] = [e for e in events if e.internal_metadata.stream_ordering == group]
+        return await self.get_state_ids_for_event(event.event_id)
+
+    async def store_state_deltas_for_batched(
+        self, events_and_context: list[tuple[FakeEvent, Any]], room_id: str, prev_group: int
+    ) -> list[tuple[FakeEvent, Any]]:
+        """Synapse has this in a store of its own (``get_datastores().state``)."""
+        return events_and_context
 
     async def get_current_hosts_in_room(self, room_id: str) -> set[str]:
         return {user.split(":", 1)[1] for user in self._server.rooms[room_id].members()}
@@ -516,6 +582,9 @@ class FakeStore:
         self.devices_known: set[str] = set()
         #: The events that were taken out of memory, to be read again, in order.
         self.forgotten: list[str] = []
+        #: Accounts and rooms with which nobody here may join a room.
+        self.suspended: set[str] = set()
+        self.blocked: set[str] = set()
         self.paginate_room_events_by_topological_ordering: Any = None
         self._purge_history_txn: Any = None
 
@@ -541,6 +610,9 @@ class FakeStore:
 
     async def is_partial_state_room(self, room_id: str) -> bool:
         return False
+
+    async def is_room_blocked(self, room_id: str) -> bool:
+        return room_id in self.blocked
 
     def _memberships(self, room_id: str) -> dict[str, list[FakeEvent]]:
         """What became of the users of this server in a room, the latest last."""
@@ -681,7 +753,17 @@ class FakeStore:
             changes.clear()
             return deleted
 
-        return SimpleNamespace(runInteraction=run, simple_delete=simple_delete)
+        async def simple_select_many_batch(
+            *, table: str, column: str, iterable: Iterable[str], keyvalues: dict[str, Any], **_: Any
+        ) -> list[tuple[str]]:
+            assert (table, column, keyvalues) == ("users", "name", {"suspended": True})
+            return [(user,) for user in iterable if user in self.suspended]
+
+        return SimpleNamespace(
+            runInteraction=run,
+            simple_delete=simple_delete,
+            simple_select_many_batch=simple_select_many_batch,
+        )
 
     def _paginate_room_events_by_topological_ordering_txn(
         self, txn: None, room_id: str, from_key: Any, to_key: Any, direction: Direction, limit: int
@@ -997,13 +1079,15 @@ class FakeHomeServer:
         self.config = SimpleNamespace(media=SimpleNamespace(max_upload_size=100 << 20))
         self.reactor = task.Clock()
         self.clock = Clock(self.reactor, server.server_name)  # type: ignore[arg-type]
-        self.member_handler = FakeMemberHandler(server)
+        self.member_handler = FakeMemberHandler(server, self.clock)
         self.event_creation = FakeEventCreationHandler(server)
         self.device_messages = FakeDeviceMessageHandler()
         self.federation_sender = FakeFederationSender(server)
         self.pagination = FakePaginationHandler(server)
         self.storage_controllers = SimpleNamespace(state=FakeStateController(server))
-        self.datastores = SimpleNamespace(main=FakeStore(server))
+        self.datastores = SimpleNamespace(
+            main=FakeStore(server), state=self.storage_controllers.state
+        )
         self.event_rules = FakeEventRules(server)
         # The parts that ``community.restricted_joins``, ``community.removals`` and
         # ``community.new_names`` build on have tests of their own: the fake rooms check joins
@@ -1070,7 +1154,16 @@ class FakeHomeServer:
         return self.datastores
 
     def get_module_api_callbacks(self) -> SimpleNamespace:
-        return SimpleNamespace(third_party_event_rules=self.event_rules)
+        async def user_may_join_room(user_id: str, room_id: str, is_invited: bool) -> Any:
+            for check in self._server.module_callbacks.get("user_may_join_room", []):
+                if (answer := await check(user_id, room_id, is_invited)) != NOT_SPAM:
+                    return answer
+            return NOT_SPAM
+
+        return SimpleNamespace(
+            third_party_event_rules=self.event_rules,
+            spam_checker=SimpleNamespace(NOT_SPAM=NOT_SPAM, user_may_join_room=user_may_join_room),
+        )
 
     def get_event_auth_handler(self) -> SimpleNamespace:
         return self.event_auth
@@ -1120,6 +1213,8 @@ class RoomServer(FakeModuleApi):
         #: Exceptions the next membership calls raise, consumed in order, for calls
         #: matching the predicate (sender, target, room_id, membership).
         self.membership_failures: list[tuple[Callable[..., bool], Exception]] = []
+        #: Who joined a room together each time (``write_together``).
+        self.together: list[list[str]] = []
         #: Exceptions that the next redactions through ``ModuleApi`` raise, in order.
         self.redaction_failures: list[Exception] = []
         #: Membership calls, in order: (sender, target, room_id, membership).
@@ -1311,6 +1406,54 @@ class RoomServer(FakeModuleApi):
             assert len(by) == len(allowed_by) - 1 == len(set(by))
         return event
 
+    def one_of_several(
+        self,
+        event_dict: dict[str, Any],
+        follows: list[str],
+        depth: int | None,
+        state: dict[tuple[str, str], str],
+    ) -> FakeEvent:
+        """A join that Synapse is to store together with others (``write_together``). It asks the
+        modules about each when it makes it."""
+        room, user = self.rooms[event_dict["room_id"]], event_dict["sender"]
+        assert event_dict["type"] == MEMBER and event_dict["state_key"] == user
+        event = self._event(room, MEMBER, user, event_dict["content"], user)
+        event.follows = list(follows)
+        event.depth = depth if depth is not None else self.stored_events[follows[0]].depth + 1
+        event.allowed_by = self._allowing(state, event)
+        context = FakeEventContext(dict(room.state))
+        allowed, _ = resolve(self._hs.event_rules.check_event_allowed(event, context))
+        if not allowed:
+            raise SynapseError(403, "This event is not allowed in this context", Codes.FORBIDDEN)
+        event.goes_by = dict(state)
+        return event
+
+    def write_together(self, events: list[FakeEvent]) -> None:
+        """Synapse looks at all of them before it stores the first. Whether whoever joins is in
+        the space is not for it to say: another server could not tell either."""
+        room = self.rooms[events[0].room_id]
+        assert (room.room_id,) in self._hs.member_handler.member_linearizer.key_to_defer
+        assert self._hs.locks[-1] == (NEW_EVENT_DURING_PURGE_LOCK_NAME, room.room_id, False)
+        for before, event in itertools.pairwise(events):
+            assert (event.follows, event.depth) == ([before.event_id], before.depth + 1)
+            assert event.goes_by == {**before.goes_by, (MEMBER, before.sender): before.event_id}
+        for event in events:
+            self._call(event.sender, event.state_key or "", room.room_id, event.membership or "")
+            current = room.state.get((MEMBER, event.sender))
+            if current is not None and current.content == event.content:
+                return  # it says so already: Synapse writes none of them, and does not say that
+            invites = event.content["join_authorised_via_users_server"]
+            if (
+                room.membership(event.sender) == "ban"
+                or room.membership(invites) != "join"
+                or room.level(invites) < room.action_level("invite", 0)
+            ):
+                raise SynapseError(403, "You are not invited to this room.", Codes.FORBIDDEN)
+        self.together.append([event.sender for event in events])
+        for event in events:
+            self._hs.member_handler._join_rate_per_room_limiter.record_action(None, room.room_id)
+            self._store(room, event)
+
     def _before(self, room: FakeRoom, event: FakeEvent) -> dict[tuple[str, str], str]:
         """The state after the latest of the events that an event follows."""
         places = {self.stored_events[f].internal_metadata.stream_ordering: f for f in event.follows}
@@ -1452,6 +1595,14 @@ class RoomServer(FakeModuleApi):
         event.content = {"membership": event.membership}
         self.events[event.event_id] = client_event(event)
 
+    def _call(self, sender: str, target: str, room_id: str, membership: str) -> None:
+        """One more membership change of this server; the test may have it fail."""
+        self.membership_calls.append((sender, target, room_id, membership))
+        for i, (predicate, error) in enumerate(self.membership_failures):
+            if predicate(sender, target, room_id, membership):
+                del self.membership_failures[i]
+                raise error
+
     async def update_room_membership(
         self,
         sender: str,
@@ -1465,11 +1616,7 @@ class RoomServer(FakeModuleApi):
             raise RuntimeError(
                 "Tried to send an event as a user that isn't local to this homeserver"
             )
-        self.membership_calls.append((sender, target, room_id, new_membership))
-        for i, (predicate, error) in enumerate(self.membership_failures):
-            if predicate(sender, target, room_id, new_membership):
-                del self.membership_failures[i]
-                raise error
+        self._call(sender, target, room_id, new_membership)
         if room_id not in self.rooms:
             others = [self._hs.others.up.get(name) for name in remote_room_hosts or ()]
             for other in others:

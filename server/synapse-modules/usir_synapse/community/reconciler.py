@@ -41,7 +41,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from synapse.logging.context import PreserveLoggingContext, make_deferred_yieldable
@@ -76,6 +76,13 @@ STATUS_PENDING = 100
 #: Rooms worked on at the same time within one pass. Synapse handles the events of
 #: one room one after another, so more than this buys nothing.
 ROOM_CONCURRENCY = 8
+#: How many are let into a channel at once at most (``_join_together``). A removal that comes
+#: meanwhile waits for them.
+TOGETHER = 250
+#: For how long whoever comes last waits for the invitations to a channel (``_Action.last``), and
+#: how much longer for each of them.
+PATIENCE_MS = 30_000
+PATIENCE_EACH_MS = 250
 #: How often one membership action is retried after Synapse rate-limited it.
 RATE_LIMIT_RETRIES = 30
 #: Retry delays of actions that failed for other reasons.
@@ -161,6 +168,8 @@ class _Community:
     pending: dict[str, tuple[int, set[str]]] = field(default_factory=dict)
     #: Joins and invitations still to be made, by channel and user (``_let_in``).
     arrivals: dict[str, dict[str, _Action]] = field(default_factory=dict)
+    #: Until when those who come last wait for the invitations to a channel.
+    patience: dict[str, int] = field(default_factory=dict)
     #: What to look at again once a failure has waited long enough, and when.
     retry: Scope = field(default_factory=Scope)
     retry_due_ms: int | None = None
@@ -207,6 +216,10 @@ class _Action:
     op: plan.Op
     cause: str
     profile: Mapping[str, Any]
+    #: Let in after everybody else who waits for that channel (``_let_in``).
+    last: bool = False
+    #: Not let in together with others: that did not work.
+    alone: bool = False
 
 
 class Reconciler:
@@ -1047,6 +1060,9 @@ class Reconciler:
         else:
             wanted = [(plan.MEMBER, user) for user in sorted(users)]
             in_space = _by_user(await self._rooms.state(space_id, wanted))
+        #: Nobody can ever read what was written in an encrypted channel before they came in, and
+        #: these are the first to write in a new one: the others are to be there by then.
+        last = {desired.owner, *desired.admins} if desired.encrypted else set()
         actions: list[_Action] = []
         waiting: dict[str, tuple[int, set[str]]] = {}
         #: The join with which they came into the space, of those for whom it matters.
@@ -1096,10 +1112,10 @@ class Reconciler:
                 if decision.pending:
                     since = entered[user].origin_server_ts
                     waiting.setdefault(user, (since, set()))[1].add(room.key)
-                elif decision.op is not None and decision.cause is not None:
-                    source = channel_event if decision.op is plan.Op.KICK else space_event
+                elif (op := decision.op) is not None and decision.cause is not None:
+                    profile = _profile(channel_event if op is plan.Op.KICK else space_event)
                     actions.append(
-                        _Action(room.room_id, user, decision.op, decision.cause, _profile(source))
+                        _Action(room.room_id, user, op, decision.cause, profile, user in last)
                     )
         if (unexplained and not was_behind) or (
             (actions or waiting)
@@ -1159,8 +1175,8 @@ class Reconciler:
             else:
                 by_room.setdefault(action.room_id, []).append(action)
         for room_id, queue in arrivals.items():  # joins go first: they wait for no server
-            in_order = sorted(queue.items(), key=lambda item: item[1].op is not plan.Op.JOIN)
-            arrivals[room_id] = dict(in_order)
+            in_order = sorted(queue.values(), key=lambda a: (a.last, a.op is not plan.Op.JOIN))
+            arrivals[room_id] = {action.user_id: action for action in in_order}
 
         async def room_actions(room_id: str) -> None:
             for action in by_room[room_id]:
@@ -1177,10 +1193,15 @@ class Reconciler:
         happens meanwhile, such as the removal of a member, waits for the few joins and
         invitations that have begun and for no others.
 
+        Once someone joined a channel, the other users of this server who wait for it follow
+        together, in one channel at a time: whatever comes meanwhile waits for that, too.
+
         A server that did not answer its last invitation, or never got one, gets one at a
         time. While it does not answer, it is left alone for longer each time.
         """
         begun = 0
+        #: Whether several are being let in together somewhere.
+        together = False
         #: Where someone is being let in, and the server of that user.
         under_way: dict[str, str] = {}
         #: Fires when that is done somewhere.
@@ -1195,7 +1216,7 @@ class Reconciler:
             return state.dirty.empty or (state.dirty.only_members and begun < ROOM_CONCURRENCY)
 
         async def let_in(_: int) -> None:
-            nonlocal begun, done, failure
+            nonlocal begun, together, done, failure
             while go_on():
                 action = self._next_arrival(state, under_way)
                 if action is None:
@@ -1206,11 +1227,19 @@ class Reconciler:
                 begun += 1
                 under_way[action.room_id] = server_of(action.user_id)
                 queue = state.arrivals.pop(action.room_id)
+                if action.op is plan.Op.INVITE and action.room_id not in state.patience:
+                    until = self._clock_ms() + PATIENCE_MS + PATIENCE_EACH_MS * len(queue)
+                    state.patience[action.room_id] = until
                 del queue[action.user_id]
                 state.arrivals[action.room_id] = queue  # the other rooms are next
                 try:
                     await self._act(space_id, action)
                     self._put_off(space_id, state, under_way[action.room_id])
+                    if action.op is plan.Op.JOIN and not together and go_on():
+                        together = True
+                        tried = await self._join_together(space_id, state, action)
+                        together = False
+                        begun += tried
                 except Exception as e:  # not Synapse's answer, but say the database is down
                     failure = e
                     state.retry.merge(Scope(members={action.user_id}))
@@ -1222,27 +1251,78 @@ class Reconciler:
 
         now = self._clock_ms()
         self._joins = {key: at for key, at in self._joins.items() if now - at < REPORTED_MS}
+        # Once everybody is in a channel, the patience with its invitations starts anew.
+        state.patience = {r: until for r, until in state.patience.items() if state.arrivals.get(r)}
         await concurrently_execute(let_in, range(ROOM_CONCURRENCY), ROOM_CONCURRENCY)
         if failure is not None:
             raise failure  # now that nothing is under way any more; ``run`` tries again later
 
     def _next_arrival(self, state: _Community, under_way: Mapping[str, str]) -> _Action | None:
         """Whom to let in next: nobody whom the next pass looks at, nor where someone else is
-        being let in, for whom Synapse has them wait; and no server that may not answer
-        while there is anybody else."""
-        unsure = None
+        being let in, for whom Synapse has them wait; no server that may not answer
+        while there is anybody else; and whoever comes last after all others of the channel,
+        unless their invitations take too long."""
+        unsure, now = None, self._clock_ms()
         for room_id, queue in state.arrivals.items():
             if room_id in under_way:
                 continue
-            for action in queue.values():
+            waited_for = False
+            in_order: Iterable[_Action] = queue.values()
+            if now >= state.patience.get(room_id, now + 1):
+                in_order = sorted(in_order, key=lambda action: not action.last)
+            for action in in_order:
                 if action.user_id in state.dirty.members:
                     continue
+                if action.last and waited_for:
+                    break
                 server = server_of(action.user_id)
                 if action.op is plan.Op.JOIN or server in self._answering:
                     return action
+                waited_for = True
                 if unsure is None and server not in under_way.values():
                     unsure = action
         return unsure
+
+    async def _join_together(self, space_id: str, state: _Community, first: _Action) -> int:
+        """After ``first``, let the other users of this server in who wait for the same channel,
+        all at once: one by one takes Synapse over ten times as long. Answers for how many it
+        tried.
+
+        Whoever is not in there then is let in alone, which tells what is in the way (``_try``)."""
+        room_id, queue = first.room_id, state.arrivals[first.room_id]
+        joins = [
+            action
+            for action in queue.values()
+            if action.op is plan.Op.JOIN
+            and action.last == first.last
+            and not action.alone
+            and action.user_id not in state.dirty.members
+        ][:TOGETHER]
+        if len(joins) < 2:
+            return 0
+        now = self._clock_ms()
+        for action in joins:
+            del queue[action.user_id]
+            self._joins[(room_id, action.user_id)] = now
+        tried = True
+        try:
+            in_space = await self._rooms.joined_users(space_id)
+            wanted = {a.user_id: _content(a) for a in joins if a.user_id in in_space}
+            try:
+                tried = await self._rooms.join_together(self.service, room_id, wanted)
+            except ActionFailed as e:
+                logger.warning("letting %d members in at once failed: %s", len(wanted), e)
+            there = await self._rooms.joined_users(room_id)
+        except Exception:
+            state.retry.merge(Scope(members={action.user_id for action in joins}))
+            raise
+        left = [replace(a, alone=tried) for a in joins if a.user_id not in there]
+        logger.info("let %d members into a channel at once", len(joins) - len(left))
+        for action in joins:
+            key = (room_id, action.user_id)
+            (self._backoff if action.user_id in there else self._joins).pop(key, None)
+        state.arrivals[room_id] = {**{action.user_id: action for action in left}, **queue}
+        return len(joins)
 
     def _put_off(self, space_id: str, state: _Community, server: str) -> None:
         """Invite nobody else of a server that did not answer, until it is asked again."""
@@ -1266,11 +1346,7 @@ class Reconciler:
     async def _try(self, action: _Action) -> int | None:
         """Carry out an action. None once there is nothing left to do about it, else in how
         many milliseconds to look at it again."""
-        content: dict[str, Any] = {
-            "displayname": action.profile.get("displayname"),
-            "avatar_url": action.profile.get("avatar_url"),
-            ev.CAUSE_FIELD: ev.cause(action.cause),
-        }
+        content = _content(action)
         key = (action.room_id, action.user_id)
         server = server_of(action.user_id)
         if action.op is plan.Op.JOIN:
@@ -1465,6 +1541,15 @@ def _member(event: StateEvent | None) -> plan.Member | None:
 
 def _by_user(members: Mapping[tuple[str, str], StateEvent]) -> dict[str, StateEvent]:
     return {user: event for (_, user), event in members.items()}
+
+
+def _content(action: _Action) -> dict[str, Any]:
+    """What a membership change says: who the member is, and why it was made."""
+    return {
+        "displayname": action.profile.get("displayname"),
+        "avatar_url": action.profile.get("avatar_url"),
+        ev.CAUSE_FIELD: ev.cause(action.cause),
+    }
 
 
 def _profile(event: StateEvent | None) -> dict[str, Any]:

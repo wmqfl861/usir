@@ -21,6 +21,7 @@ from synapse.types import RoomStreamToken, create_requester
 from synapse.types.state import StateFilter as SynapseStateFilter
 
 from usir_synapse.common.deletion import delete_room
+from usir_synapse.community import together
 from usir_synapse.community.plan import MEMBER, REDACTION
 
 logger = logging.getLogger(__name__)
@@ -151,6 +152,15 @@ class Rooms(Protocol):
         content: Mapping[str, Any],
     ) -> str:
         """``action``: join, invite, leave, kick, ban or unban. Returns the event ID."""
+
+    async def join_together(
+        self, sender: str, room_id: str, joins: Mapping[str, Mapping[str, Any]]
+    ) -> bool:
+        """Let several users of this server into a channel at once, which ``sender`` created.
+        ``joins`` says for each what their join is to say; that they are in the space is for the
+        caller to know. Whoever may not join, or is invited, banned or in there already, is left
+        out. False if it cannot be done just now: once one more event was written there, it
+        can."""
 
     async def redact(self, sender: str, room_id: str, event_id: str) -> None:
         """Have every server in the room forget what an event said."""
@@ -339,6 +349,16 @@ class ModuleRooms:
         except Exception as e:
             raise _failed(action, e) from e
         return str(event_id)
+
+    async def join_together(
+        self, sender: str, room_id: str, joins: Mapping[str, Mapping[str, Any]]
+    ) -> bool:
+        if self._members is None:  # a test double of ModuleApi
+            return False
+        try:
+            return await together.join(self._hs, sender, room_id, joins)
+        except Exception as e:
+            raise _failed("join together", e) from e
 
     async def redact(self, sender: str, room_id: str, event_id: str) -> None:
         event = {"type": REDACTION, "room_id": room_id, "sender": sender}

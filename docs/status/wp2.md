@@ -7,6 +7,12 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第五十三批（第四阶段）：新建频道时，本服务器的人一批批一起进；加密的社群里群主和管理员最后进（验证报告 04 的发现 40）。
+
+- 问题：成员一个接一个进新频道，300 人约一分钟，5000 人十多分钟。加密的社群里，先进去的人这时说的话，后进去的人永远读不出来（#1706，WP8 查到的）。
+- 现在 300 人 5 秒，5000 人 51 秒（`usir_synapse/community/together.py`）；群主和管理员等别人都进了、邀请也发了才进，别的服务器迟迟不答时不一直等它。App 不用改。
+- 服务器加第 36 版。测试写在发现 40 里。
+
 第五十二批（第四阶段）：清除过旧消息以后，服务器还记得哪里缺消息（验证报告 06 的发现 12）。
 
 - 问题：服务器停了一两个小时，或者和别处断开过，少收的消息要等有人往回翻才去要。Synapse 清除一个房间的旧消息时，把“还缺哪些”忘了，以后再也没有人去要，前后两段直接连在一起。写“还补不到消息的地方有记号”的约定时查到的。
@@ -428,7 +434,7 @@
 - 第 8 条：聊天频道、群公告、群文件、私聊和其他房间按各自的规则清除，本服务器用户的消息一起清除；聊天频道的文件随消息到期，群文件留着。私聊由 WP1 的 dm 子包认出（#304）、按 `retention.dm_days` 清除。证据：[验证报告 06](../verification/06-retention-and-quota.md)、`tests/e2e/wp2/test_retention.py` 的前两个测试、`tests/retention/test_retention.py`、`tests/media/test_media.py::test_chat_and_dm_files_expire_with_their_messages`、真实 Synapse 上的 `tests/retention/test_synapse_retention.py::test_chat_channels_are_purged_by_the_communitys_days` 和 `test_dms_are_purged_by_the_dm_days`。
 - 第 9 条：hs2 保留 3 天、hs1 保留 20 天，hs2 先清除；hs2 的成员向前翻页拿不到过期的消息，hs1 补回来的事件在 hs2 上存成没有内容的事件，下一轮删掉。证据：验证报告 06、`tests/e2e/wp2/test_retention.py::test_each_server_purges_by_its_range_and_paging_back_brings_nothing_back`、`tests/retention/test_retention.py::test_expired_events_from_other_servers_are_refused`。
 - 第 10 条：四项上限、24 小时没有确认的删除并归还额度、系统类别的三条限制。证据：验证报告 06、`tests/media/test_media.py::test_the_four_limits`、`test_unconfirmed_claims_expire_and_give_the_quota_back`、`test_uploads_without_a_declaration_are_the_system_category`、`test_system_files_go_after_their_days`，真实 Synapse 上的 `tests/media/test_synapse_media.py`。确认只认发这个文件的事件：`test_the_confirming_event_must_be_the_one_the_file_was_sent_with`、真实 Synapse 上的 `test_a_file_is_confirmed_only_by_the_message_it_was_sent_with`。
-- 第 12 条：新建频道后本服务器的成员直接加入，其他服务器的成员收到邀请。5000 人的社群新建频道，本服务器的近 5000 人 11 到 13 分钟内全部进入，另一台服务器的成员几秒内收到邀请。证据：`test_reconciler.py::test_a_new_channel_takes_in_everyone_at_once`、`tests/e2e/wp2/test_federation.py::test_a_new_channel_invites_the_members_of_the_other_server`、验证报告 04 的“5000 人的社群新建频道”和“5000 人、30 个频道的社群”。
+- 第 12 条：新建频道后本服务器的成员直接加入，其他服务器的成员收到邀请。5000 人的社群新建频道，本服务器的近 5000 人 51 秒全部进入，另一台服务器的成员随后几秒内收到邀请。证据：`tests/community/test_synapse_together.py`、`test_reconciler.py::test_a_new_channel_takes_in_everyone_at_once`、`tests/e2e/wp2/test_federation.py::test_a_new_channel_invites_the_members_of_the_other_server`、验证报告 04 的“5000 人的社群新建频道”、“5000 人、30 个频道的社群”和发现 40。
 - 第 7 条：改为申请后审核或仅限邀请后全部频道加密，之后新建的频道也加密；加密后改回自由加入被拒绝；对账器不代发已有频道的邀请，没发完的记在对账结果里；仅限邀请的社群，预览照常返回资料、没有入群问题，社群在另一台服务器上时一样。证据：`test_reconciler.py::test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_waiting`、`test_reconciler.py::test_switching_to_invite_only_encrypts_every_channel_and_later_ones_too`、`test_layer1.py::test_an_encrypted_community_cannot_become_open_again`、`tests/community/test_preview.py::test_the_join_question_comes_only_while_the_community_takes_applications`、`tests/e2e/wp2/test_preview.py`。
 - 第 13 条：另一台服务器上的成员加入、被移出、拉黑、解除拉黑和被禁言，各频道一致，耗时和本服务器的成员相同。刚加入就被移出时，移出也送得到（报告 04 的发现 13）；他的服务器那时停着，或者后来从备份恢复过，也补得上（发现 19）；社群所在的服务器从备份恢复过也一样（发现 22）。证据：`tests/e2e/wp2/test_federation.py::test_members_of_the_other_server_follow_the_space` 和 `test_a_removal_right_after_joining_everything_at_once_reaches_the_other_server`、`tests/e2e/wp2/test_missed_removals.py` 和 `test_recovery.py`、验证报告 04 的表。
 - 第 14 条：成员数和频道数都到上限（5000 人、30 个频道）的社群里，移出、禁言、任命等操作 3 到 9 秒，新成员 5 秒进完全部频道，重启后的全量对账不到 2 秒；一轮清除平时不到 1 秒，每天一次问遍全部房间的那一轮 5 到 9 秒，启动后的第一轮约 26 秒。证据：验证报告 04 的“5000 人、30 个频道的社群”、验证报告 06 的“一轮清除的耗时”。
@@ -437,7 +443,8 @@
 
 ## 没有解决的问题
 
-- 5000 人、30 个频道的社群里，另一台服务器的头一个成员要将近 4 分钟才进完全部频道，慢在他的服务器取回 31 个房间各 5000 人的名单；新建频道要 11 分钟全体成员才全部进入，因为 Synapse 一个房间一次只处理一个成员事件。其余操作都在 16 秒以内（验证报告 04）。
+- 5000 人、30 个频道的社群里，另一台服务器的头一个成员要将近 4 分钟才进完全部频道，慢在他的服务器取回 31 个房间各 5000 人的名单；新建频道要 51 秒全体成员才全部进入。其余操作都在 16 秒以内（验证报告 04）。
+- 加密的社群里新建频道，本服务器上的普通成员超过 250 人时要分几批进（一批约两秒），头一批人进去以后马上说的话，末一批读不出来（验证报告 04 的发现 40）。
 - Synapse 1.167.0 只要有模块注册了 `on_new_event`，每条新事件都会在 `synapse.logging.context` 里打出几条“Re-starting finished log context”警告。用一个什么都不做的 `on_new_event` 模块就能复现，是上游的问题，不影响功能，但日志量大（批量加人时每分钟 4000 多行）。社群包的 `on_new_event` 只在别的服务器的人进社群时等一次数据库，别的时候不等待任何操作，几乎不额外增加。可以在部署的日志配置里把这个日志器调到 ERROR。
 - 对账器的成员操作用到 Synapse 的内部对象（成员处理器），升级 Synapse 时要由 `test_synapse_community.py::test_the_reconcilers_joins_and_invites_are_not_rate_limited` 把关。
 - 成员的服务器用以前的备份恢复过，备份之后他被移出了社群：要等他在社群里写了什么，他的服务器才会知道。在这之前他又受到邀请的话，接受不起作用，要先退出、再加入。自己退出的不能由别人重复，要他自己再退出一次（验证报告 04 的发现 19）。
@@ -455,6 +462,7 @@
 下面这些用到了 Synapse 的内部对象，或者换掉了它的函数，都对着 1.167.1 写。升级时先看它们在新版本里变了没有；测试能查到多少，写在后面。WP1 的总表在 [wp1.md](wp1.md) 的“下一步”第 11 条。
 
 - `community/restricted_joins.py` 换掉受限频道里找“谁能邀请”的两个方法，`community/crossings.py` 换掉改成员身份、请对方签邀请、给加入和离开的模板四步。真实 Synapse 上的 `tests/community/test_synapse_community.py` 跑得到前一个，后一个由每晚的 `tests/e2e/wp2/test_federation.py` 在两台服务器上跑。
+- `community/together.py`：照着 Synapse 建房时一次存下几条事件的做法写的（`create_and_send_new_client_events`）：给定状态、一条接一条地写（`create_event` 的 `state_map` 和 `for_batch`），一次存下（`UnpersistedEventContext.batch_persist_unpersisted_contexts`、`handle_new_client_event`）。改成员身份时排的队（`member_linearizer`）和清除房间时用的锁要自己拿；Synapse 在加入以前看的几样（`is_room_blocked`、`users` 表的 `suspended`、`user_may_join_room`）在这里自己看，**升级时看它在 `update_membership_locked` 里有没有多看什么**；它数每个房间进来几个人的限速器（`_join_rate_per_room_limiter`），自己放进去的减掉。`tests/community/test_synapse_together.py` 在两台真的服务器上跑得到：有哪一步不成，就一个人也没有一起进，测试会失败。频道大了以后有没有又让别的请求停住，要照验证报告 04 的发现 40 再量。
 - `community/matrix.py`：不限速的成员操作、设备间消息、唤醒发往别的服务器的队列、按 `unsigned.replaces_state` 往回找进空间的那一条。`test_synapse_community.py` 跑得到，唤醒队列只有每晚的测试碰得到。
 - `community/knocks.py` 和 `community/matrix.py` 里给它用的：删除一个成员事件以后，让 Synapse 从数据库重新读接在它后面的那一条（`_invalidate_local_get_event_cache`，只管自己这个进程，拆成多个进程时要改），按 `unsigned.replaces_state` 往回找；申请人自己的服务器上，找他在那个房间里的成员事件（`get_membership_event_ids_for_user`），抹掉敲门的内容（`expire_event`）。真实 Synapse 上的 `test_synapse_community.py::test_the_answer_of_an_applicant_is_gone_once_the_application_is_over` 跑得到前一半，后一半只由每晚的 `tests/e2e/wp2/test_answers.py` 在两台服务器上跑。
 - `community/merges.py` 和 `community/matrix.py` 里给它用的：写一个接在指定的事件后面、由指定的事件授权的事件（`create_event` 和 `handle_new_client_event`），房间状态的变化记录（`get_current_state_deltas_for_room_txn` 和它的缓存 `_curr_state_delta_stream_cache`），某个事件之后的状态，两边授权链的差（`get_auth_chain_difference`），按到达顺序翻页，`unsigned.replaces_state`。真实 Synapse 上的 `test_synapse_merges.py` 都跑得到，两台服务器上的 `tests/e2e/wp2/test_late_events.py` 每晚跑。怎样推算状态由房间版本定：换新的房间版本时，先看 `merges.py` 开头说的还成不成立。

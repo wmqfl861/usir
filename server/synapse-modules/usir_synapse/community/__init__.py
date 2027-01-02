@@ -28,6 +28,7 @@ message content.
   comes back from the other servers in them.
 - ``held_back``: a message goes out as soon as it is its turn.
 - ``new_names``: a new name or picture brings nobody back who left meanwhile.
+- ``together``: the users of this server come into a new channel many at a time.
 - ``restricted_joins``: the service account stands for whoever joins a channel, and a join
   takes no longer the more members the channel has.
 - ``http``: ``POST /_usir/client/v1/communities``.
