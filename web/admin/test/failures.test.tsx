@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Every page when nothing can be read: it says so, goes on neither as if it still read nor as
 // if there were nothing, and reads again at the press of a button. And when answers come in
-// another order than they were asked for: the page shows what was asked last.
+// another order than they were asked for, or only after something else was pressed: the page
+// shows what was asked last, and everything once.
 
 import { render } from "preact";
 import { act } from "preact/test-utils";
@@ -170,6 +171,89 @@ describe.each(LATE)("when %s comes only after the one to a later question", (_, 
     for (const question of late) {
       const response = make();
       question.answer(response);
+      await vi.waitFor(() => expect(response.bodyUsed).toBe(true));
+    }
+    await settled();
+    expect(root.textContent).toBe(shown);
+  });
+});
+
+/** Those with a list of which the server gives a page at a time. */
+const LONG_LISTS = [
+  "communities",
+  "accounts",
+  "invites",
+  "reports",
+  "log",
+  "directory",
+  "directory/review",
+  "directory/reports",
+  "directory/log",
+];
+
+/** What a list, and the settings that the page of invites also reads, look like with nothing in. */
+const EMPTY = { v: 1, items: [], values: {}, directory: "directory.usir.test" };
+
+describe("further pages of a list", () => {
+  /** Opens a page whose lists have a second page, which is only answered when told to. */
+  async function opened(path: string) {
+    const held: Question[] = [];
+    const begun: string[] = [];
+    let cursor: string | undefined = "c1";
+    open(path, (url) => {
+      if (url.includes("cursor=")) {
+        return new Promise((answer, fail) => held.push({ url, answer, fail }));
+      }
+      begun.push(url);
+      const next = cursor === undefined ? {} : { next_cursor: cursor };
+      return Response.json({ ...EMPTY, ...next });
+    });
+    const more = () =>
+      [...root.querySelectorAll("button")].filter((b) => b.textContent === COMMON_TEXT.more);
+    await vi.waitFor(() => expect(more()).not.toEqual([]));
+    await settled();
+    return { held, begun, more, last: () => (cursor = undefined) };
+  }
+
+  it.each(LONG_LISTS)("/admin/%s asks for each once, however often it is told to", async (path) => {
+    const { held, more } = await opened(path);
+    const lists = more();
+    for (const button of [...lists, ...lists]) {
+      dom(root).click(button);
+    }
+    await settled();
+    expect(held).toHaveLength(lists.length);
+    for (const { url, answer } of held) {
+      expect(url).toMatch(/[?&]cursor=c1$/);
+      answer(Response.json({ ...EMPTY, next_cursor: "c2" }));
+    }
+    await vi.waitFor(() => expect(more()).toHaveLength(lists.length));
+    held.length = 0;
+    for (const button of more()) {
+      dom(root).click(button);
+    }
+    await settled();
+    expect(held.map(({ url }) => url.endsWith("cursor=c2"))).toEqual(lists.map(() => true));
+  });
+
+  it.each(LONG_LISTS)("/admin/%s leaves one out that belongs to an earlier list", async (path) => {
+    const { held, begun, more, last } = await opened(path);
+    for (const button of more()) {
+      dom(root).click(button);
+    }
+    await settled();
+    expect(held).not.toEqual([]);
+    last();
+    begun.length = 0;
+    reload();
+    await vi.waitFor(() => expect(begun).not.toEqual([]));
+    await vi.waitFor(() => expect(root.textContent).not.toContain(COMMON_TEXT.loading));
+    const shown = root.textContent;
+    expect(more()).toEqual([]);
+    for (const { answer } of held) {
+      // Were it taken in, there would be more to read, and no directory.
+      const response = Response.json({ v: 1, items: [], next_cursor: "c2" });
+      answer(response);
       await vi.waitFor(() => expect(response.bodyUsed).toBe(true));
     }
     await settled();

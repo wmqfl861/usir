@@ -7,14 +7,20 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use common::*;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use usir_directory::clock::Clock;
+use usir_directory::config::RecheckConfig;
+use usir_directory::fetch::{ListingOutcome, ListingSource, ServerCheck};
+use usir_directory::net::BoxFuture;
 use usir_directory::reports::Taken;
 use usir_directory::store::SubmitResult;
+use usir_directory::worker::Worker;
 
 const HS1: &str = "hs1.usir.test";
 const HS2: &str = "hs2.usir.test";
@@ -285,6 +291,64 @@ async fn a_slow_pull_holds_up_only_its_own_place() {
         dir.status(HS1, &waiting.id).await.as_deref(),
         Some("pending")
     );
+    dir.finish().await;
+}
+
+/// Pulls that take a moment each, and how many there were at the same time.
+#[derive(Default)]
+struct Crowd {
+    now: AtomicUsize,
+    most: AtomicUsize,
+}
+
+impl ListingSource for Crowd {
+    fn check_server<'a>(&'a self, _: &'a str) -> BoxFuture<'a, ServerCheck> {
+        Box::pin(async { ServerCheck::ServesListings })
+    }
+
+    fn fetch_listing<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, ListingOutcome> {
+        Box::pin(async {
+            let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            self.now.fetch_sub(1, Ordering::SeqCst);
+            ListingOutcome::NotListed
+        })
+    }
+}
+
+/// However many communities are due, no more of them are pulled at once than there are
+/// places. Those of servers that answer and of servers that do not count together.
+#[tokio::test]
+async fn no_more_pulls_at_once_than_there_are_places() {
+    const PLACES: usize = 3;
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let hs2 = FakeHomeserver::start(HS2).await;
+    let dir = start(&[&hs1, &hs2], "").await;
+    for (hs, name) in [(&hs1, HS1), (&hs2, HS2)] {
+        for seed in 1..=5 {
+            let s = space(name, seed);
+            hs.list(&s, plain_card(&s, "围棋社"));
+            assert_eq!(dir.submit_from(HOME, name, &s.id).await.0, 202);
+        }
+    }
+    hs2.set_down(true);
+    dir.advance(DAY_MS).await;
+    dir.clock.advance(DAY_MS);
+
+    let crowd = Arc::new(Crowd::default());
+    let worker = Worker::new(
+        dir.store.clone(),
+        crowd.clone(),
+        Arc::new(dir.clock.clone()),
+        RecheckConfig {
+            concurrency: PLACES,
+            ..RecheckConfig::default()
+        },
+    );
+    assert_eq!(worker.run_once().await.expect("round"), 10);
+    let most = crowd.most.load(Ordering::SeqCst);
+    assert!((1..=PLACES).contains(&most), "{most} at once");
     dir.finish().await;
 }
 

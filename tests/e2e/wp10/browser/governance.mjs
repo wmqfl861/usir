@@ -692,9 +692,8 @@ try {
     await directory.locator(".state").waitFor({ state: "detached", timeout: WAIT_MS });
     const more = directory.getByRole("button", { name: "再读一页", exact: true });
     while (await more.isVisible()) {
-      const before = await entries.count();
       await more.click();
-      await eventually(async () => (await entries.count()) > before || !(await more.isVisible()));
+      await idle(page);
     }
     const entry = entries.filter({ hasText: space });
     return (await entry.count()) === 0 ? "" : await entry.innerText();

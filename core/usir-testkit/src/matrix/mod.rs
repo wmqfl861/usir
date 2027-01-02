@@ -3606,8 +3606,14 @@ impl FakeMatrixClient {
     }
 
     /// A call reads or writes what the device has stored, which takes a
-    /// moment ([`FakeMatrix::have_stores_take_turns`]).
+    /// moment, and may then get nowhere ([`FakeMatrix::stand_still`]).
     async fn use_stores(&self) {
+        self.take_turn().await;
+        self.server.goes_on().await;
+    }
+
+    /// See [`FakeMatrix::have_stores_take_turns`].
+    async fn take_turn(&self) {
         if self.server.stores_take_turns.load(Ordering::SeqCst) {
             let _turn = self.stores.lock().await;
             yield_now().await;
@@ -3813,13 +3819,13 @@ impl MatrixGateway for FakeMatrixClient {
         // Like the real client, it can be given up from now on until it has
         // the answer.
         let mut given_up = pin!(self.given_up.notified());
-        self.use_stores().await;
+        self.take_turn().await;
         let session = self.session().ok_or_else(UsirError::no_session)?;
         if let Some(error) = self.server.lock().syncs_fail.get(&session.device_id) {
             return Err(error.clone());
         }
         self.wait_for_news(timeout, given_up.as_mut()).await?;
-        self.use_stores().await;
+        self.take_turn().await;
         if given_up.enable() {
             return Err(UsirError::new(
                 ErrorKind::Cancelled,

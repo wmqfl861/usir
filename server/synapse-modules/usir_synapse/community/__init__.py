@@ -30,7 +30,6 @@ message content.
 - ``new_names``: a new name or picture brings nobody back who left meanwhile.
 - ``restricted_joins``: the service account stands for whoever joins a channel, and a join
   takes no longer the more members the channel has.
-- ``withdrawals``: tells a community's server that someone here took back an application.
 - ``http``: ``POST /_usir/client/v1/communities``.
 - ``preview``: the preview for a link or QR code, ``GET /_usir/client/v1/communities/preview``,
   and ``GET /_usir/public/v1/join_info/{space_id}``, which other servers fetch from it.
@@ -62,7 +61,6 @@ from usir_synapse.community import (
     reminders,
     removals,
     restricted_joins,
-    withdrawals,
 )
 from usir_synapse.community import events as ev
 from usir_synapse.community.applications import ApplicationNotices
@@ -409,7 +407,6 @@ class Community:
         crossings.install(
             ctx.api, self.under_way, lambda room_id: self.reconciler.space_of(room_id) is not None
         )
-        withdrawals.install(ctx.api, ctx.service.user_id, ctx.policy.server_allowed)
         held_back.install(ctx.api)
         new_names.install(ctx.api)
         removals.install(ctx.api, self.of_community)
@@ -546,8 +543,11 @@ class Community:
             raise TimeoutError("the other servers in there are still being asked")
 
     async def of_community(self, room_id: str) -> bool:
-        """Whether a room is a space or a channel, of this server or of another one."""
+        """Whether a room is a space or a channel, of this server or of another one. The space of
+        a dissolved community stays for those who were away."""
         if self.reconciler.space_of(room_id) is not None:
+            return True
+        if await self.store.space(room_id) is not None:
             return True
         return await self.remote.classify(room_id) is not None
 

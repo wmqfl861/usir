@@ -298,6 +298,9 @@ mod tests {
         assert!(matches("Street Photography Club", "PHOTOGRAPHY"));
         assert!(matches("Street Photography Club", "club street"));
         assert!(!matches("Street Photography Club", "graphy"));
+        // One letter finds only the word that is no longer.
+        assert!(matches("C 语言学习", "c"));
+        assert!(!matches("Chess Club", "c"));
     }
 
     #[test]

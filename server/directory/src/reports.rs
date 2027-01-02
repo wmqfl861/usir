@@ -898,6 +898,41 @@ mod tests {
     }
 
     #[test]
+    fn ids_have_the_characters_of_their_kind() {
+        let long = |sigil: char, len: usize| format!("{sigil}{}", "a".repeat(len - 1));
+        for (id, room, event) in [
+            (SPACE, true, false),
+            ("!chat:hs2.usir.test", true, false),
+            ("$a._~+/=:-1", false, true),
+            ("!", false, false),
+            ("$", false, false),
+            ("chat:hs2.usir.test", false, false),
+            ("!群:hs2.usir.test", false, false),
+            ("$a b", false, false),
+            ("$a\0", false, false),
+            ("!$a", false, false),
+            (&long('!', 255), true, false),
+            (&long('$', 255), false, true),
+            (&long('!', 256), false, false),
+            (&long('$', 256), false, false),
+        ] {
+            assert_eq!((is_room_id(id), is_event_id(id)), (room, event), "{id:?}");
+        }
+        assert!(is_directory_report_id(&new_report_id()));
+        assert!(is_directory_report_id("dr_AAAAAAAAAAAA-_AAAAAA09"));
+        for id in [
+            "dr_",
+            "dr_AAAAAAAAAAAAAAAAAAAAA",
+            "dr_AAAAAAAAAAAAAAAAAAAAAAA",
+            "dr_AAAAAAAAAAAAAAAAAAAAA.",
+            "dr_AAAAAAAAAAAAAAAAAAAAA\0",
+            REPORT,
+        ] {
+            assert!(!is_directory_report_id(id), "{id:?}");
+        }
+    }
+
+    #[test]
     fn identifiers() {
         assert!(is_report_id(REPORT));
         assert!(!is_report_id("r_AAAA"));

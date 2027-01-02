@@ -385,6 +385,9 @@ mod tests {
             allowed += usize::from(limiter.check(caller(&callers, &ip)).is_ok());
         }
         assert_eq!(allowed, 2 * CALLERS_PER_SITE as usize);
+        // One that has had nothing yet waits for the /48 alone, which gets four times as much.
+        let fresh = caller(&callers, "2001:db8:1:1000::1");
+        assert_eq!(limiter.check(fresh), Err(60_000 / 8));
         // Another /48 has its own.
         assert_eq!(limiter.check(caller(&callers, "2001:db8:2:3::1")), Ok(()));
         clock.advance(60_000);
@@ -444,11 +447,22 @@ mod tests {
         clock.advance(500);
         assert_eq!(limiter.check_name("another.example"), Ok(()));
         assert_eq!(limiter.known(), 1);
+        // A /48 is not full before it has all of its own share again.
+        clock.advance(500);
+        for n in 1..PRUNE_ABOVE - 1 {
+            assert_eq!(limiter.check_name(&format!("s{n}.example")), Ok(()));
+        }
+        clock.advance(500);
+        let site = caller(&Callers::default(), "2001:db8:1:2::1");
+        assert_eq!(limiter.check(site), Ok(()));
+        assert_eq!(limiter.known(), PRUNE_ABOVE + 1);
+        assert_eq!(limiter.check_name("another.example"), Ok(()));
+        assert_eq!(limiter.known(), 3, "the /64, its /48 and the last name");
         // While none is, the table is not gone through each time.
         for n in 0..PRUNE_ABOVE * 3 {
             assert_eq!(limiter.check_name(&format!("t{n}.example")), Ok(()));
         }
-        assert_eq!(limiter.known(), PRUNE_ABOVE * 3 + 1);
+        assert_eq!(limiter.known(), PRUNE_ABOVE * 3 + 3);
     }
 
     #[test]
