@@ -8,7 +8,9 @@ from typing import Any
 
 import pytest
 from synapse.api.errors import HttpResponseException, RequestSendFailed
+from synapse.federation.transport.client import TransportLayerClient
 from synapse.http.federation.well_known_resolver import WellKnownResolver, _FetchWellKnownFailure
+from synapse.storage.databases.main.transactions import DestinationRetryTimings
 from synapse.util.caches.ttlcache import TTLCache
 from twisted.internet import defer
 
@@ -17,6 +19,7 @@ from usir_synapse.common.reconnect import (
     ASK_MS,
     AT_ONCE,
     LOOK_MS,
+    MOST_ASKED,
     NOBODY_MS,
     PAUSE_S,
     START_MS,
@@ -62,26 +65,84 @@ class Client:
             raise refused
         return {"pdus": {}}
 
+    async def get_json(self, destination: str, path: str, **options: Any) -> dict[str, Any]:
+        self.requests.append({"server": destination, "path": path, **options})
+        return {"event": {}}
+
     def since(self) -> list[str]:
         """Who was greeted since this was asked last."""
         greeted, self.greeted = self.greeted, []
         return sorted(greeted)
 
 
+class Store:
+    """What Synapse notes about other servers and about its own users."""
+
+    def __init__(self, world: World) -> None:
+        self._world = world
+        self.invitations: dict[str, Any] = {}
+        #: The servers that are left alone for a while.
+        self.silent: set[str] = set()
+        self.noted: dict[str, int] = {}
+
+    def get_room_max_token(self) -> str:
+        return "the last event"
+
+    async def get_events_as_list(self, event_ids: list[str]) -> list[Any]:
+        return [self.invitations[event_id] for event_id in event_ids]
+
+    async def get_destination_retry_timings_batch(self, servers: list[str]) -> dict[str, Any]:
+        now = self._world.api.clock.now_ms
+        waits = DestinationRetryTimings(failure_ts=now, retry_last_ts=now, retry_interval=60_000)
+        return {server: waits if server in self.silent else None for server in servers}
+
+    async def get_destination_last_successful_stream_ordering(self, server: str) -> int | None:
+        return self.noted.get(server)
+
+
 class World:
     def __init__(self) -> None:
-        self.api, self.client = FakeModuleApi(HS1), Client()
-        self.api._hs = SimpleNamespace(  # type: ignore[attr-defined]
-            hostname=HS1, get_federation_http_client=lambda: self.client
+        self.api, self.client, self.store = FakeModuleApi(HS1), Client(), Store(self)
+        hs: Any = SimpleNamespace(
+            hostname=HS1,
+            config=SimpleNamespace(federation=SimpleNamespace(federation_metrics_domains=[])),
+            is_mine_server_name=lambda server: server == HS1,
+            should_send_federation=lambda: True,
+            get_clock=lambda: SimpleNamespace(time_msec=lambda: self.api.clock.now_ms),
+            get_datastores=lambda: SimpleNamespace(main=self.store),
+            get_federation_client=lambda: self.federation,
+            get_federation_http_client=lambda: self.client,
+            get_federation_sender=lambda: self.sender,
+        )
+        self.api._hs = hs  # type: ignore[attr-defined]
+        #: Whom it asked for a join, and the like, in turn.
+        self.asked: list[str] = []
+        self.federation = SimpleNamespace(
+            transport_layer=TransportLayerClient(hs), make_membership_event=self._ask
+        )
+        #: What Synapse has in memory for another server, and up to where it looked for more.
+        self.looked_up_to: list[Any] = []
+        self.sender = SimpleNamespace(
+            _per_destination_queues={}, notify_new_events=self.looked_up_to.append
         )
         self.api.db.query(
             "CREATE TABLE current_state_events"
             " (room_id TEXT, type TEXT, state_key TEXT, membership TEXT)"
         )
         self.api.db.query(
-            "CREATE TABLE local_current_membership (room_id TEXT, user_id TEXT, membership TEXT)"
+            "CREATE TABLE local_current_membership (room_id TEXT, user_id TEXT, membership TEXT,"
+            " event_id TEXT, event_stream_ordering INTEGER)"
         )
+        self.api.db.query(
+            "CREATE TABLE destination_rooms"
+            " (destination TEXT, room_id TEXT, stream_ordering INTEGER)"
+        )
+        self.api.db.query("CREATE TABLE events (event_id TEXT, stream_ordering INTEGER)")
         self.policy = FakePolicy()
+
+    async def _ask(self, servers: list[str], *args: Any) -> tuple[Any, ...]:
+        self.asked += servers
+        return args
 
     def room(self, room_id: str, **members: str) -> None:
         """Who is what in there, such as ``ann_hs2="join"``."""
@@ -93,7 +154,39 @@ class World:
                 "INSERT INTO current_state_events VALUES (?, 'm.room.member', ?, ?)", row
             )
             if server == "hs1":
-                self.api.db.query("INSERT INTO local_current_membership VALUES (?, ?, ?)", row)
+                self._note(*row)
+
+    def _note(self, room_id: str, user_id: str, membership: str) -> None:
+        order = len(self.store.invitations) + 1
+        row = (room_id, user_id, membership, f"${order}", order)
+        self.api.db.query("INSERT INTO local_current_membership VALUES (?, ?, ?, ?, ?)", row)
+
+    def waits(self, membership: str, *, by: str, creator: Any = None) -> None:
+        """ann is invited to a room, or has applied for it, of which this server knows no more."""
+        self._note("!w", f"@ann:{HS1}", membership)
+        create = {"type": "m.room.create", "state_key": "", "sender": creator}
+        about = [{"type": "m.room.name", "state_key": "", "sender": f"@x:{HS6}"}, "?", create]
+        event = SimpleNamespace(sender=by, unsigned={f"{membership}_room_state": about})
+        self.store.invitations[f"${len(self.store.invitations) + 1}"] = event
+
+    def sends(self, server: str, *events: tuple[str, str, int]) -> None:
+        """Something is there for another server: room, event, place. Synapse notes of each room
+        the last only."""
+        for room_id, event_id, order in events:
+            self.api.db.query("INSERT INTO events VALUES (?, ?)", (event_id, order))
+            self.api.db.query(
+                "DELETE FROM destination_rooms WHERE destination = ? AND room_id = ?",
+                (server, room_id),
+            )
+            row = (server, room_id, order)
+            self.api.db.query("INSERT INTO destination_rooms VALUES (?, ?, ?)", row)
+
+    def has_in_memory(self, server: str, *event_ids: str) -> None:
+        queue = SimpleNamespace(_pending_pdus=dict.fromkeys(event_ids))
+        self.sender._per_destination_queues[server] = queue
+
+    def sent(self, server: str) -> int | None:
+        return resolve(self.store.get_destination_last_successful_stream_ordering(server))
 
     def starts(self) -> UsirModule:
         config = UsirModule.parse_config({"subpackages": []})
@@ -146,6 +239,22 @@ def test_only_who_is_in_a_room_with_somebody_of_this_server() -> None:
     world.room("!b", ann_hs1="leave", emil_hs4="join")
     started(world)
     assert world.client.since() == []
+
+
+@pytest.mark.parametrize("creator", [None, f"@usir-service:{HS3}", "usir-service", ["@a:b"]])
+def test_who_may_have_an_answer_for_somebody_who_is_invited_is_greeted(creator: Any) -> None:
+    world = World()
+    world.waits("invite", by=f"@bob:{HS2}", creator=creator)
+    started(world)
+    assert world.client.since() == ([HS2, HS3] if creator == f"@usir-service:{HS3}" else [HS2])
+
+
+def test_who_may_have_an_answer_for_somebody_who_applied_is_greeted() -> None:
+    world = World()
+    world.waits("knock", by=f"@ann:{HS1}", creator=f"@usir-service:{HS3}")
+    world.waits("leave", by=f"@dora:{HS4}")  # she has the answer
+    started(world)
+    assert world.client.since() == [HS3]
 
 
 def test_a_blocked_server_hears_nothing(world: World) -> None:
@@ -314,3 +423,55 @@ def test_with_nobody_there_it_is_looked_for_somebody_now_and_then() -> None:
     assert world.client.since() == []
     world.goes_on(15 + NOBODY_MS // LOOK_MS)
     assert HS2 in world.client.since()
+
+
+def test_what_was_written_right_before_it_stopped_goes_out_at_the_start(world: World) -> None:
+    world.starts()
+    assert world.looked_up_to == ["the last event"]
+
+
+def test_what_was_sent_first_of_all_is_sent_again_once_synapse_has_it_no_more(
+    world: World,
+) -> None:
+    world.starts()
+    assert world.sent(HS2) is None
+    world.sends(HS2, ("!a", "$1", 11), ("!b", "$2", 12), ("!a", "$3", 13))
+    world.sends(HS3, ("!a", "$4", 5))
+    world.has_in_memory(HS2, "$1", "$2", "$3")
+    assert world.sent(HS2) is None  # it sends them in turn
+    world.has_in_memory(HS2)  # it gave up for more than an hour
+    assert world.sent(HS2) == 11
+    world.has_in_memory(HS2, "$3")  # somebody wrote since
+    assert world.sent(HS2) == 11
+    world.sender._per_destination_queues.clear()  # it was started again
+    assert world.sent(HS2) == 11
+    world.store.noted[HS2] = 12
+    assert world.sent(HS2) == 12
+
+
+def test_a_process_that_sends_nothing_does_not_look_what_is_sent(world: World) -> None:
+    world.api._hs.should_send_federation = lambda: False  # type: ignore[attr-defined]
+    world.sends(HS2, ("!a", "$1", 11))
+    world.starts()
+    assert (world.sent(HS2), world.looked_up_to) == (None, [])
+
+
+def test_who_did_not_answer_is_asked_for_a_join_after_the_others(world: World) -> None:
+    world.store.silent = {HS2, HS3, HS5, HS6}
+    world.starts()
+    servers = (HS2, HS3, HS4, HS5, HS4, HS6)
+    ask = world.federation.make_membership_event
+    assert resolve(ask(iter(servers), "!a", "@ann:hs1.test")) == ("!a", "@ann:hs1.test")
+    assert world.asked == [HS4, HS2, HS3, HS5]
+    assert MOST_ASKED == 3
+
+
+@pytest.mark.parametrize("membership", ["join", "knock", "leave"])
+def test_who_did_not_answer_is_asked_all_the_same(world: World, membership: str) -> None:
+    world.starts()
+    ask = world.federation.transport_layer.make_membership_event
+    assert resolve(ask(HS2, "!a", "@ann:hs1.test", membership, {"ver": "12"})) == {"event": {}}
+    [request] = world.client.requests
+    assert (request["server"], request["ignore_backoff"]) == (HS2, True)
+    assert request["path"].startswith(f"/_matrix/federation/v1/make_{membership}/")
+    assert (request["args"], request["timeout"]) == ({"ver": "12"}, 20_000)
