@@ -597,13 +597,18 @@ async fn an_admin_can_delete_the_message_of_somebody_else() {
         assert_eq!(carol.sends_out().await, []);
         assert_eq!(carol.still_to_do().await, NOTHING);
         bob.says("two").await;
-        // Alice's phone has not heard yet where hers is.
-        assert!(alice.message(&one).await.marks().unplaced);
-        for phone in [&alice, &bob, &carol] {
-            phone.sync().await;
-            assert_eq!(phone.shows().await, ["recalled by Admin", "two"]);
+        // Alice's phone has not heard yet where hers is, and never will.
+        for shown in [
+            &["recalled by Admin", "two"][..],
+            &["recalled by Admin", "two", "three"],
+        ] {
+            for phone in [&alice, &bob, &carol] {
+                phone.sync().await;
+                assert_eq!(phone.shows().await, shown);
+            }
+            assert!(alice.message(&one).await.marks().unplaced);
+            bob.says("three").await;
         }
-        assert!(!alice.message(&one).await.marks().unplaced);
         assert_eq!(bob.stands().await.1, 0);
         let notices = community.notices(&bob);
         let of: Vec<_> = notices.iter().map(|notice| notice.content["sender"].clone()).collect();
@@ -659,7 +664,7 @@ async fn an_admin_can_delete_what_had_no_answer() {
         assert_eq!(gone, ["recalled by Admin", "two", "three"], "{what}");
         assert_eq!(alice.still_to_do().await, NOTHING);
         assert_eq!(alice.event_of(&one).await, message.event_id.unwrap());
-        assert!(!alice.message(&one).await.marks().unplaced, "{what}");
+        assert!(alice.message(&one).await.marks().unplaced, "{what}");
     }
 }
 

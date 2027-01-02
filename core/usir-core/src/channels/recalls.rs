@@ -16,7 +16,6 @@
 //! it, the message stands again.
 
 use std::collections::HashSet;
-use std::mem;
 
 use serde_json::{Value, json};
 use usir_types::archive::{Doubt, Marks, MessageRecord, Mutation, RecalledBy};
@@ -533,10 +532,8 @@ impl Work<'_> {
         }
         let stays = !is_recalled && self.trust_in(&message) > Trust::Server;
         let (mut now, mut marks) = (message.clone(), message.marks());
-        // Its own event does not come any more, and was before that one.
-        if mem::take(&mut marks.unplaced) {
-            marks.sent_at = Some(message.sent_at());
-            now.timestamp = place;
+        if marks.unplaced {
+            self.comes_no_more(&mut now, &mut marks, place);
         }
         match by {
             RecalledBy::Operator => marks.deleted_by_operator |= stays,
@@ -552,6 +549,19 @@ impl Work<'_> {
             self.replace(now.clone());
         }
         now
+    }
+
+    /// The event of the own `message`, with these `marks`, does not come any
+    /// more, and was before what is at `place`. Nobody says where: it does not
+    /// go behind others from now on, and what is around it does not say what is
+    /// missing there ([`is_placed`](super::stamp::is_placed)).
+    fn comes_no_more(&self, message: &mut MessageRecord, marks: &mut Marks, place: Timestamp) {
+        self.inner.queue.stays(self.room, &message.id);
+        marks.unplaced = true;
+        if place < message.timestamp {
+            marks.sent_at = Some(message.sent_at());
+            message.timestamp = place;
+        }
     }
 
     /// Whether the word of a server that `user` deleted a message of `author`
@@ -627,12 +637,10 @@ impl Work<'_> {
             let at = self.outs.iter().position(|out| out.message == message.id);
             if may || marks.is_deletion_certain() {
                 if let Some(at) = at {
-                    // It got there without that this phone heard of it. Its own
-                    // event does not come any more, and was before this one.
+                    // It got there without that this phone heard of it.
                     let out = self.outs.remove(at);
                     self.without_files(&message.id).await?;
-                    marks.sent_at = Some(message.sent_at());
-                    message.timestamp = place;
+                    self.comes_no_more(&mut message, &mut marks, place);
                     // The notice could name an event of somebody else, which
                     // would never show here then. Of one that the server has
                     // deleted there is nothing to show.

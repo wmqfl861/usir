@@ -382,6 +382,43 @@ async fn what_the_user_writes_goes_once_and_in_order() {
     alice.has(&world, &room, &all, 0).await;
 }
 
+/// Somebody has come while it waited. The phone has not heard of them when the
+/// app is opened, and nobody gives them the key of a message later.
+#[tokio::test]
+async fn whoever_has_come_meanwhile_reads_what_waited() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let space = alice.create_community_for(JoinMode::Approval).await.space_id;
+    let room = alice.general(&world, &space).await;
+    let (server, device) = (world.server.matrix(), alice.login().device_id);
+    server.refuse_messages(Some(UsirError::network("the connection broke")));
+    alice.writes(&world, &room, "one").await;
+    alice.are_so_far(&world, &room, &[WAITS]).await;
+    let phone = alice.close().await;
+    server.refuse_messages(None);
+    let bob = App::set_up(&world, BOB).await;
+    for room in [&space, &room] {
+        server.force_join(room, &bob.user()).unwrap();
+    }
+
+    server.fail_syncs(&device, Some(UsirError::network("it takes its time")));
+    let alice = App::open(&world, phone).await;
+    takes(&world, TENTH, world.clock.sleep(5 * SECOND)).await;
+    assert_eq!(alice.on_their_way(&room).await, [OutgoingState::Sending]);
+    server.fail_syncs(&device, None);
+    takes(&world, TENTH, alice.has_sent_all(&room)).await;
+    bob.has(&world, &room, &["one"], 1).await;
+
+    // It goes all the same when the phone hears of nothing for long.
+    let phone = alice.close().await;
+    server.fail_syncs(&device, Some(UsirError::network("it takes its time")));
+    let alice = App::open(&world, phone).await;
+    alice.writes(&world, &room, "two").await;
+    let ((), wait) = takes(&world, TENTH, alice.has_sent_all(&room)).await;
+    assert!(wait < 15 * SECOND, "{wait:?}");
+    bob.has(&world, &room, &["one", "two"], 2).await;
+}
+
 /// The server was there again before the phone heard that it had not been.
 #[tokio::test]
 async fn a_message_goes_again_at_once_when_its_last_attempt_was_too_early() {

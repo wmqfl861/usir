@@ -174,7 +174,7 @@ async fn a_file_with(app: &App, dir: &TempDir, [keys, messages, pictures]: [usiz
     all.truncate(messages + 1);
     archive.commit(all).await.unwrap();
     put_pictures(&*archive, &channel, pictures as u8).await;
-    let room_keys = stream::iter((0..keys).map(|n| json!({ "n": n, "key": "x".repeat(1_000) })));
+    let room_keys = stream::iter((0..keys).map(|n| Ok(json!({ "n": n, "key": "x".repeat(1_000) }))));
     let rest = |writer| Export::new(writer, Some(room_keys.boxed()), archive);
     let path = dir.path().join(format!("{keys} {messages} {pictures}.usir"));
     let password = Password::new(PASSWORD);

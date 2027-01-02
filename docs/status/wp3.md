@@ -5,6 +5,23 @@
 
 ## 做到哪一步
 
+写备份文件、搬到新手机时，房间密钥一个房间一个房间地读（PR #1703）。以前一次全部读进内存，20 万把多占约 940 MB，手机多半会把 App 结束掉。
+
+| 一共 | 以前多占 | 现在多占 |
+| --- | --- | --- |
+| 2 万把，100 个房间 | 99 MB | 9 MB |
+| 20 万把，1,000 个房间 | 936 MB | 9 MB |
+| 2 万把，2 个房间 | 97 MB | 57 MB |
+
+- 和一共有多少把无关，只看最大的那个房间；花的时间一样（开发机，调试版，各量一次）。
+- matrix-sdk 的加密库能按房间取，房间却只存了哈希，列不出有哪些。所以存房间密钥的时候，同一个库里另外记一份有哪些房间（`core/usir-matrix/src/key_rooms.rs`）。开始记以前就有的，第一次导出时照旧一次读完，顺便补记。
+- 手机边读边给，中途可能读不出来，所以 C2 的 `export_room_keys` 每一项都是 `Result`；接着读就从停下的地方继续。
+- 测试：真的 SDK 加密库读到一半关上、再打开（`core/usir-matrix/src/stores.rs`），以前的库，退出了的房间和再下一台手机（假的和真的服务器上跑同一条，`the_room_keys_of_every_room_go_along`），备份文件写到一半读不出来（`core/usir-security`）。
+
+断网时写的频道消息，先听完最新消息再发（PR #1703，[ADR 0033](../adr/0033-messages-of-channels.md) 第 19 条）。以前打开 App 就马上发，手机还没听说这段时间里谁进了社群、谁换了手机，他们拿不到密钥，一直读不出来（在真的 Synapse 上试过）。现在等第一次同步，最多 10 秒。测试是 `core/usir-core/src/online/tests/channels.rs` 的 `whoever_has_come_meanwhile_reads_what_waited`。
+
+自己发的一条，手机还没有听到它排第几就被删掉了的，不再把别人更早的消息挤到后面（PR #1703，ADR 0033 第 21 条）。每晚的随机测试那一条换新种子查出来的：重新登录以后往前翻，手机把它所在的位置当成服务器说过的，以为前面什么也不缺。测试是 `core/usir-core/src/channels/tests/sending/places.rs` 的 `a_deleted_message_does_not_hide_what_is_missing` 和 `cuts.rs` 的 `a_deleted_message_says_nothing_about_what_came_late`。
+
 苹果手机上回到 App，刚问过服务器的不再问一遍（PR #1680，[ADR 0028](../adr/0028-sync-loop.md) 第 14 条）。离开 App 15 秒以后系统就要冻住它，回来时各模块重新做起来，以前每次都把资料、账号的状态、服务器的说明、密钥的设置全部重问一遍，安卓不会。
 
 - 在真的服务器上量（一个普通账号，有一个社群和一个私聊）：以前每回来一次多问 8 次，现在多问 1 次。剩下的一次是私聊引擎查自己的推送规则。
@@ -177,7 +194,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
   - 房间密钥要写在自己的会话编号下面（编号就是会话的公钥）。原来别的密钥写在真会话的编号下面也收，真的那把以后就进不来了。加密存储在存的时候核对，文件、密钥备份和历史密钥包都管。
   - 登录以后客户端留在给它的地址。SDK 默认换到登录回答里写的地址，那个地址没有人核对过，也可以不是 HTTPS。
 - 测试：一致性测试假实现和本地 Synapse 都跑，新增 `private_keys_go_to_another_phone`、`private_keys_need_the_accounts_identity`、`backup_keys_need_the_current_key_backup`、`room_keys_go_to_another_phone`、`imported_room_keys_are_backed_up_but_not_handed_over`（`core/usir-testkit/src/matrix/conformance/backup_file.rs`）；`reported_messages_open_with_their_own_keys` 和 `reported_messages_need_a_session_known_from_there` 取代原来的 `room_key_exports` 两个，在 Synapse 上用密钥去验服务器存的那份密文。单元测试 `message_keys_match_the_test_vectors` 对照和服务器共用的 `contracts/testvectors/report/megolm-evidence.json`。评审之后又加了 `replaced_identities_do_not_come_back`、`backup_files_bring_no_other_identity`（`conformance/replaced_identity.rs`）和 `room_keys_go_to_the_key_backup_taken_last`，两边都跑；只在真服务器上跑的 `swapped_messages_give_no_key`、`a_rotation_does_not_end_once_the_upload_has_stopped`；`core/usir-matrix/tests/requests.rs` 的 `logins_stay_at_the_given_address`。这几处故意改回去，对应的测试都失败。
-- `export_room_keys` 现在一次读出全部房间密钥，再一把一把交出去：matrix-sdk 的加密存储没有分页的读法，只能按房间取，而房间 ID 存成了哈希，列不出有哪些房间。实测每把占 4.2 KB 内存，2 万把 85 MB（开发机，调试版，读 6.4 秒）；20 万把要 840 MB，手机多半撑不住。改成按房间分段读要自己记下有密钥的房间，方法的样子不变，记在下一步里。
+- `export_room_keys` 原来一次读出全部房间密钥，再一把一把交出去，每把占 4.2 KB 内存；后来改成一个房间一个房间地读，见最上面。
 
 存档的登记表、导出和导入（PR #624，WP4 的备份文件用），和 #522 的评审意见。
 
@@ -311,9 +328,8 @@ matrix-sdk 升到 0.20.1（安全修复）。
 ## 下一步
 
 1. 整理存档以后要重新登录的，把原来加密库里的密钥交给新的登录，就不用恢复密钥了。WP4 来做（#1633 上说好的），WP3 看 `account/enter.rs`。
-2. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
-3. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）。
-4. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
+2. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）。
+3. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
 
 2026-12-24 商定由 WP7 写、WP3 审的：二次验证、登录口令、注销账号、Google 和 Apple 登录，`SettingsApi` 的其余部分。
 

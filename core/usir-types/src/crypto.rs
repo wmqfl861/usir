@@ -667,8 +667,11 @@ pub trait CryptoGateway: Send + Sync {
     /// ("Key exports"), without the encryption that a file of them has there.
     /// In no particular order. Never log one.
     ///
-    /// Room keys that come while the stream is read are left out.
-    async fn export_room_keys(&self) -> Result<BoxStream<'static, Json>> {
+    /// The phone reads them as the stream is read, a part at a time: all of
+    /// them may not fit into its memory. So reading can fail in the middle, and
+    /// then the stream goes on where it was: whoever gives up at an error does
+    /// not have all. Room keys that come meanwhile may be left out.
+    async fn export_room_keys(&self) -> Result<BoxStream<'static, Result<Json>>> {
         Err(UsirError::unsupported("export_room_keys"))
     }
 

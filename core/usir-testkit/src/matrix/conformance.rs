@@ -61,7 +61,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::Engine as _;
 use ed25519_dalek::{Signature, VerifyingKey};
-use futures::{FutureExt, StreamExt};
+use futures::{FutureExt, StreamExt, TryStreamExt};
 use serde_json::{Map, Value, json};
 use usir_types::crypto::{
     KeyDerivation, ReauthCredential, RecoveryKey, RecoveryKeyCheck, RecoveryNote, RecoveryOutcome, RecoveryPassphrase,
@@ -438,6 +438,7 @@ macro_rules! matrix_conformance_tests {
             backup_keys_need_the_current_key_backup,
             room_keys_go_to_the_key_backup_taken_last,
             room_keys_go_to_another_phone,
+            the_room_keys_of_every_room_go_along,
             imported_room_keys_are_backed_up_but_not_handed_over,
             replaced_identities_do_not_come_back,
             backup_files_bring_no_other_identity,
@@ -1486,12 +1487,8 @@ pub async fn a_device_knows_the_room_keys_it_has_made(harness: &dyn MatrixHarnes
     register_peer(harness, &carol, &alice, &room).await;
     let hers = send_text(&carol, &room, "of Carol").await;
     let hers = harness.session_of(&carol, &room, &hers).await;
-    let exported = async |of: &TestAccount| -> Vec<Value> {
-        let keys = of.crypto.export_room_keys().await.expect("export the room keys");
-        keys.collect().await
-    };
-    let her_device = exported(&carol).await[0]["sender_key"].clone();
-    let mut others = exported(&bob).await;
+    let her_device = backup_file::room_keys(&carol).await[0]["sender_key"].clone();
+    let mut others = backup_file::room_keys(&bob).await;
     for key in &mut others {
         key["sender_key"] = her_device.clone();
     }
@@ -3659,8 +3656,8 @@ pub async fn reported_messages_need_a_session_known_from_there(harness: &dyn Mat
     let carols = carol.crypto.message_keys(&room, &both[1..], &|_| true).await;
     assert_eq!(carols.expect("the later message"), bobs[1..]);
 
-    let room_keys = bob.crypto.export_room_keys().await.expect("export the room keys");
-    let imported = carol.crypto.import_room_keys(room_keys.collect().await).await;
+    let room_keys = backup_file::room_keys(&bob).await;
+    let imported = carol.crypto.import_room_keys(room_keys).await;
     assert_eq!(imported.expect("take the room keys").taken, 1, "from the start on");
     let carols = carol.crypto.message_keys(&room, &both, &|_| true).await;
     assert_eq!(carols.expect("both messages"), bobs);

@@ -163,6 +163,45 @@ async fn finds_what_came_late(late: &[&str]) {
     assert_eq!(alice.moved().await, late);
 }
 
+/// An own message that was deleted before the phone heard where it is stands
+/// where the phone has put it. That says nothing about what came late.
+#[tokio::test]
+async fn a_deleted_message_says_nothing_about_what_came_late() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let carol = community.member("carol").await;
+    carol.says("before").await;
+    alice.sync().await;
+    let alice = community.log_in_again(alice).await;
+    alice.sync().await;
+    carol.says("one").await;
+    community.cuts_off(&bob);
+    bob.says("late").await;
+    let own = alice.writes("own").await;
+    alice.sends_out().await;
+    let event = alice
+        .archive
+        .message(&alice.conversation(), &own)
+        .await
+        .unwrap()
+        .unwrap()
+        .event_id
+        .unwrap();
+    community.clock.advance(3600 * SECOND);
+    community.service.redact(&community.room, &event).await.unwrap();
+    carol.says("two").await;
+    alice.sync().await;
+    let shown = ["…", "before", "…", "recalled by Operator", "one", "two"];
+    assert_eq!(alice.stands().await.0, shown);
+
+    community.reconnects();
+    let alice = community.log_in_again(alice).await;
+    alice.sync().await;
+    // The page has the deleted one, and not "one".
+    alice.fills_page(&alice.gap_after("two").await, 4).await;
+    assert_eq!(alice.stands().await.0, [&shown[..], &["late"]].concat());
+}
+
 /// What is missing at an older gap comes there, and is not asked for again.
 #[tokio::test]
 async fn a_page_fills_all_the_gaps_that_it_goes_over() {
