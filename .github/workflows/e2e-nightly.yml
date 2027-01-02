@@ -754,7 +754,7 @@ jobs:
   random:
     name: random tests of the core library
     runs-on: ubuntu-24.04
-    # About ten minutes to compile and forty to run.
+    # About ten minutes to compile and fifty to run.
     timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: "0"
