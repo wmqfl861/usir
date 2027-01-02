@@ -13,7 +13,8 @@ use usir_types::{ConversationId, MessageId, RoomId, SecretStore as _, Timestamp}
 use super::*;
 use crate::account::Phase;
 use crate::test_phone::{
-    ALICE, Gone, Phone, World, by_mail, devices_of, eventually, has_note, in_time, stands, take_note,
+    ALICE, Gone, Phone, World, by_mail, devices_of, eventually, has_note, in_time, is_done_with_before, stands,
+    take_note,
 };
 
 const MESSAGES: u64 = 300;
@@ -182,10 +183,39 @@ async fn a_login_that_cannot_go_on_is_followed_by_another_one() {
         assert_eq!(stands(&account), SIGNED_IN);
         assert_eq!(count(&account).await, MESSAGES);
         assert!(!account.state().is_logged_in_as(&device));
+        // That one still has its keys, which did not help to go on with it.
+        assert_eq!(is_done_with_before(&account).await, [(device, true)]);
         eventually(|| phone.places() == (1, 1, 2)).await;
         phone.close(account).await;
         assert_eq!(stands(&phone.open().await), SIGNED_IN);
     }
+}
+
+/// The phone has logged its device out itself, so that the server does not
+/// have it says nothing. It goes by the other phone that it has seen with the
+/// account since, also when the user turned back then and that one is gone now.
+#[tokio::test]
+async fn nothing_comes_from_that_login_once_another_phone_had_the_account() {
+    let world = World::new();
+    let (phone, _, _) = alices_phone(&world).await;
+    phone.loses(&world, Gone::Login).await;
+    let account = phone.open().await;
+    repair(&account).await.unwrap();
+    assert_eq!(stands(&account), LOG_IN);
+    eventually(|| phone.written()["devices"] == json!([])).await;
+    let other_phone = Phone::new(&world);
+    let other = other_phone.open().await;
+    world.log_in(&other, ALICE).await.unwrap();
+    assert_eq!(stands(&other), SIGNED_IN);
+
+    world.log_in(&account, ALICE).await.unwrap();
+    assert_eq!(stands(&account), (Phase::TakeoverPending, None));
+    account.log_out(true).await.unwrap();
+    other.log_out(false).await.unwrap();
+    eventually(|| other_phone.written()["devices"] == json!([])).await;
+    world.log_in(&account, ALICE).await.unwrap();
+    assert_eq!(stands(&account), SIGNED_IN);
+    assert_eq!(is_done_with_before(&account).await, []);
 }
 
 #[tokio::test]

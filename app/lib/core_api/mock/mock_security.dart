@@ -584,9 +584,10 @@ class MockPhone {
   /// account's other keys on its own. A regular account that is not new
   /// ([isNew]) has to bring them over, and [recovery] says what it has set
   /// up for that. The messages of an account that was here before are still
-  /// there, but its keys were those of that login. Of a key identity this
-  /// phone also still knows how far replacing its key is, and what the user
-  /// has not read yet.
+  /// there. Its keys were those of that login, and the core library goes on
+  /// with them by itself when the user only had to log in again and the
+  /// account is on no other phone. Of a key identity this phone also still
+  /// knows how far replacing its key is, and what the user has not read yet.
   void signIn(
     String userId, {
     int? key,
@@ -594,8 +595,13 @@ class MockPhone {
     RecoveryState recovery = RecoveryState.missing,
     LoginIdentity identity = defaultIdentity,
   }) {
-    final before = session.value.userId;
+    final SessionState(userId: before, :reason) = session.value;
     if (before != null && before != userId) throw MockLoginErrors.otherAccount;
+    final hasKeys =
+        before != null &&
+        reason == SessionReason.logInAgain &&
+        !inUseElsewhere.contains(userId) &&
+        security.value.encryption != EncryptionState.notHeld;
     _hadMessages = before != null;
     login = Object();
     this.key = key;
@@ -612,7 +618,7 @@ class MockPhone {
       profile.value = profiles[userId] ??= OwnProfile(userId: userId);
       _renewArchive();
     }
-    final onItsOwn = key != null || isNew;
+    final onItsOwn = key != null || isNew || hasKeys;
     final known = key != null && before != null ? security.value : null;
     const isOver = {
       SecurityAlert.identityReplaced,
@@ -623,7 +629,11 @@ class MockPhone {
       encryption: onItsOwn
           ? EncryptionState.settingUp
           : EncryptionState.notHeld,
-      recovery: key != null ? RecoveryState.identityBackup : recovery,
+      recovery: key != null
+          ? RecoveryState.identityBackup
+          : hasKeys
+          ? security.value.recovery
+          : recovery,
       keyReplacement: known?.keyReplacement ?? KeyReplacement.none,
       alerts: [
         for (final alert in known?.alerts ?? const <SecurityAlert>[])

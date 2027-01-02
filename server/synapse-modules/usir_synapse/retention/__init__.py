@@ -17,6 +17,7 @@ retention support only filters what clients get. Never decrypts anything.
 - ``existence``: asks the communities' servers once a day whether they were dissolved,
   for the dissolutions that did not reach this server.
 - ``history``: what came due in one room, and having Synapse delete it.
+- ``gaps``: what this server lacks of a room stays known when Synapse does that.
 - ``hours``: when each room got events, so that a round asks Synapse only about the
   rooms where some came due.
 - ``guard``: expired events that other servers send again are stored pruned and shown
@@ -35,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 
 from usir_synapse.common.deletion import delete_room
 from usir_synapse.common.tunables import TunableError
+from usir_synapse.retention import gaps
 from usir_synapse.retention.copies import Copies
 from usir_synapse.retention.existence import Existence, federation_join_info
 from usir_synapse.retention.guard import ExpiredEvents
@@ -194,6 +196,7 @@ class Retention:
         self.ctx.api.register_spam_checker_callbacks(
             check_event_for_spam=self.guard.check_event_for_spam
         )
+        gaps.install(self.ctx.api)
         self.ctx.server_info.provide("retention", self.server_retention, owner=OWNER)
 
     async def start(self) -> None:

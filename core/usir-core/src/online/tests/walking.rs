@@ -5,14 +5,16 @@
 //! the old phone at hand, with a backup file or with neither, lose one, start
 //! over with another encryption identity and replace their keys. The app may be
 //! closed in the middle of that, the server or the network gone, and an answer
-//! lost. They do what anybody would who goes by what the app shows.
+//! lost; and the operator of the server may have everybody log in again. They
+//! do what anybody would who goes by what the app shows.
 //!
 //! Whatever came before, once both apps are open and reach the server:
 //!
 //! - each phone gets the account, without more than the user was told to keep,
 //!   and has nothing to say about it that is not so;
 //! - what comes along from the old phone, or in a file, is all there, and the
-//!   user need not type anything for the keys then;
+//!   user need not type anything for the keys then, nor when they only had to
+//!   log in again;
 //! - the chat is there. It asks about the other one when that one has another
 //!   identity than the user knows, and then it always does, but not without
 //!   that;
@@ -75,6 +77,8 @@ enum Trouble {
     /// The user has the phone show something else for so long, and iOS has no
     /// time for the app: it suspends it at once.
     Away(u32, Duration),
+    /// The operator of the server has everybody log in again.
+    LoggedOut(u32),
 }
 
 /// What became of something that a user did; `None` when the app was closed
@@ -241,13 +245,14 @@ impl Person {
 
     /// The keys by which a backup of what is in `app` now shows whose it is.
     async fn own_keys(&self, app: &App) -> Option<String> {
+        let login = app.account.state().login;
         match &self.is {
             Is::Key { .. } => {
                 let key = StoredKey::read(&app.phone.edge.secrets).await.unwrap();
                 key.map(|key| key.public_key().to_string())
             }
             Is::Regular { .. } => {
-                let held = app.login().device.crypto.held_master_key().await.unwrap();
+                let held = login?.device.crypto.held_master_key().await.unwrap();
                 held.map(|key| key.to_string())
             }
         }
@@ -268,6 +273,7 @@ struct Walk<'a> {
     rng: SeededRng,
     chat: ConversationId,
     both: [Person; 2],
+    users: Vec<UserId>,
     begun: Timestamp,
     story: String,
     did: BTreeMap<String, usize>,
@@ -285,6 +291,7 @@ impl<'a> Walk<'a> {
                 Person::new(world, "Alice", ALICE, kinds[0]),
                 Person::new(world, "Bob", BOB, kinds[1]),
             ],
+            users: Vec::new(),
             begun: world.clock.now(),
             story: format!("seed {seed}, keys {kinds:?}"),
             did: BTreeMap::new(),
@@ -294,6 +301,7 @@ impl<'a> Walk<'a> {
         }
         let [alice, bob] = &walk.both;
         walk.chat = start_chat(alice.app(), bob.app()).await;
+        walk.users = walk.both.iter().map(|person| person.app().user_id()).collect();
         for n in 0..2 {
             walk.both[n].knows = Some(walk.both[1 - n].app().holds().await);
         }
@@ -371,6 +379,12 @@ impl<'a> Walk<'a> {
         true
     }
 
+    /// What works for the account in `app`. After another login, what worked
+    /// for the one before has to end first, which takes a moment.
+    async fn at_work_in(&self, app: &App) -> Modules {
+        self.as_time_goes_by(app.modules()).await
+    }
+
     fn some_turns(&self) -> u32 {
         let most = 4 << self.below(10);
         self.below(most) as u32
@@ -378,13 +392,21 @@ impl<'a> Walk<'a> {
 
     fn some_trouble(&self) -> Option<Trouble> {
         let time = [SECOND, SECOND * 20, MINUTE * 5][self.below(3) as usize];
-        match self.below(10) {
+        match self.below(11) {
             0..=2 => Some(Trouble::Closed(self.some_turns())),
             3 => Some(Trouble::NoServer(self.some_turns(), time)),
             4 => Some(Trouble::NoNetwork(self.some_turns(), time)),
             5 => Some(Trouble::NoAnswer(self.below(30) as u32)),
             6 => Some(Trouble::Away(self.some_turns(), time)),
+            7 => Some(Trouble::LoggedOut(self.some_turns())),
             _ => None,
+        }
+    }
+
+    /// What everybody is logged in with is good for nothing any more.
+    fn logs_everybody_out(&self) {
+        for user in &self.users {
+            self.world.server.matrix().expire_logins(user);
         }
     }
 
@@ -421,6 +443,10 @@ impl<'a> Walk<'a> {
                         app.host.set_lifecycle(LifecycleState::Foreground);
                     };
                     join(app.online.rest_at_once(), comes_back).await;
+                }
+                Some(Trouble::LoggedOut(after)) => {
+                    turns(after).await;
+                    self.logs_everybody_out();
                 }
                 None => {}
             }
@@ -481,21 +507,26 @@ impl<'a> Walk<'a> {
         app.host.set_lifecycle(LifecycleState::Foreground);
     }
 
-    async fn connects(&self, app: &App) {
-        assert!(self.gets_through(app).await, "{:?}", stands(&app.account));
-    }
-
     /// Waits until the app is connected, and answers `false` when its login is
     /// over before that: another phone may have the account, or a new key for
     /// it that the server gets only now, which shuts out whoever has come with
-    /// the one before.
+    /// the one before, or everybody has to log in again.
     async fn gets_through(&self, app: &App) -> bool {
+        if app.account.state().login.is_none() {
+            return false;
+        }
         let (shown, phase) = (app.online.connection(), stands(&app.account).0);
         let is_over = || stands(&app.account).0 != phase;
         self.within("a word of the server", HOUR, async |_| {
             is_over() || *shown.borrow() == Connection::Connected
         })
         .await;
+        if let Some(login) = app.account.state().login
+            && login.server.takeover().await.is_err_and(|error| error.is_login_over())
+        {
+            // The app is about to hear of that.
+            self.within("the end of a login", MINUTE * 5, async |_| is_over()).await;
+        }
         !is_over()
     }
 
@@ -597,6 +628,13 @@ impl<'a> Walk<'a> {
                 Phase::SignedIn if self.gets_through(&app).await => return app,
                 Phase::SignedIn => Some(Ok(())),
                 Phase::SignedOut | Phase::ReadOnly => self.logs_in(n, &app, &mut now).await,
+                Phase::TakeoverPending if along == Along::Phone && !self.can_hand_over(n).await => {
+                    self.note("    the old phone has to log in again itself");
+                    along = Along::Nothing;
+                    let person = &mut self.both[n];
+                    person.may_ask_again |= person.is_renewing;
+                    Some(Ok(()))
+                }
                 Phase::TakeoverPending if along != Along::Nothing && (is_along_first || !restores_first) => {
                     if !self.gets_through(&app).await {
                         continue;
@@ -643,7 +681,6 @@ impl<'a> Walk<'a> {
             self.opens(n).await;
             let app = self.both[n].app.take().expect("an app that is open");
             let app = self.brings_it_to(n, app, None, Along::Nothing).await;
-            self.connects(&app).await;
             let went = self.restores(n, &app, &mut None).await;
             if let Some(Err(error)) = went {
                 self.note(format!("    {} cannot get the keys back: {error:?}", self.both[n].name));
@@ -658,7 +695,7 @@ impl<'a> Walk<'a> {
                 self.resets(n, None).await;
                 continue;
             }
-            let set_up = app.modules().await.set_up;
+            let set_up = self.at_work_in(&app).await.set_up;
             self.within("a phone that is set up", HOUR * 3, async |_| {
                 *set_up.borrow() == Some(SetUp::Ready)
             })
@@ -841,6 +878,15 @@ impl<'a> Walk<'a> {
         Some(Ok(Some(is_own && kept.knows == self.both[n].knows)))
     }
 
+    /// Whether the phone that the user had so far gives anything to another
+    /// one: not when they would have to log in again on it.
+    async fn can_hand_over(&mut self, n: usize) -> bool {
+        self.opens(n).await;
+        let old = self.both[n].app();
+        self.is_well(old);
+        self.gets_through(old).await && stands(&old.account).0 == Phase::SignedIn
+    }
+
     /// The user has the old phone next to that of `new`, to which it sends
     /// everything.
     async fn hands_over(&mut self, n: usize, new: &App, trouble: &mut Option<Trouble>) -> Went {
@@ -970,9 +1016,62 @@ impl<'a> Walk<'a> {
         self.both[n].earlier.push(phone);
         if let Some(old) = &self.both[n].app {
             self.is_well(old);
-            self.within("the old phone", HOUR, async |_| old.is_at_work().await)
-                .await;
+            self.within("the old phone", HOUR, async |_| {
+                stands(&old.account).0 == Phase::ReadOnly || old.is_at_work().await
+            })
+            .await;
         }
+    }
+
+    /// The operator of the server has everybody log in again, which the two do
+    /// at once, or when they need the account the next time.
+    async fn has_everybody_log_in_again(&mut self) {
+        self.note("everybody has to log in again");
+        let mut had_keys = [false; 2];
+        for (had, person) in had_keys.iter_mut().zip(&self.both) {
+            let login = person.app.as_ref().and_then(|app| app.account.state().login);
+            if let (Some(app), Some(login)) = (&person.app, login) {
+                let held = login.device.crypto.held_master_key().await.unwrap();
+                *had = held == Some(self.shown_identity(app));
+            }
+        }
+        self.logs_everybody_out();
+        let first = self.below(2) as usize;
+        for n in [first, 1 - first] {
+            if self.below(4) != 0 {
+                self.logs_in_again(n, had_keys[n]).await;
+            }
+        }
+    }
+
+    /// The user logs in again on the phone that they have. When it `had_keys`
+    /// before, they need nothing else for that.
+    async fn logs_in_again(&mut self, n: usize, had_keys: bool) {
+        self.opens(n).await;
+        let Some(app) = self.both[n].app.take() else {
+            return;
+        };
+        let trouble = self.some_trouble();
+        self.note(format!(
+            "{} logs in again, {trouble:?}, had the keys: {had_keys}",
+            self.both[n].name
+        ));
+        self.counts("logs in again");
+        let written_down = match &mut self.both[n].is {
+            Is::Regular { passwords, .. } if had_keys => mem::take(passwords),
+            _ => Vec::new(),
+        };
+        self.is_well(&app);
+        self.gets_through(&app).await;
+        let app = self.brings_it_to(n, app, trouble, Along::Nothing).await;
+        if had_keys {
+            self.counts("has its keys again");
+            assert_eq!(self.security(&app).await.encryption, Encryption::Ready);
+        }
+        if let Is::Regular { passwords, .. } = &mut self.both[n].is {
+            passwords.extend(written_down);
+        }
+        self.both[n].app = Some(app);
     }
 
     /// What there is for the next phone.
@@ -998,11 +1097,10 @@ impl<'a> Walk<'a> {
         let content = json!({ "msgtype": "m.text", "body": text });
         let content = content.as_object().unwrap().clone();
         let chat = &self.chat;
-        let sent = app
+        let sends = app
             .online
-            .with(|modules| async move { modules.chats.send(chat, content, None).await })
-            .await;
-        match sent {
+            .with(|modules| async move { modules.chats.send(chat, content, None).await });
+        match self.as_time_goes_by(sends).await {
             Ok(_) => self.note(format!("writes “{text}”")),
             Err(error) => {
                 self.note(format!("cannot write “{text}”: {error:?}"));
@@ -1027,7 +1125,7 @@ impl<'a> Walk<'a> {
         let chat = self.chat.clone();
         let person = &self.both[n];
         let name = person.name;
-        let modules = person.app().modules().await;
+        let modules = self.at_work_in(person.app()).await;
         let _open = match modules.chats.open(&chat).await {
             Ok(open) => open,
             Err(error) => {
@@ -1043,7 +1141,7 @@ impl<'a> Walk<'a> {
         if view.alerts.is_empty() {
             return Vec::new();
         }
-        let modules = person.app().modules().await;
+        let modules = self.at_work_in(person.app()).await;
         let peer = view.peer.clone().expect("the peer");
         let registered = modules.chats.registered(peer.clone()).await.unwrap();
         let check = match modules.identity.check_contact(&peer).await {
@@ -1235,7 +1333,7 @@ impl<'a> Walk<'a> {
         let Some(peer) = peer else {
             return true;
         };
-        let modules = self.both[n].app().modules().await;
+        let modules = self.at_work_in(self.both[n].app()).await;
         let registered = modules.chats.registered(peer).await.unwrap();
         !matches!(registered, Registered::Key(_))
     }
@@ -1327,7 +1425,7 @@ impl<'a> Walk<'a> {
         let n = self.below(2) as usize;
         let name = self.both[n].name;
         let is_open = self.both[n].app.is_some();
-        match self.below(39) {
+        match self.below(41) {
             0..=7 => self.writes(n).await,
             8 if is_open => {
                 self.note(format!("{name} closes the app"));
@@ -1353,7 +1451,7 @@ impl<'a> Walk<'a> {
                 self.note("the server is there");
                 self.world.server.set_reachable(true);
             }
-            14 if is_open => {
+            14 if is_open && stands(&self.both[n].app().account).0 == Phase::SignedIn => {
                 self.answers(n).await;
             }
             15 | 16 => {
@@ -1377,6 +1475,7 @@ impl<'a> Walk<'a> {
             33 => self.thinks_better_of_it(n).await,
             34 | 35 => self.loses_the_phone(n).await,
             36..=38 => self.leaves_the_app(n).await,
+            39 | 40 => self.has_everybody_log_in_again().await,
             _ => {}
         }
         if self.below(3) != 0 {
@@ -1389,7 +1488,7 @@ impl<'a> Walk<'a> {
     /// that it is to go.
     async fn lets_it_go(&mut self, n: usize) {
         let app = self.both[n].app();
-        let modules = app.modules().await;
+        let modules = self.at_work_in(app).await;
         let mut went = Vec::new();
         for message in waiting(app, &self.chat).await {
             if message.progress == Progress::Waits(WaitsFor::FromBackup) {

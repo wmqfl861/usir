@@ -380,6 +380,8 @@ struct Server {
 #[derive(Default)]
 struct Account {
     devices: BTreeMap<DeviceId, Device>,
+    /// Those that are gone, as their phones still have them.
+    earlier_devices: BTreeMap<DeviceId, Device>,
     identity: Option<Identity>,
     room_account_data: BTreeMap<(RoomId, String), Value>,
     /// Global account data by type: secret storage (`secrets.rs`).
@@ -429,6 +431,9 @@ struct Device {
     /// Shown to other accounts. False once the server has replaced the
     /// account's devices; the device itself still works.
     hidden: bool,
+    /// Its login is over: no sync brings it anything any more, be it a room key
+    /// or another identity of the account.
+    is_out: bool,
     /// The name it gave itself.
     name: Option<String>,
     /// When the server last heard from it, as far as that says so.
@@ -1016,13 +1021,19 @@ impl Gap {
 }
 
 impl Account {
+    /// What the phone that is `device`, or was it, has in its stores.
+    fn stored(&self, device: &DeviceId) -> Option<&Device> {
+        self.devices.get(device).or_else(|| self.earlier_devices.get(device))
+    }
+
     /// The server shows `master_key` as the account's identity from now on.
     /// It has signed no device yet, and the devices that hold the private
     /// keys of another one drop them, as matrix-sdk does once it sees that.
     fn show_identity(&mut self, master_key: MasterKey) {
         for device in self.devices.values_mut() {
             device.signed = false;
-            device.private_keys.take_if(|held| *held != master_key);
+            let is_out = device.is_out;
+            device.private_keys.take_if(|held| !is_out && *held != master_key);
         }
         self.identity = Some(Identity { master_key });
     }
@@ -1633,7 +1644,13 @@ impl Server {
                 let master_key = self.master_key(sender).filter(|_| self.cross_signed(sender, device));
                 let (megolm, new_holders) = self.room_mut(room_id)?.encrypt(&me, master_key, &devices, fresh);
                 for holder in &new_holders {
-                    self.tell_of_keys(holder, room_id, [megolm.session]);
+                    if self.device_mut(holder).is_some_and(|device| device.is_out) {
+                        // It waits at the server, for nobody.
+                        let sessions = &mut self.room_mut(room_id)?.sessions;
+                        sessions[megolm.session].holders.remove(holder);
+                    } else {
+                        self.tell_of_keys(holder, room_id, [megolm.session]);
+                    }
                 }
                 Some(megolm)
             }
@@ -3607,10 +3624,47 @@ impl FakeMatrixClient {
         }
     }
 
+    /// Has this device do `takes`, which takes the private keys of the
+    /// account's identity. Like the real client it notes which identity that is
+    /// a moment before the keys are there: others may look in between, and the
+    /// app may end.
+    async fn take_private_keys<T>(
+        &self,
+        takes: impl FnOnce(&mut Server, &(UserId, DeviceId)) -> Result<T> + Send,
+    ) -> Result<T> {
+        self.use_stores().await;
+        let (me, taken, done) = {
+            let mut server = self.server.lock();
+            let me = self.me(&server)?;
+            self.lock().verifications.give_up(&mut server, &me);
+            let had = server.device_mut(&me).and_then(|device| device.private_keys.clone());
+            let done = takes(&mut server, &me)?;
+            let held = server.device_mut(&me).map(|device| &mut device.private_keys);
+            let taken = held.and_then(|held| held.take_if(|held| Some(&*held) != had.as_ref()));
+            (me, taken, done)
+        };
+        if let Some(taken) = taken {
+            yield_now().await;
+            let mut server = self.server.lock();
+            let is_shown = server.master_key(&me.0).as_ref() == Some(&taken);
+            if let Some(device) = server.device_mut(&me).filter(|_| is_shown) {
+                device.private_keys = Some(taken);
+            }
+        }
+        Ok(done)
+    }
+
     /// The logged-in account and device, checked against the server.
     fn me(&self, server: &Server) -> Result<(UserId, DeviceId)> {
         let session = self.lock().session.clone().ok_or_else(UsirError::no_session)?;
         server.device_of(&session.access_token)
+    }
+
+    /// The same by what this device itself has in its stores, which it has also
+    /// once its login is over.
+    fn stored_me(&self) -> Result<(UserId, DeviceId)> {
+        let session = self.lock().session.clone().ok_or_else(UsirError::no_session)?;
+        Ok((session.user_id, session.device_id))
     }
 
     /// The same for what a suspended account cannot do.
@@ -4795,15 +4849,28 @@ impl CryptoGateway for FakeMatrixClient {
     /// client with its next sync or question.
     async fn held_master_key(&self) -> Result<Option<MasterKey>> {
         self.use_stores().await;
-        let own = self.own_identity(&self.server.lock())?;
-        Ok(own.master_key.filter(|_| own.has_private_keys))
+        let (user, device) = self.stored_me()?;
+        let server = self.server.lock();
+        let Some(account) = server.accounts.get(&user) else {
+            return Ok(None);
+        };
+        // It hears of no other identity once its login is over.
+        let is_shown = |device: &Device, held: &MasterKey| {
+            let shown = account.identity.as_ref().map(|identity| &identity.master_key);
+            device.is_out || shown == Some(held)
+        };
+        let held = account.stored(&device).and_then(|device| {
+            let held = device.private_keys.as_ref();
+            held.filter(|held| is_shown(device, held))
+        });
+        Ok(held.cloned())
     }
 
     async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
         self.use_stores().await;
+        let (user, device) = self.stored_me()?;
         let server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        let device = server.account(&me)?.devices.get(&device);
+        let device = server.accounts.get(&user).and_then(|account| account.stored(&device));
         Ok(device.and_then(|device| device.held_identities.last().cloned()))
     }
 
@@ -4868,24 +4935,19 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn export_private_keys(&self) -> Result<PrivateKeys> {
         self.use_stores().await;
-        let server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        server.export_private_keys(&me, &device)
+        let (user, device) = self.stored_me()?;
+        self.server.lock().export_private_keys(&user, &device)
     }
 
     async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
-        self.use_stores().await;
-        let mut server = self.server.lock();
-        let me = self.me(&server)?;
-        self.lock().verifications.give_up(&mut server, &me);
-        server.import_private_keys(&me.0, &me.1, keys)
+        self.take_private_keys(|server, me| server.import_private_keys(&me.0, &me.1, keys))
+            .await
     }
 
     async fn export_room_keys(&self) -> Result<BoxStream<'static, Result<Value>>> {
         self.use_stores().await;
-        let server = self.server.lock();
-        let holder = self.me(&server)?;
-        let room_keys = server.export_room_keys(&holder);
+        let holder = self.stored_me()?;
+        let room_keys = self.server.lock().export_room_keys(&holder);
         Ok(stream::iter(room_keys.into_iter().map(Ok)).boxed())
     }
 
@@ -4994,11 +5056,8 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
-        self.use_stores().await;
-        let mut server = self.server.lock();
-        let me = self.me(&server)?;
-        self.lock().verifications.give_up(&mut server, &me);
-        server.recover(&me.0, &me.1, secret)
+        self.take_private_keys(|server, me| server.recover(&me.0, &me.1, secret))
+            .await
     }
 
     async fn change_recovery_secret(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {

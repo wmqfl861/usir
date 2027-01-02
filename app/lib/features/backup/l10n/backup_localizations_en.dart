@@ -146,7 +146,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupOnlyReadLoggedOut =>
-      'The account is no longer logged in on this phone, and its encryption keys went with the login. If you can log in again, better do that first, then export.';
+      'The account is no longer logged in on this phone, so its encryption keys do not go into the file. If you can log in again, better do that first, then export.';
 
   @override
   String get backupOnlyReadNoKey =>

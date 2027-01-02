@@ -208,6 +208,7 @@
   "communitiesFilesDeletedOwn": "The operator of the server deleted a file of yours",
   "communitiesFilesWhy": "See why",
   "communitiesFilesKeyMissing": "The key of this file is not here yet. The file shows as soon as it is.",
+  "communitiesFilesNotThereYet": "This file was sent before you joined or just after, or before you logged in on this phone, so it cannot be opened here. If it stays like this, you can ask for it to be sent again.",
   "communitiesFilesDamaged": "There is a file here whose details are damaged and cannot be read",
   "communitiesFilesNotEncrypted": "One file is not encrypted, and nobody can tell who uploaded it, so the app does not open it",
   "communitiesFilesUnknownDevice": "One file came from a device that nobody vouches for, and nobody can tell who uploaded it, so the app does not open it",

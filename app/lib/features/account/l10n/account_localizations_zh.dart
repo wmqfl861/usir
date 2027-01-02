@@ -406,7 +406,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String accountRepairLogInText(String kind) {
     String _temp0 = intl.Intl.selectLogic(kind, {
       'key': '密钥还在这台手机上，点一下就行。',
-      'other': '重新登录以后，要用恢复密钥、恢复密码或者备份文件，才能接着收发加密的消息。',
+      'other': '登录以后，这台手机接着用原来的密钥。中间在别的手机上登录过的，要用恢复密钥、恢复密码或者备份文件取回密钥。',
     });
     return '$_temp0';
   }
@@ -416,7 +416,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountRepairNoRecoveryText =>
-      '这个账号还没有恢复密钥。修好以后要是得重新登录，又没有它，就只能重新设置加密，和你私聊的人都会看到提醒。';
+      '这个账号还没有恢复密钥。这台手机上的密钥要是也坏了，没有它就只能重新设置加密，和你私聊的人都会看到提醒。';
 
   @override
   String get accountRepairGo => '开始修复';

@@ -814,6 +814,10 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'The key of this file is not here yet. The file shows as soon as it is.';
 
   @override
+  String get communitiesFilesNotThereYet =>
+      'This file was sent before you joined or just after, or before you logged in on this phone, so it cannot be opened here. If it stays like this, you can ask for it to be sent again.';
+
+  @override
   String get communitiesFilesDamaged =>
       'There is a file here whose details are damaged and cannot be read';
 

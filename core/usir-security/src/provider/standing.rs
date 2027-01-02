@@ -37,7 +37,7 @@ impl DeviceIdentity {
         // A rotation of the key goes on and replaces the identity as well.
         let is_paused = self.crypto.paused_for_key_rotation()?;
         let held = self.crypto.held_master_key().await?;
-        if held.is_none() && !is_paused && self.crypto.last_held_master_key().await?.is_some() {
+        if held.is_none() && !is_paused && self.is_replaced(&user).await? {
             concerns.push(Concern::IdentityReplaced);
         }
 
@@ -70,6 +70,18 @@ impl DeviceIdentity {
             concerns,
             shows_qr_code: may_be_shown && !is_paused,
         })
+    }
+
+    /// Whether the account `user` has another encryption identity than the last
+    /// one that this device held. That it holds none does not say so: it notes
+    /// which one it is about to hold a moment before the private keys are in
+    /// place, and somebody may look just then.
+    async fn is_replaced(&self, user: &UserId) -> Result<bool> {
+        let last = self.crypto.last_held_master_key().await?;
+        if last.is_none() {
+            return Ok(false);
+        }
+        Ok(self.crypto.peer_cross_signing(user).await?.master_key != last)
     }
 
     /// What is wrong with the key of the key identity `user` on this phone, if

@@ -615,10 +615,31 @@ async fn a_message_opens_once_its_key_is_there() {
     server.delay_room_keys(room, &two.bob.user).unwrap();
     let event = two.alice_sends(text("Hi")).await;
     let sealed = to_him.shows(event.as_str(), |_| true).await;
-    let reason = UnreadableReason::KeyMissing;
-    assert_eq!(sealed.content, MessageContent::Unreadable { reason });
+    assert!(matches!(sealed.content, MessageContent::Unreadable { .. }));
     server.deliver_room_keys(room, &two.bob.user).unwrap();
     to_him.shows(event.as_str(), |view| view.content == says("Hi")).await;
+}
+
+/// Whoever wrote it may not have heard yet that Bob is there, and does not give
+/// him the key later.
+#[tokio::test]
+async fn a_message_from_when_this_phone_had_only_just_come_says_why_it_has_no_key() {
+    let two = Two::meet().await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    let (room, server) = (&two.his.place.room, &two.world.matrix);
+    server.delay_room_keys(room, &two.bob.user).unwrap();
+    let sealed = async |to_him: &mut Pane, reason| {
+        let event = two.alice_sends(text("Hi")).await;
+        let sealed = to_him.shows(event.as_str(), |_| true).await;
+        assert_eq!(sealed.content, MessageContent::Unreadable { reason });
+        event
+    };
+    let first = sealed(&mut to_him, UnreadableReason::NotThereYet).await;
+    two.world.clock.advance(Duration::from_mins(1));
+    sealed(&mut to_him, UnreadableReason::KeyMissing).await;
+    // It may come nevertheless.
+    server.deliver_room_keys(room, &two.bob.user).unwrap();
+    to_him.shows(first.as_str(), |view| view.content == says("Hi")).await;
 }
 
 #[tokio::test]
