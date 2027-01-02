@@ -116,7 +116,7 @@ class Walk:
         #: What happened, one line each.
         self.log: list[str] = []
         self.refusals: Counter[str] = Counter()
-        self._began = time.monotonic()
+        self._began, self._began_at = time.monotonic(), 1000 * time.time()
         self._count = self._bursts = 0
         self._pending: list[tuple[str, Answer, Callable[[str], None]]] = []
         #: The SHA-256 of what was sent, by what the message says.
@@ -288,7 +288,7 @@ class Walk:
         """What waits for the messages and files of the walk that `phone` shows in `place`."""
         if place.is_files:
             files = phone.begin("group files", community=place.community, patience=patience)
-            return lambda: [it for it in files.get() if it["says"].startswith(f"{self.name}-")]
+            return lambda: [it for it in files.get() if self._is_of_this_walk(it)]
         page = phone.begin(
             "since",
             place=place.calls[phone.name],
@@ -304,6 +304,12 @@ class Walk:
             return [item for item in found["items"] if item["kind"] != "note"][1:]
 
         return items
+
+    def _is_of_this_walk(self, file: Item) -> bool:
+        """One that the phone cannot read has no name."""
+        if file["kind"] == "unreadable":
+            return file["at"] > self._began_at
+        return file["says"].startswith(f"{self.name}-")
 
     def _find(
         self,
