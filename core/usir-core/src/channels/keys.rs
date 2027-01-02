@@ -3,6 +3,8 @@
 //! Messages whose key comes later than they do, or of whose key it turns out
 //! later whose it is.
 
+use std::collections::BTreeSet;
+
 use usir_types::archive::{Doubt, Marks, MessageRecord, Unreadable};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{ConversationId, Result, RoomId, RoomKeyId};
@@ -13,6 +15,21 @@ use super::recalls::is_recall;
 use super::work::{Work, is_message};
 
 impl Inner {
+    /// Looks again at all messages of `room` that wait for news of their keys.
+    ///
+    /// Whoever lets the account in hands the keys over with the invitation, so
+    /// they are there before a sync says that it has come in. Until then the
+    /// phone may not know what the room is, when it was opened meanwhile, and
+    /// does not know since when it is there.
+    pub(super) async fn open_all(&self, room: &RoomId) -> Result<()> {
+        let waiting = Waiting::in_room(&*self.archive, room).await?;
+        let keys: BTreeSet<_> = waiting.into_iter().map(|waiting| waiting.key).collect();
+        for key in &keys {
+            self.open(room, key).await?;
+        }
+        Ok(())
+    }
+
     /// See [`super::Channels::open`].
     pub(super) async fn open(&self, room: &RoomId, key: &RoomKeyId) -> Result<()> {
         let Some(channel) = self.channel(room).await? else {
@@ -41,7 +58,9 @@ impl Inner {
         messages.sort_by_key(|(message, ..)| message.timestamp);
         for (message, event, waiting) in messages {
             let seen = self.matrix.look_again(&event).await?;
-            if seen != event {
+            // The account can have come back since the message came.
+            let (doubt, _) = work.doubt_about(&seen, message.timestamp);
+            if seen != event || doubt != message.marks().doubt {
                 work.see_again(&message, &seen, &waiting).await?;
             }
         }

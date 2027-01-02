@@ -78,6 +78,12 @@ impl<'a> News<'a> {
         all
     }
 
+    /// Whether it says where `me` came into the room.
+    fn has_join_of(&self, me: &UserId) -> bool {
+        let mut events = self.stretches.iter().flat_map(|stretch| &stretch.timeline);
+        events.any(|event| is_join_of(event, me))
+    }
+
     /// Whether `me` is not in the room any more.
     fn is_over_for(&self, me: &UserId) -> bool {
         let mut events = self.stretches.iter().flat_map(|s| s.timeline.iter().chain(&s.state));
@@ -108,6 +114,9 @@ impl Inner {
                 let mut work = Work::on(self, news.room, Some(channel.clone())).await?;
                 work.arrive(stretch, is_first).await?;
                 work.finish().await?;
+            }
+            if news.has_join_of(&self.me) {
+                self.open_all(news.room).await?;
             }
         }
         if is_over {
