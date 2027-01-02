@@ -109,6 +109,67 @@ def test_it_begins_after_the_latest_of_several_gaps() -> None:
     assert server.sync(100)[0] == server.everything(100)
 
 
+@pytest.mark.parametrize("noted", [True, False])
+@pytest.mark.parametrize("limit", [1, 3, 4, 5, 100])
+def test_whoever_left_and_came_back_since_the_last_sync_hears_that_something_is_missing(
+    limit: int, noted: bool
+) -> None:
+    """Nobody else of this server was in the room meanwhile, and others went on writing there."""
+    for repaired in (True, False):
+        server = Server(repaired=repaired)
+        last = server.talk("before", 5)
+        since = server.now()
+        server.talk("missed", 3, server.talk("leaves", 1, last), here=False)
+        server.talk("back", 4, "missed3")
+        if not noted:
+            server.connection.execute("DELETE FROM timeline_gaps")
+        begins = down("back", 4) + ([] if repaired else ["leaves1", *down("before", 5)])
+        assert server.sync(limit, since=since) == (begins[:limit], True)
+
+
+@pytest.mark.parametrize("limit", [1, 3, 4, 5, 100])
+def test_what_came_since_the_last_sync_stays_in_one_piece(limit: int) -> None:
+    """Nothing is missing there, and what came late stays where it came. Where something is missing
+    from before they left, or right before what came, the page ends."""
+    got = []
+    for repaired in (True, False):
+        server = Server(repaired=repaired)
+        server.talk("late", 1, server.talk("before", 5), here=False)
+        since = server.now()
+        server.talk("back", 4, server.talk("leaves", 1, "before5"))
+        server.get("late1")
+        got.append(server.sync(limit, since=since))
+    assert got[0] == got[1]
+    assert got[0][0] == ["late1", *down("back", 4), "leaves1", *down("before", 5)][:limit]
+
+    server = Server()
+    server.talk("before", 5, server.talk("missed", 3, server.talk("first", 5), here=False))
+    since = server.now()
+    server.talk("back", 4, "before5")
+    server.get(server.talk("late", 1, "back1", here=False))
+    begins = ["late1", *down("back", 4), *down("before", 5)]
+    assert server.sync(limit, since=since) == (begins[:limit], True)
+
+    server = Server()
+    server.talk("missed", 3, server.talk("before", 5), here=False)
+    since = server.now()
+    server.talk("back", 4, "missed3")
+    assert server.sync(limit, since=since) == (down("back", 4)[:limit], True)
+
+
+def test_only_whoever_has_come_back_is_looked_at(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The syncs of all others, who stayed in the room, ask nothing more of the database."""
+    server = Server()
+    server.talk("missed", 3, server.talk("before", 5), here=False)
+    since = server.now()
+    server.talk("after", 4, "missed3")
+    server.connection.execute("DELETE FROM timeline_gaps")
+    monkeypatch.setattr(server.older_messages._missed, "holes", None)
+    assert server.sync(100, joined=False, since=since) == (down("after", 4), False)
+    with pytest.raises(TypeError):
+        server.sync(100, since=since)
+
+
 @pytest.mark.parametrize("limit", [1, 10, 29, 30, 100])
 def test_what_is_missing_further_back_changes_nothing(limit: int) -> None:
     got = []
@@ -526,6 +587,10 @@ def test_a_new_room_begins_after_what_is_missing(seed: int) -> None:
         assert min(server.all[name].depth for name in begins) >= max(
             (server.all[name].depth for name in there - {*begins}), default=0
         )
+        assert more or {*begins} == everything
+        since = two.chance.randint(0, server.now())
+        begins, more = server.sync(limit, since=since)
+        assert {*begins} <= there
         assert more or {*begins} == everything
         two.page()  # some of what is missing may come before the next one asks
 

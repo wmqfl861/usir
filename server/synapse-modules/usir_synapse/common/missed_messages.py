@@ -135,6 +135,10 @@ class MissedMessages:
         down_to = reached.topological if reached and reached.topological else 0
         return page, await self._missing(room_id, from_key, since, late, down_to)
 
+    async def holes(self, room_id: str, down_to: int) -> list[Hole]:
+        """Where something is missing in a room, from its latest message back to this depth."""
+        return await self._missing(room_id, RoomStreamToken(stream=LAST), None, {}, down_to)
+
     async def _came_late(self, room_id: str, since: int) -> dict[str, Late]:
         """What has filled gaps that this server got after ``since``, by event ID."""
 

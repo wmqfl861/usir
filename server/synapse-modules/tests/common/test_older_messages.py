@@ -15,6 +15,7 @@ import synapse.server  # before its handlers, which import one another in a circ
 from synapse.handlers.federation import FederationHandler
 from synapse.handlers.federation_event import FederationEventHandler
 from synapse.handlers.pagination import PaginationHandler
+from synapse.handlers.sync import SyncHandler
 from synapse.storage.databases.main.stream import StreamWorkerStore
 from synapse.types import RoomStreamToken
 from twisted.internet import defer
@@ -387,7 +388,7 @@ def test_synapse_still_has_what_the_repair_reaches_into() -> None:
         for name, parameter in read.parameters.items()
         if name != "self"
     )
-    for method in ("get_clock", "get_datastores", "get_pagination_handler"):
+    for method in ("get_clock", "get_datastores", "get_pagination_handler", "get_sync_handler"):
         assert hasattr(synapse.server.HomeServer, method), method
     # Where a round begins, and where each of its messages is written.
     assert "self._process_pulled_events(" in inspect.getsource(FederationEventHandler.backfill)
@@ -397,3 +398,13 @@ def test_synapse_still_has_what_the_repair_reaches_into() -> None:
     answer = inspect.getsource(PaginationHandler.get_messages)
     assert answer.count("self.store.paginate_room_events_by_topological_ordering(") == 2
     assert "did_backfill = await self.hs.get_federation_handler().maybe_backfill(" in answer
+    # What a sync says of a room, and to whom the room is new.
+    assert parameters(SyncHandler._load_filtered_recents) == [
+        "room_id",
+        "sync_result_builder",
+        "sync_config",
+        "upto_token",
+        "since_token",
+        "potential_recents",
+        "newly_joined_room",
+    ]
