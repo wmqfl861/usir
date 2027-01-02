@@ -540,7 +540,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesContactUpdating => '对方正在更换密钥';
 
   @override
-  String get messagesContactUpdatingText => '一般几秒钟就好。一分钟以后这里会再看一次，不用你做什么。';
+  String get messagesContactUpdatingText => '一般几秒钟就好。这里会自己再看，不用你做什么。';
 
   @override
   String get messagesContactUnproven => '对方还拿不出身份证明';

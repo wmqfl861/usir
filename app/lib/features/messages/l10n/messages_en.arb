@@ -158,7 +158,7 @@
   "messagesContactUnconfirmedText": "The chats on this phone were restored from the server, and it does not remember the identity they had before. It has only the servers’ word for who they are.",
   "messagesContactUnconfirmedAsk": "It is best to meet them and scan the QR code on their phone; you can also ask them by phone and then confirm. Until you confirm, nothing is sent to them.",
   "messagesContactUpdating": "They are changing their key",
-  "messagesContactUpdatingText": "This usually takes seconds. This page looks again in a minute. There is nothing for you to do.",
+  "messagesContactUpdatingText": "This usually takes seconds. This page looks again by itself. There is nothing for you to do.",
   "messagesContactUnproven": "No proof of their identity yet",
   "messagesContactUnprovenText": "They use a key identity, which their own key should prove, but the servers have no such proof.",
   "messagesContactUnprovenAsk": "Scan the QR code on their phone in person first; only then can you chat with them in private or invite them to a community. Their app adds the proof when it is online, so you can also look again later.",

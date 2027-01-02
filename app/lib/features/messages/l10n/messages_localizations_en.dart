@@ -592,7 +592,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesContactUpdatingText =>
-      'This usually takes seconds. This page looks again in a minute. There is nothing for you to do.';
+      'This usually takes seconds. This page looks again by itself. There is nothing for you to do.';
 
   @override
   String get messagesContactUnproven => 'No proof of their identity yet';

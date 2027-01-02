@@ -1050,7 +1050,7 @@ abstract class MessagesLocalizations {
   /// Explains messagesContactUpdating.
   ///
   /// In zh, this message translates to:
-  /// **'一般几秒钟就好。一分钟以后这里会再看一次，不用你做什么。'**
+  /// **'一般几秒钟就好。这里会自己再看，不用你做什么。'**
   String get messagesContactUpdatingText;
 
   /// On the page of messagesContact: a key identity whose app has not published the proof yet.

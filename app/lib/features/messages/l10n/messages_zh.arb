@@ -718,7 +718,7 @@
   "@messagesContactUpdating": {
     "description": "On the page of messagesContact: passes by itself."
   },
-  "messagesContactUpdatingText": "一般几秒钟就好。一分钟以后这里会再看一次，不用你做什么。",
+  "messagesContactUpdatingText": "一般几秒钟就好。这里会自己再看，不用你做什么。",
   "@messagesContactUpdatingText": {
     "description": "Explains messagesContactUpdating."
   },

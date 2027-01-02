@@ -257,8 +257,9 @@ pub enum ChatAlert {
     /// The peer is changing its identity key, and what its server shows does
     /// not fit together yet, which usually takes seconds. The app says that
     /// the peer is updating. Nothing is sent, and there is nothing to
-    /// confirm: this phone checks again after a minute, and only what still
-    /// does not fit then is [`Self::IdentityRefused`].
+    /// confirm: this phone looks again after some seconds, and a few times
+    /// more. Only what still does not fit after a minute is
+    /// [`Self::IdentityRefused`].
     IdentityUpdating,
     /// The peer's identity fails its check, for example because someone
     /// shows it with a key the peer has replaced. Nothing is sent, and

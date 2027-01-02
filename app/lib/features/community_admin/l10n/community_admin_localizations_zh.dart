@@ -147,7 +147,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminIdentityNotSetUpText => '对方登录 U社 以后，App 会自己设好。到时候再试一次。';
 
   @override
-  String get adminIdentityUpdatingText => '一般几秒钟就好。过一分钟再试一次。';
+  String get adminIdentityUpdatingText => '一般几秒钟就好，过一会儿再试一次。';
 
   @override
   String get adminIdentityRefusedText =>

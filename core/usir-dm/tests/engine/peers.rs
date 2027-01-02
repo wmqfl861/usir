@@ -584,9 +584,9 @@ fn a_declaration_behind_a_new_identity_is_a_warning_only_after_a_minute() {
     alice.identity.devices_changed(&bob.user);
     world.run();
     assert_eq!(alerts(&alice), [ChatAlert::IdentityUpdating]);
-    world.pass(MINUTE / 2);
+    world.pass(4 * SECOND);
     declare(&mut world, &bob);
-    world.pass(MINUTE / 2);
+    world.pass(SECOND);
     assert_eq!(alerts(&alice), [ChatAlert::IdentityChanged]);
     assert_eq!(checks(&alice), 2);
     world.confirm(&alice, &bob.user);
@@ -612,6 +612,65 @@ fn a_declaration_behind_a_new_identity_is_a_warning_only_after_a_minute() {
     world.check_peer(&alice, &chat).unwrap();
     assert_eq!(alerts(&alice), [ChatAlert::IdentityChanged]);
     assert_eq!(checks(&alice), 1);
+}
+
+#[test]
+fn a_new_declaration_is_looked_for_again_and_again_for_a_minute() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), key_phone(&mut world));
+    let chat = world.chat(&alice, &bob);
+    reset(&mut world, &bob);
+    alice.identity.devices_changed(&bob.user);
+    world.run();
+    assert!(has_checked(&alice));
+    let looks = (1..=3600).filter(|_| {
+        world.pass(SECOND);
+        has_checked(&alice)
+    });
+    assert_eq!(looks.collect::<Vec<_>>(), [5, 10, 20, 40, 60]);
+    assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityRefused]);
+}
+
+#[test]
+fn what_waits_for_a_new_identity_goes_once_the_user_has_confirmed_it() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), key_phone(&mut world));
+    let chat = world.chat(&alice, &bob);
+    reset(&mut world, &bob);
+    alice.identity.devices_changed(&bob.user);
+    world.run();
+    world.send(&alice, &chat, "one").unwrap();
+    world.pass(4 * SECOND);
+    declare(&mut world, &bob);
+    world.pass(SECOND);
+    assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityChanged]);
+    world.sync(&bob);
+    assert_eq!(world.messages(&bob, &chat), []);
+    world.confirm(&alice, &bob.user);
+    world.sync(&bob);
+    assert_eq!(world.messages(&bob, &chat), [("alice".to_owned(), "one".to_owned())]);
+}
+
+/// Alice accepted the request while Bob changed his identity, and her app
+/// ended before it had an answer.
+#[test]
+fn an_accepted_request_waits_no_longer_than_for_the_declaration() {
+    let mut world = World::new();
+    let (mut alice, bob) = (world.phone("alice"), key_phone(&mut world));
+    let chat = world.start(&bob, start(&alice.user)).unwrap();
+    reset(&mut world, &bob);
+    world.sync(&alice);
+    let check = alice.network.hold(Call::CheckContact);
+    let accepting = alice.accepting(&chat);
+    world.begin(accepting);
+    world.close(&mut alice);
+    check.open();
+    world.open(&mut alice);
+    world.pass(4 * SECOND);
+    declare(&mut world, &bob);
+    assert_eq!(alice.state(&chat), Some(ChatState::Incoming));
+    world.pass(SECOND);
+    assert_eq!(alice.state(&chat), Some(ChatState::Active));
 }
 
 #[test]
@@ -699,7 +758,7 @@ fn a_chat_does_not_start_while_the_peer_changes_its_identity() {
     let error = world.start(&carol, start(&bob.user)).unwrap_err();
     assert_eq!(
         (error.kind, error.code.as_str(), error.retry_after_ms),
-        (ErrorKind::Unavailable, codes::IDENTITY_UPDATING, Some(60_000))
+        (ErrorKind::Unavailable, codes::IDENTITY_UPDATING, Some(5_000))
     );
     world.pass(MINUTE);
     let error = world.start(&carol, start(&bob.user)).unwrap_err();
