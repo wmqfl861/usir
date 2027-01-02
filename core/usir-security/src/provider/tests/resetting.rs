@@ -327,11 +327,13 @@ async fn goes_on(
     let is_key = phone.mnemonic.is_some();
     let rest = phone.identity.archive.record(MODULE, "reset").await.unwrap();
     let is_done = is_another(setup, &before) && rest.is_none();
-    // It says so for as long as what it writes goes where it went before.
+    // It says so for as long as what it writes goes where it went before, and
+    // never takes it for what somebody else did.
     let held = phone.identity.crypto.held_master_key().await.unwrap();
-    let is_held = held.is_some_and(|held| held != before.master_key);
+    let is_gone = held.as_ref() != Some(&before.master_key);
     let is_half = phone.identity.is_half_reset().await.expect(what);
-    assert_eq!(is_half, is_held && !is_done, "{what}");
+    assert_eq!(is_half, is_gone && !is_done, "{what}");
+    assert_eq!(phone.identity.standing().await.expect(what).concerns, [], "{what}");
     if !is_key {
         phone.identity.look_at_recovery().await.expect(what);
         let is_whole = is_done || !is_another(setup, &before);
@@ -727,8 +729,7 @@ fn it_goes_on_wherever_it_was_stopped() {
 }
 
 /// The server takes the new identity, and its answer gets lost. The phone
-/// still has the keys and goes on with them, until the app is closed: then
-/// nobody has them, and the user can start over once more.
+/// still has the keys and goes on with them, also when the app was closed.
 #[test]
 fn the_answer_to_the_new_identity_gets_lost() {
     block_on(async {
@@ -746,29 +747,47 @@ fn the_answer_to_the_new_identity_gets_lost() {
                 .finish_reset(&verified.pending, &verified.credential);
             assert_eq!(lost.await.unwrap_err().kind, ErrorKind::Network, "{what}");
             assert!(is_another(&setup, &before), "{what}");
-            if left != Left::Nothing {
-                let shown = setup.server.shown_identity(&user);
-                goes_on(&setup, before, Some(&verified), (left, then), &what).await;
-                assert_eq!(setup.server.shown_identity(&user), shown, "{what}");
-                continue;
-            }
-            let phone = opened_again(&setup, &before.phone).await;
-            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::NotHeld, "{what}");
-            let refused = phone
+            let shown = setup.server.shown_identity(&user);
+            goes_on(&setup, before, Some(&verified), (left, then), &what).await;
+            assert_eq!(setup.server.shown_identity(&user), shown, "{what}");
+        }
+    });
+}
+
+/// The account has yet another identity by then, which somebody else has given
+/// it. The phone finds out that it is not its own, and then the user hears of
+/// it and can start over once more.
+#[test]
+fn what_somebody_else_did_meanwhile_is_said() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        for (is_key, seed) in [(false, 1683), (true, 1684)] {
+            let what = format!("key identity: {is_key}");
+            let before = with_everything(&setup, is_key, seed).await;
+            let user = before.phone.user_id();
+            let verified = verified(&setup, &before.phone, given(is_key)).await.unwrap();
+            setup.server.lose_next_identity_answer(&user).unwrap();
+            let lost = before
+                .phone
                 .identity
-                .finish_reset(&verified.pending, &verified.credential)
-                .await;
-            assert_eq!(
-                refused.unwrap_err().code,
-                matrix_codes::CROSS_SIGNING_RESET_NOT_STARTED,
-                "{what}"
-            );
-            if !is_key {
-                let refused = phone.identity.start_reset(Some(PASSWORD)).await.unwrap_err();
-                assert_eq!(code(refused), reused());
+                .finish_reset(&verified.pending, &verified.credential);
+            lost.await.unwrap_err();
+            let another = MasterKey::new("another");
+            setup.server.show_identity(&user, &another).unwrap();
+
+            let phone = opened_again(&setup, &before.phone).await;
+            assert!(phone.identity.is_half_reset().await.unwrap(), "{what}");
+            assert_eq!(phone.identity.standing().await.unwrap().concerns, [], "{what}");
+            for _ in 0..2 {
+                assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::NotHeld, "{what}");
+                assert!(!phone.identity.is_half_reset().await.unwrap(), "{what}");
+                let concerns = phone.identity.standing().await.unwrap().concerns;
+                assert_eq!(concerns, [Concern::IdentityReplaced], "{what}");
             }
             start_over(&setup, &phone, given(is_key)).await.unwrap();
             assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+            assert_eq!(phone.identity.standing().await.unwrap().concerns, [], "{what}");
             has_started_over(&setup, &phone, &before, &what).await;
         }
     });
@@ -1148,7 +1167,9 @@ fn the_next_phone_finishes_it() {
                     finished.unwrap();
                     break;
                 }
-                if !old.identity.is_half_reset().await.unwrap() {
+                let held = old.identity.crypto.held_master_key().await.unwrap();
+                let is_new = held.is_some_and(|held| held != before.master_key);
+                if !is_new || !old.identity.is_half_reset().await.unwrap() {
                     continue;
                 }
                 let next = next_phone(&setup, old, way, 1761, &what).await;

@@ -1003,6 +1003,63 @@ fn a_set_up_that_stopped_halfway_goes_on() {
     });
 }
 
+/// The server has taken a new identity, and the app is closed before this
+/// device hears of it. It goes on with the same one, without another
+/// verification. When the server has not heard of it, nothing has changed.
+#[test]
+fn a_reset_whose_answer_got_lost_goes_on() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let bob = harness.new_account().await;
+        for (uploads, is_taken) in [(Uploads::Refuse, false), (Uploads::LoseAnswer, true)] {
+            let what = format!("{uploads:?}");
+            let upload = "/keys/device_signing/upload";
+            let alice = harness.new_account_behind(upload, Uploads::PassOn).await;
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            alice.crypto.bootstrap_cross_signing().await.expect("an identity");
+            let before = alice.crypto.own_cross_signing().await.expect("the identity").master_key;
+            let made = alice.crypto.start_cross_signing_reset().await.expect("make the keys");
+            let submitted = alice.crypto.submit_cross_signing_reset().await;
+            let CrossSigningReset::NeedsReauth { uia_session } = submitted.expect("submit them") else {
+                panic!("the account has an identity");
+            };
+            // The keys are kept for as long as there is no answer.
+            let keeps_them = async |alice: &TestAccount| {
+                let (store, _) = harness.crypto_store(alice).await;
+                let kept = store.get_custom_value("org.usir.cross_signing_reset").await;
+                kept.expect("read the store").is_some()
+            };
+            assert!(!keeps_them(&alice).await, "{what}: asked for a verification");
+            let nobody = ReauthCredential::new("not a credential".to_owned());
+            let refused = alice.crypto.finish_cross_signing_reset(&nobody).await;
+            assert_eq!(refused.expect_err(&what).code, codes::REAUTH_REFUSED, "{what}");
+            assert!(!keeps_them(&alice).await, "{what}: refused");
+            let credential = harness.reauth_credential(&alice, &uia_session).await;
+            harness.tell(&alice, uploads);
+            let lost = alice.crypto.finish_cross_signing_reset(&credential).await;
+            assert!(lost.expect_err(&what).is_retryable(), "{what}");
+            assert!(keeps_them(&alice).await, "{what}: no answer");
+            harness.tell(&alice, Uploads::PassOn);
+
+            let alice = harness.restart(alice).await;
+            let own = alice.crypto.own_cross_signing().await.expect("the identity");
+            assert_eq!(own.has_private_keys, !is_taken, "{what}");
+            let again = alice.crypto.submit_cross_signing_reset().await;
+            let now = if is_taken {
+                assert_eq!(again, Ok(CrossSigningReset::Done));
+                Some(made)
+            } else {
+                let refused = again.expect_err(&what).code;
+                assert_eq!(refused, codes::CROSS_SIGNING_RESET_NOT_STARTED);
+                before
+            };
+            assert!(is_set_up(&alice, &bob).await, "{what}");
+            assert_eq!(alice.crypto.held_master_key().await, Ok(now), "{what}");
+            assert_eq!(keeps_them(&alice).await, !is_taken, "{what}: in the end");
+        }
+    });
+}
+
 /// A new phone that took the private keys, and stopped before the server had
 /// its signature, signs itself the next time. For that it needs no recovery
 /// key, which only the user has. The server takes an identity that comes from

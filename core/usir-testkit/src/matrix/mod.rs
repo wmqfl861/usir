@@ -472,6 +472,9 @@ struct Device {
     /// The pause of a key rotation, which outlives the client as the real
     /// client's store does.
     pause: Option<secrets::RotationPause>,
+    /// The new cross-signing keys of a reset that the server took and the
+    /// device has had no answer about. They outlive the client as well.
+    unanswered_reset: Option<MasterKey>,
     /// The rooms the device knows, as the real client keeps them from its
     /// syncs: those its account was in, invited to or knocking on when it
     /// synced, or had been removed from, and those it created, joined or
@@ -1046,6 +1049,7 @@ impl Device {
             self.held_identities.push(master_key.clone());
         }
         self.private_keys = Some(master_key);
+        self.unanswered_reset = None;
         self.signed = true;
     }
 
@@ -1367,6 +1371,13 @@ impl Server {
         let uploader = account.devices.get_mut(device).ok_or_else(unknown_token)?;
         uploader.hold_identity(master_key.clone());
         Ok(())
+    }
+
+    /// Uploads the new keys of a reset in the same way. `device` keeps them
+    /// until it has the answer.
+    fn upload_reset(&mut self, user: &UserId, device: &DeviceId, master_key: &MasterKey) -> Result<()> {
+        self.own_device_mut(user, device)?.unanswered_reset = Some(master_key.clone());
+        self.upload_identity(user, device, master_key)
     }
 
     /// The current master key of `user`, if it has cross-signing.
@@ -3566,7 +3577,7 @@ struct ClientState {
 }
 
 /// New cross-signing keys of a reset, as the real client keeps them in
-/// memory.
+/// memory ([`Device::unanswered_reset`] is what it stores of them).
 #[derive(Clone)]
 struct PendingReset {
     master_key: MasterKey,
@@ -5137,6 +5148,7 @@ impl CryptoGateway for FakeMatrixClient {
         let (me, device) = self.me(&server)?;
         let master_key = server.new_master_key();
         server.note_reset(&me, &device, &master_key)?;
+        server.own_device_mut(&me, &device)?.unanswered_reset = None;
         self.lock().pending_reset = Some(PendingReset {
             master_key: master_key.clone(),
             uia_session: None,
@@ -5150,15 +5162,26 @@ impl CryptoGateway for FakeMatrixClient {
         let device = self.me(&server)?;
         self.lock().verifications.give_up(&mut server, &device);
         let (me, device) = device;
-        let pending = self.lock().pending_reset.clone().ok_or_else(reset_not_started)?;
+        let current = server.master_key(&me);
+        let pending = self.lock().pending_reset.clone();
+        let pending = pending.or_else(|| {
+            // Of no use before the server shows them.
+            let kept = server.accounts.get(&me)?.devices.get(&device)?.unanswered_reset.clone();
+            let master_key = kept.filter(|kept| current.as_ref() == Some(kept))?;
+            Some(PendingReset {
+                master_key,
+                uia_session: None,
+            })
+        });
+        let pending = pending.ok_or_else(reset_not_started)?;
         // A server takes the first keys of an account, and the very keys it
         // has already, without a second verification, as Synapse does.
-        let current = server.master_key(&me);
         if current.is_none() || current.as_ref() == Some(&pending.master_key) {
-            server.upload_identity(&me, &device, &pending.master_key)?;
+            server.upload_reset(&me, &device, &pending.master_key)?;
             self.lock().pending_reset = None;
             return Ok(CrossSigningReset::Done);
         }
+        server.own_device_mut(&me, &device)?.unanswered_reset = None;
         let uia_session = server.new_uia_session(me, None);
         self.lock().pending_reset = Some(PendingReset {
             uia_session: Some(uia_session.clone()),
@@ -5184,7 +5207,7 @@ impl CryptoGateway for FakeMatrixClient {
         if server.master_key(&me).as_ref() != Some(&master_key) {
             server.pass_uia(&uia_session, &me, None, credential)?;
         }
-        server.upload_identity(&me, &device, &master_key)?;
+        server.upload_reset(&me, &device, &master_key)?;
         self.lock().pending_reset = None;
         Ok(())
     }

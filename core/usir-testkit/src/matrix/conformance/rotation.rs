@@ -1155,7 +1155,8 @@ pub async fn cross_signing_resets_after_a_second_verification(harness: &dyn Matr
 
 /// An account without cross-signing gets its first keys from a reset with
 /// no second verification. Another start replaces the keys that wait, and
-/// those are gone after a restart.
+/// those are gone after a restart, also when the server has asked for a
+/// second verification of them.
 pub async fn first_cross_signing_keys_need_no_verification(harness: &dyn MatrixHarness) {
     let alice = harness.new_reauth_account().await;
     let dropped = alice.crypto.start_cross_signing_reset().await.expect("make the keys");
@@ -1171,18 +1172,22 @@ pub async fn first_cross_signing_keys_need_no_verification(harness: &dyn MatrixH
     assert_eq!(own.master_key.as_ref(), Some(&first));
     assert!(own.has_private_keys && own.device_signed, "{own:?}");
 
-    alice
-        .crypto
-        .start_cross_signing_reset()
-        .await
-        .expect("make the next keys");
-    let alice = harness.restart(alice).await;
-    assert_refused(
-        alice.crypto.submit_cross_signing_reset().await,
-        ErrorKind::Conflict,
-        codes::CROSS_SIGNING_RESET_NOT_STARTED,
-        "after a restart",
-    );
+    let mut alice = alice;
+    for is_submitted in [false, true] {
+        let next = alice.crypto.start_cross_signing_reset().await;
+        next.expect("make the next keys");
+        if is_submitted {
+            let submitted = alice.crypto.submit_cross_signing_reset().await.expect("submit them");
+            assert!(matches!(submitted, CrossSigningReset::NeedsReauth { .. }));
+        }
+        alice = harness.restart(alice).await;
+        assert_refused(
+            alice.crypto.submit_cross_signing_reset().await,
+            ErrorKind::Conflict,
+            codes::CROSS_SIGNING_RESET_NOT_STARTED,
+            "after a restart",
+        );
+    }
     let own = alice.crypto.own_cross_signing().await.expect("own cross-signing");
     assert_eq!(own.master_key.as_ref(), Some(&first));
     let next = reset_cross_signing(harness, &alice).await;

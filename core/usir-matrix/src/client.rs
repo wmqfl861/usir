@@ -476,6 +476,18 @@ impl MatrixClient {
         Ok(())
     }
 
+    /// The keys of a reset that the server has taken, which this device did
+    /// not hear of before the app was closed. Those that the server does not
+    /// show are none of the account's: another upload would want another
+    /// second verification, and the user may have given up.
+    async fn unanswered_reset(&self) -> Result<Option<PendingReset>> {
+        let Some(new) = PendingReset::unanswered(self.crypto_store.as_ref(), self.own_user()?).await? else {
+            return Ok(None);
+        };
+        let shown = self.recovery()?.shown_master_key().await?;
+        Ok(Some(new).filter(|new| shown == Some(new.master_key())))
+    }
+
     fn own_user(&self) -> Result<OwnedUserId> {
         self.client
             .user_id()
@@ -2881,8 +2893,10 @@ impl CryptoGateway for MatrixClient {
     async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
         let new = PendingReset::new(self.own_user()?);
         let master_key = new.master_key();
+        let store = self.crypto_store.as_ref();
         let mut pending = self.pending_reset.lock().await;
-        self.pause.note_reset(self.crypto_store.as_ref(), &master_key).await?;
+        PendingReset::forget(store).await?;
+        self.pause.note_reset(store, &master_key).await?;
         *pending = Some(new);
         Ok(master_key)
     }
@@ -2891,8 +2905,11 @@ impl CryptoGateway for MatrixClient {
         self.own_user()?;
         let _stopped = self.verifier.stop().await;
         let mut pending = self.pending_reset.lock().await;
+        if pending.is_none() {
+            *pending = self.unanswered_reset().await?;
+        }
         let new = pending.as_mut().ok_or_else(reset::not_started)?;
-        let outcome = new.submit(&self.client).await?;
+        let outcome = new.submit(&self.client, self.crypto_store.as_ref()).await?;
         if outcome == CrossSigningReset::Done {
             self.take_reset_keys(&mut pending).await?;
         }
@@ -2904,7 +2921,7 @@ impl CryptoGateway for MatrixClient {
         let _stopped = self.verifier.stop().await;
         let mut pending = self.pending_reset.lock().await;
         let new = pending.as_ref().ok_or_else(reset::not_started)?;
-        new.finish(&self.client, credential).await?;
+        new.finish(&self.client, self.crypto_store.as_ref(), credential).await?;
         self.take_reset_keys(&mut pending).await
     }
 

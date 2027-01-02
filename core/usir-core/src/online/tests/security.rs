@@ -42,6 +42,17 @@ impl Heard {
         eventually(move || self.0.lock().unwrap().last().is_some_and(&so))
     }
 
+    /// It was never told that somebody else has changed the encryption.
+    #[track_caller]
+    pub(super) fn blames_nobody(&self) {
+        for now in &*self.0.lock().unwrap() {
+            assert!(
+                now.encryption != Encryption::NotHeld && now.concerns.is_empty(),
+                "{now:?}"
+            );
+        }
+    }
+
     /// What it heard of the encryption, one after the other.
     fn stages(&self) -> Vec<Encryption> {
         let all = self.0.lock().unwrap();

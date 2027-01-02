@@ -14,23 +14,38 @@
 //! Otherwise it asks for a second verification ([`crate::uia`]). Uploading
 //! the very keys the account has needs none either, so an upload whose answer
 //! was lost is simply repeated.
+//!
+//! The app can be closed before the answer comes. Were the keys in memory
+//! alone, the account would then have some that nobody holds. So the crypto
+//! store has them as well from right before an upload until its answer is
+//! there ([`PendingReset::unanswered`]), encrypted like the ones that this
+//! device holds. They count as none of its own for that: after a restart they
+//! only make up for the answer, once the server shows that it has them.
 
 use matrix_sdk::Client;
 use matrix_sdk::ruma::api::client::keys::upload_signing_keys;
 use matrix_sdk::ruma::api::client::uiaa::AuthData;
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{CanonicalJsonValue, OwnedUserId};
+use matrix_sdk_base::crypto::store::DynCryptoStore;
 use matrix_sdk_base::crypto::types::CrossSigningSecrets;
 use matrix_sdk_base::crypto::vodozemac::Ed25519SecretKey;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use usir_types::crypto::{CrossSigningReset, ReauthCredential};
 use usir_types::matrix::codes;
 use usir_types::{ErrorKind, MasterKey, Result, UsirError};
+use zeroize::Zeroizing;
 
+use crate::error::stores_error;
 use crate::uia;
 
 /// What the upload is called in errors.
 const STEP: &str = "upload the new cross-signing keys";
+
+/// The custom value of the crypto store that has the private keys of an
+/// upload without an answer.
+const STORE_KEY: &str = "org.usir.cross_signing_reset";
 
 /// New cross-signing keys that the server has not taken yet. The private
 /// keys are wiped when this is dropped.
@@ -44,6 +59,13 @@ pub(crate) struct PendingReset {
     uia_session: Option<String>,
 }
 
+/// The value of [`STORE_KEY`].
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    v: u32,
+    keys: CrossSigningSecrets,
+}
+
 impl PendingReset {
     /// New random keys for `user`.
     pub(crate) fn new(user: OwnedUserId) -> Self {
@@ -54,6 +76,50 @@ impl PendingReset {
             user_signing: Ed25519SecretKey::new(),
             uia_session: None,
         }
+    }
+
+    /// The keys for `user` of an upload that had no answer before the app was
+    /// closed. `None` when there are none, and when nobody can read them: then
+    /// they are lost, and the user starts over once more.
+    pub(crate) async fn unanswered(store: &DynCryptoStore, user: OwnedUserId) -> Result<Option<Self>> {
+        let kept = store.get_custom_value(STORE_KEY).await;
+        let kept = kept.map_err(|e| stores_error("read new cross-signing keys without an answer", &e))?;
+        Ok(kept.and_then(|kept| Self::from_bytes(user, &Zeroizing::new(kept))))
+    }
+
+    /// Keeps the keys for [`Self::unanswered`].
+    async fn keep(&self, store: &DynCryptoStore) -> Result<()> {
+        let kept = store.set_custom_value(STORE_KEY, self.to_bytes()).await;
+        kept.map_err(|e| stores_error("keep the new cross-signing keys", &e))
+    }
+
+    /// What [`Self::keep`] kept is not needed any more.
+    pub(crate) async fn forget(store: &DynCryptoStore) -> Result<()> {
+        let removed = store.remove_custom_value(STORE_KEY).await;
+        removed.map_err(|e| stores_error("forget the new cross-signing keys", &e))
+    }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let kept = Kept {
+            v: 1,
+            keys: self.secrets(),
+        };
+        serde_json::to_vec(&kept).expect("the keys are JSON")
+    }
+
+    /// `None` for anything but what [`Self::to_bytes`] writes.
+    fn from_bytes(user: OwnedUserId, bytes: &[u8]) -> Option<Self> {
+        let Kept { v: 1, keys } = serde_json::from_slice(bytes).ok()? else {
+            return None;
+        };
+        let key = |key: &str| Ed25519SecretKey::from_base64(key).ok();
+        Some(Self {
+            user,
+            master: key(&keys.master_key)?,
+            self_signing: key(&keys.self_signing_key)?,
+            user_signing: key(&keys.user_signing_key)?,
+            uia_session: None,
+        })
     }
 
     /// The new master key.
@@ -105,22 +171,39 @@ impl PendingReset {
     }
 
     /// Uploads the keys without a second verification: done, or waiting for
-    /// one with the session that the server gave.
-    pub(crate) async fn submit(&mut self, client: &Client) -> Result<CrossSigningReset> {
-        let Err(error) = client.send(self.request(None)?).await else {
+    /// one with the session that the server gave. `store` has them until the
+    /// server says that, and after it has taken them until this device has as
+    /// well ([`crate::recovery::Recovery::take_keys`]).
+    pub(crate) async fn submit(&mut self, client: &Client, store: &DynCryptoStore) -> Result<CrossSigningReset> {
+        let request = self.request(None)?;
+        self.keep(store).await?;
+        let Err(error) = client.send(request).await else {
             return Ok(CrossSigningReset::Done);
         };
         let uia_session = uia::session_of(STEP, &error)?;
+        Self::forget(store).await?;
         self.uia_session = Some(uia_session.clone());
         Ok(CrossSigningReset::NeedsReauth { uia_session })
     }
 
     /// Uploads the keys with `credential`, the second verification for the
-    /// session that [`Self::submit`] got.
-    pub(crate) async fn finish(&self, client: &Client, credential: &ReauthCredential) -> Result<()> {
+    /// session that [`Self::submit`] got, and keeps them in `store` in the
+    /// same way.
+    pub(crate) async fn finish(
+        &self,
+        client: &Client,
+        store: &DynCryptoStore,
+        credential: &ReauthCredential,
+    ) -> Result<()> {
         let uia_session = self.uia_session.as_deref().ok_or_else(not_started)?;
         let auth = uia::auth(&self.user, uia_session, credential)?;
-        uia::outcome(STEP, client.send(self.request(Some(auth))?).await)
+        let request = self.request(Some(auth))?;
+        self.keep(store).await?;
+        let outcome = uia::outcome(STEP, client.send(request).await);
+        if outcome.as_ref().is_err_and(|error| error.code == codes::REAUTH_REFUSED) {
+            Self::forget(store).await?;
+        }
+        outcome
     }
 }
 
@@ -145,6 +228,7 @@ mod tests {
     use matrix_sdk::ruma::{device_id, owned_user_id};
     use matrix_sdk_base::crypto::OlmMachine;
     use matrix_sdk_base::crypto::olm::PrivateCrossSigningIdentity;
+    use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
 
     use super::*;
 
@@ -198,10 +282,15 @@ mod tests {
 
     /// An upload whose answer was lost is repeated as it was, so that the
     /// server finds nothing different and asks for no second verification.
-    #[test]
-    fn a_repeated_upload_is_the_same() {
-        let pending = PendingReset::new(owned_user_id!("@alice:hs1.usir.test"));
-        let body = || {
+    /// It is the same when the app was closed in between.
+    #[tokio::test]
+    async fn a_repeated_upload_is_the_same() {
+        let store = MemoryStore::new().into_crypto_store();
+        let alice = owned_user_id!("@alice:hs1.usir.test");
+        let pending = PendingReset::new(alice.clone());
+        pending.keep(store.as_ref()).await.unwrap();
+        let kept = PendingReset::unanswered(store.as_ref(), alice).await.unwrap();
+        let body = |pending: &PendingReset| {
             let request = pending.request(None).unwrap();
             [
                 request.master_key.unwrap().json().get().to_owned(),
@@ -209,6 +298,35 @@ mod tests {
                 request.user_signing_key.unwrap().json().get().to_owned(),
             ]
         };
-        assert_eq!(body(), body());
+        assert_eq!(body(&pending), body(&pending));
+        assert_eq!(body(&kept.unwrap()), body(&pending));
+    }
+
+    /// Whoever cannot read them has none, and the next ones take their place.
+    #[tokio::test]
+    async fn keys_that_cannot_be_read_are_lost() {
+        let store = MemoryStore::new().into_crypto_store();
+        let alice = owned_user_id!("@alice:hs1.usir.test");
+        let pending = PendingReset::new(alice.clone());
+        let unanswered = async || {
+            let kept = PendingReset::unanswered(store.as_ref(), alice.clone()).await;
+            kept.unwrap().map(|kept| kept.master_key())
+        };
+        assert_eq!(unanswered().await, None);
+        let good = String::from_utf8(pending.to_bytes()).unwrap();
+        for bad in [
+            "not json".to_owned(),
+            "{}".to_owned(),
+            good.replace(r#""v":1"#, r#""v":2"#),
+            good.replace(&pending.secrets().master_key, "short"),
+        ] {
+            assert_ne!(bad, good);
+            store.set_custom_value(STORE_KEY, bad.into_bytes()).await.unwrap();
+            assert_eq!(unanswered().await, None);
+        }
+        pending.keep(store.as_ref()).await.unwrap();
+        assert_eq!(unanswered().await, Some(pending.master_key()));
+        PendingReset::forget(store.as_ref()).await.unwrap();
+        assert_eq!(unanswered().await, None);
     }
 }

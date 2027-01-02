@@ -1268,13 +1268,15 @@ pub trait CryptoGateway: Send + Sync {
     ///
     /// Store the master key before going on. After a restart half-way, the
     /// reset is done when that is the account's master key and this device
-    /// holds its private keys ([`Self::own_cross_signing`]); go on with
+    /// holds its private keys ([`Self::own_cross_signing`]), if need be after
+    /// another [`Self::submit_cross_signing_reset`]; go on with
     /// [`Self::store_cross_signing_keys`] then, and start over in every other
     /// case. Nothing less will do: a server can show any master key, and
     /// another device can send the private keys of the old one.
     ///
     /// The keys wait for [`Self::submit_cross_signing_reset`]. They are lost
-    /// when the app stops, and another call replaces them.
+    /// when the app stops, except while an upload of them has had no answer,
+    /// and another call replaces them.
     async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
         Err(UsirError::unsupported("start_cross_signing_reset"))
     }
@@ -1287,7 +1289,10 @@ pub trait CryptoGateway: Send + Sync {
     /// verification first; the keys then go on waiting, for
     /// [`Self::finish_cross_signing_reset`] or for another call of this,
     /// which starts another UIA session. When the answer to an upload was
-    /// lost, this uploads the same keys again. Fails with `Conflict`
+    /// lost, this uploads the same keys again. It does so after a restart as
+    /// well, once the account shows them: this device stores the keys of an
+    /// upload until it has the answer, and counts them as none of its own
+    /// before. Fails with `Conflict`
     /// [`codes::CROSS_SIGNING_RESET_NOT_STARTED`] when no keys wait, and with
     /// `Unsupported` when the server asks for a verification other than the
     /// single stage `org.usir.reauth` (a server that is not a U社 one).

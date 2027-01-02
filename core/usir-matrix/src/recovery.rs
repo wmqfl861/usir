@@ -85,6 +85,7 @@ use crate::error::{http_error, sdk, stores_error};
 use crate::held::{self, HeldIdentities};
 use crate::key_rules::{master_key_of, vouches_for};
 use crate::pause::{self, RotationPause};
+use crate::reset::PendingReset;
 use crate::room_keys;
 use crate::rotation::SessionIds;
 use crate::stores::HandedOut;
@@ -1004,7 +1005,7 @@ impl Recovery<'_> {
 
     /// The account's master key in the answer of the server itself, whatever
     /// matrix-sdk makes of it.
-    async fn shown_master_key(&self) -> Result<Option<MasterKey>> {
+    pub(crate) async fn shown_master_key(&self) -> Result<Option<MasterKey>> {
         let mut request = get_keys::v3::Request::new();
         request.device_keys.insert(self.user.clone(), Vec::new());
         let shown = self
@@ -1596,12 +1597,16 @@ impl Recovery<'_> {
     /// The keys this device holds already are taken in the same way, which
     /// makes up for a stop halfway: a device that the user verified under
     /// them has their signature and does not need the other trust.
+    ///
+    /// The keys of a reset without an answer go with that: they are in place
+    /// now, or the account has others.
     pub(crate) async fn take_keys(&self, bundle: &SecretsBundle, master_key: &MasterKey) -> Result<()> {
         self.note_held_identity().await?;
         self.held.note(self.store, master_key).await?;
         self.distrust_other_devices().await?;
         let inbox = self.pause.close_inbox();
         import(self.client, bundle).await?;
+        PendingReset::forget(self.store).await?;
         self.forget_earlier_trust().await?;
         drop(inbox);
         self.sign_this_device().await
