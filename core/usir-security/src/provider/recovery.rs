@@ -149,7 +149,11 @@ impl DeviceIdentity {
             RecoveryState::Enabled | RecoveryState::WithoutKeyBackup => {
                 let noted = self.recoverable_identity().await?;
                 match (self.crypto.held_master_key().await?, noted) {
-                    (Some(held), noted) => state == RecoveryState::Enabled && noted == Some(held),
+                    // Without a record key this phone can have none stored
+                    // there either: what was to bring it stopped halfway.
+                    (Some(held), noted) => {
+                        state == RecoveryState::Enabled && noted == Some(held) && self.has_record_key().await?
+                    }
                     // A new phone gets the identity from it at least, and makes
                     // the rest anew.
                     (None, None) => true,

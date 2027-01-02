@@ -1280,6 +1280,10 @@ pub trait IdentityProvider: Send + Sync {
     /// same recovery key or password, which the user types only then. A key
     /// identity's device reads it on its own when it needs it.
     ///
+    /// The app restores with `DeviceIdentity::restore_keys` of `usir-security`,
+    /// which reads it before the identity comes, so that a restore that stops
+    /// halfway leaves no device with the one and without the other.
+    ///
     /// Fails with `NotFound` ([`codes::NO_RECORD_KEY`]) when secret storage
     /// holds none, or one of another master key than the account's: call
     /// [`set_up_record_key`](IdentityProvider::set_up_record_key) with the

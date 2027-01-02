@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use usir_types::archive::codes::STORAGE_FULL;
 use usir_types::{Result, Timestamp, UsirError};
 
 use super::set_up::Contact;
@@ -49,7 +50,8 @@ impl Pace {
     /// It was done at `contact`, or has failed, and it is `now`.
     pub(super) fn done<T>(&mut self, outcome: &Result<T>, now: Timestamp, contact: Contact) {
         let pause = match outcome {
-            Err(e) if e.is_retryable() => {
+            // A user who makes space on the phone comes back from elsewhere.
+            Err(e) if e.is_retryable() || e.code == STORAGE_FULL => {
                 let wait = FIRST_WAIT.saturating_mul(1 << self.failures.min(16)).min(LONGEST_WAIT);
                 self.failures += 1;
                 // A server that asks for more time needs it whoever is back.
@@ -177,6 +179,8 @@ mod tests {
     fn who_comes_back_does_not_wait_for_what_has_failed() {
         assert_eq!(reasons(Ok(())), (false, true));
         assert_eq!(reasons(Err(fails(ErrorKind::Unavailable))), (true, true));
+        let full = UsirError::new(ErrorKind::Conflict, STORAGE_FULL, "no space on the phone");
+        assert_eq!(reasons(Err(full)), (true, true));
         // This would only fail again.
         assert_eq!(reasons(Err(fails(ErrorKind::Internal))), (false, true));
         let not_yet = UsirError {

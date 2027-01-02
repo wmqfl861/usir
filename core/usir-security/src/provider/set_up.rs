@@ -6,6 +6,7 @@
 //! its backup has to bring back, and the declaration.
 
 use serde::{Deserialize, Serialize};
+use usir_types::archive::codes as archive_codes;
 use usir_types::crypto::{RecoveryOutcome, RecoverySecret, RecoveryState};
 use usir_types::identity::{IdentityProvider as _, OwnDeclaration, codes};
 use usir_types::matrix::codes as matrix_codes;
@@ -415,8 +416,13 @@ impl DeviceIdentity {
 /// Whether what is left of a key backup could be `fetched`: there may be
 /// nothing, or no way to it. An error only when it may work later.
 fn unless_gone(fetched: Result<u64>) -> Result<bool> {
+    let may_come = |error: &UsirError| {
+        // This phone has to sync first, or the user has to make space on it.
+        let waits = [matrix_codes::NOT_SYNCED, archive_codes::STORAGE_FULL];
+        error.is_retryable() || waits.contains(&error.code.as_str())
+    };
     match fetched {
-        Err(error) if error.is_retryable() || error.code == matrix_codes::NOT_SYNCED => Err(error),
+        Err(error) if may_come(&error) => Err(error),
         fetched => Ok(fetched.is_ok()),
     }
 }

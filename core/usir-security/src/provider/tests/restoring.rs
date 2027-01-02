@@ -23,6 +23,7 @@ use super::setting_up::{
     BACKUP_SECRET, DAY, DEFAULT_KEY, MASTER_SECRET, damage, default_key, reads_message, registered, with_the_words_of,
     write_message,
 };
+use super::storage_keys::used;
 use super::*;
 
 /// What stops the user, and what the app tells them for it.
@@ -122,9 +123,9 @@ fn it_changes_nothing_that_works() {
         harness.network.requests();
         assert_eq!(restore(&new, Some(TYPED)).await.unwrap(), Some(1));
         let asked = [
+            "secret",
+            "secret",
             "recover",
-            "secret",
-            "secret",
             "recovery_note",
             "default_recovery_key_id",
             "restore_room_keys_from_backup",
@@ -281,6 +282,110 @@ fn it_goes_on_wherever_the_connection_broke() {
     });
 }
 
+/// A phone that has the identity asks the user for nothing any more, who may
+/// not type it once more then. Wherever the connection broke or the app was
+/// closed, everything else is there, or this phone gets it by itself. Only
+/// when the account lacked some of it, the user hears that they have to set it
+/// again.
+#[test]
+fn whoever_has_the_identity_need_not_type_it_again() {
+    let lacks = [
+        "nothing",
+        "the record key",
+        "a record key that opens",
+        "the key of a later key backup",
+    ];
+    block_on(async {
+        for (lacks, heard) in lacks.into_iter().flat_map(|lacks| [(lacks, false), (lacks, true)]) {
+            let is_whole = lacks == "nothing";
+            let [mut has_identity, mut is_to_set] = [0; 2];
+            for answered in 0.. {
+                let what = format!("without {lacks}, {answered} answered, heard: {heard}");
+                let harness = RealIdentityHarness::new();
+                let setup = Setup::new(&harness);
+                let alice = alices_phone(&setup, 1617).await;
+                for password in [OTHER_PASSWORD, PASSWORD] {
+                    alice.identity.set_recovery(password).await.unwrap();
+                }
+                let message = write_message(&alice).await;
+                let user = alice.user_id();
+                match lacks {
+                    "nothing" => {}
+                    "the record key" => setup.server.set_account_data(&user, RECORD_KEY_SECRET, None).unwrap(),
+                    "a record key that opens" => damage(&setup, &user, RECORD_KEY_SECRET),
+                    _ => drop(setup.server.add_key_backup(&user).unwrap()),
+                }
+                let mut new = new_phone(&setup, &alice, 1618).await;
+                harness.network.requests();
+                harness.network.break_after(answered, heard);
+                let restored = restore(&new, Some(PASSWORD)).await;
+                if harness.network.is_whole() {
+                    restored.unwrap();
+                    break;
+                }
+                match restored {
+                    // The other phones were not told of the new record key.
+                    Ok(_) => assert!(!is_whole, "{what}"),
+                    Err(error) => assert!(error.is_retryable(), "{what}: {error:?}"),
+                }
+                if answered % 2 == 0 {
+                    new.identity = restarted(&new.identity);
+                }
+                if new.identity.set_up().await.expect(&what) == SetUp::NotHeld {
+                    assert_eq!(cannot_seal(&new.identity).await, waits(), "{what}");
+                    continue;
+                }
+                has_identity += 1;
+                new.identity.look_at_recovery().await.expect(&what);
+                if known(&new).await.unwrap().has == Recovery::Missing {
+                    is_to_set += 1;
+                    new.identity.set_recovery(PASSWORD).await.expect(&what);
+                }
+                assert_eq!(known(&new).await, has(Recovery::Password), "{what}");
+                assert!(reads_message(&new, &message).await, "{what}");
+                assert_eq!(used(&new.identity).await, used(&alice.identity).await, "{what}");
+                if is_whole {
+                    let the_same = sealed_with(&alice.identity).await;
+                    assert_eq!(can_seal_with(&new.identity).await, Ok(the_same), "{what}");
+                }
+                brings_back(&setup, &new, PASSWORD, &[&message], &what).await;
+            }
+            assert!(has_identity > 1, "without {lacks}, heard: {heard}: {has_identity}");
+            assert_eq!(is_to_set == 0, is_whole, "without {lacks}, heard: {heard}: {is_to_set}");
+        }
+    });
+}
+
+/// Neither need whoever has started over on another phone, and goes on with one
+/// that held the identity before.
+#[test]
+fn a_phone_of_before_need_not_have_it_typed_again_either() {
+    block_on(async {
+        for is_closed in [false, true] {
+            let harness = RealIdentityHarness::new();
+            let setup = Setup::new(&harness);
+            let alice = alices_phone(&setup, 1660).await;
+            alice.identity.set_recovery(PASSWORD).await.unwrap();
+            let mut other = new_phone(&setup, &alice, 1661).await;
+            restore(&other, Some(PASSWORD)).await.unwrap();
+            assert_eq!(other.identity.set_up().await.unwrap(), SetUp::Ready);
+            let before = sealed_with(&other.identity).await;
+            start_over(&setup, &alice, Some(NEXT)).await.unwrap();
+            assert_eq!(other.identity.set_up().await.unwrap(), SetUp::NotHeld);
+
+            harness.network.break_at("recover", true);
+            let broken = restore(&other, Some(NEXT)).await.unwrap_err();
+            assert!(broken.is_retryable(), "{broken:?}");
+            if is_closed {
+                other.identity = restarted(&other.identity);
+            }
+            let now = sealed_with(&other.identity).await;
+            assert_eq!(now, sealed_with(&alice.identity).await, "closed: {is_closed}");
+            assert_ne!(now, before, "closed: {is_closed}");
+        }
+    });
+}
+
 /// A new phone does not know the rooms yet whose room keys it would fetch.
 /// Until it does, no key backup takes the place of another.
 #[test]
@@ -431,7 +536,7 @@ fn nobody_hears_too_early_that_there_is_no_record_key() {
         assert_eq!(cannot_seal(&new.identity).await, waits());
         let (restored, heard) = meanwhile(&new, new.identity.restore_keys(Some(PASSWORD))).await;
         assert_eq!(restored.unwrap(), RecoveryOutcome::Complete);
-        assert_eq!(heard, BTreeSet::new());
+        assert_eq!(heard, BTreeSet::from([waits().1]));
         assert_eq!(sealed_with(&new.identity).await, sealed_with(&alice.identity).await);
 
         let (reset, heard) = meanwhile(&new, start_over(&setup, &new, Some(NEXT))).await;
@@ -442,6 +547,13 @@ fn nobody_hears_too_early_that_there_is_no_record_key() {
         next.client.recover(&typed(NEXT, &next)).await.unwrap();
         assert_eq!(cannot_seal(&next.identity).await, has_none());
     });
+}
+
+/// The key ID that `provider` seals with, or why it does not.
+async fn can_seal_with(provider: &DeviceIdentity) -> std::result::Result<Json, Refused> {
+    let (room, record) = dm();
+    let sealed = provider.seal(CTX, &room, &record).await;
+    sealed.map(|sealed| sealed["kid"].clone()).map_err(code)
 }
 
 /// What sealing a record fails with while `work` goes on.

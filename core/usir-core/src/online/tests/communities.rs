@@ -7,7 +7,7 @@ use std::pin::pin;
 use usir_community::Update;
 use usir_community::view::Hint;
 use usir_types::clock::timeout;
-use usir_types::{CommunityRef, RoomId};
+use usir_types::{CommunityRef, JoinMode, RoomId};
 
 use super::modules::{SECOND, TENTH, in_time, takes};
 use super::*;
@@ -70,6 +70,24 @@ async fn a_call_waits_for_those_who_show_it() {
     let _slow = communities.updates();
     let ((), time) = takes(&world, TENTH, show()).await;
     assert!((SECOND..2 * SECOND).contains(&time), "{time:?}");
+}
+
+/// Somebody has logged in as the service account. The user still sees it when
+/// they come back to the app.
+#[tokio::test]
+async fn a_warning_outlives_a_suspension() {
+    let world = World::new();
+    let app = App::set_up(&world, ALICE).await;
+    let community = app.create_community_for(JoinMode::Approval).await;
+    world.server.matrix().logged_in_client("usir-service").await;
+    let warns = || async {
+        let communities = app.modules().await.communities;
+        let view = communities.engine().await.view(&community.space_id);
+        view.is_some_and(|view| view.hints.contains(&Hint::ServiceDevice))
+    };
+    in_time(&world, warns).await;
+    app.is_suspended_for_a_while(&world, || {}).await;
+    in_time(&world, warns).await;
 }
 
 /// The archive has only some of the members. The app shows the others as
