@@ -154,7 +154,8 @@ class _Community:
     scheduled: bool = False
     running: bool = False
     dirty: Scope = field(default_factory=Scope)
-    #: A full pass ran since start-up; until then every pass is a full one.
+    #: Everybody was looked at since start-up, and since a channel was added last. Until then
+    #: every pass is a full one.
     synced: bool = False
     #: Members of an encrypted community waiting for invitations: user -> (since, keys).
     pending: dict[str, tuple[int, set[str]]] = field(default_factory=dict)
@@ -305,13 +306,13 @@ class Reconciler:
         """An event came that may follow older ones than the latest. Look at what a merge
         changed then, of which there is no event."""
         before, changed = await self._merges.changed_with(event)
-        if not changed:
+        if changed is not None and not changed:
             return
         if event.room_id != space_id:
             state = self._communities.setdefault(space_id, _Community())
             state.merged_since(event.room_id, before)
-        members = {user for event_type, user in changed if event_type == plan.MEMBER}
-        if len(members) > MANY:
+        members = {user for event_type, user in changed or () if event_type == plan.MEMBER}
+        if changed is None or len(members) > MANY:
             scope = Scope(everything=True)
         else:
             scope = Scope(settings=len(members) < len(changed), members=members)
@@ -448,12 +449,12 @@ class Reconciler:
         state.only_these({room.key for room in listed})
         if scope.everything:
             await self._sync_members(space_id, desired, listed, None, state)
-            state.synced = True
         else:
             if scope.members:
                 await self._sync_members(space_id, desired, listed, scope.members, state)
             if new_rooms:
                 await self._sync_members(space_id, desired, new_rooms, None, state, partial=True)
+        state.synced = True
         await self._write_status(space_id, desired, listed, space_state, state)
         self._schedule_mute_expiry(space_id, desired, now)
         if since > 0 and self._recovery is not None:
@@ -698,14 +699,13 @@ class Reconciler:
         accepted: Mapping[tuple[str, str], AcceptedRow],
     ) -> None:
         """Make the space show what is in effect: write it over a rejected event, over one
-        that a later event made void (``Desired.apply``), and where it is missing. A write
-        that fails is made up for by the next pass."""
+        that a later event made void (``Desired.apply``), and where it is missing."""
         shown = {key: e.content for key, e in space_state.items() if key[0] in ev.DESIRED_TYPES}
         for key in sorted(shown.keys() | accepted.keys()):
             neutral = rules.neutral_content(key[0])
             content = accepted[key].content if key in accepted else neutral
             if content is not None and content != plain(shown.get(key, neutral)):
-                await self._send_state(space_id, *key, content)
+                await self._send_state(space_id, space_id, *key, content)
 
     # -- 2. channels ----------------------------------------------------------
 
@@ -760,6 +760,7 @@ class Reconciler:
                     awaited[spec.key] = room_id
                     continue
                 room_id = room_id if is_back else None
+            state.synced = False  # until everybody is in there; this pass can still fail
             if channel_row is None:
                 created_ts = await self._created_ts(room_id) if room_id is not None else None
                 channel_row = ChannelRow(
@@ -862,18 +863,14 @@ class Reconciler:
                 self.channel_spaces.pop(row.room_id, None)
             await self._store.mark_channel(row.channel_id, deleted_ts=self._clock_ms())
             return
-        key = (row.room_id, self.service)
-        if not await self._silence(row.room_id, cause):
-            self._retry(space_id, Scope(settings=True), self._back_off(key))
-            return
-        self._backoff.pop(key, None)
-        await self._store.mark_channel(row.channel_id, ended_ts=self._clock_ms())
+        if await self._silence(space_id, row.room_id, cause):
+            await self._store.mark_channel(row.channel_id, ended_ts=self._clock_ms())
 
-    async def _silence(self, room_id: str, cause: str) -> bool:
+    async def _silence(self, space_id: str, room_id: str, cause: str) -> bool:
         """Only the service account can do anything in the room any more; whether it worked."""
         current = await self._rooms.state(room_id, [(plan.PL, "")])
         silence = {(plan.PL, ""): plan.SILENCE}
-        return await self._apply_target(room_id, silence, current, cause or None)
+        return await self._apply_target(space_id, room_id, silence, current, cause or None)
 
     async def _empty(self, space_id: str, cause: str) -> tuple[_Members, _Members]:
         """Take everyone out of a space for good. Returns who was in it and who still is,
@@ -947,21 +944,21 @@ class Reconciler:
         cause_id = cause.event_id if cause is not None else None
         listed = {r.key: r.room_id for r in rows if r.listed and r.room_id is not None}
         removed = [r.room_id for r in rows if not r.listed and r.room_id is not None]
-        await self._apply_target(
-            space_id, plan.space_target(desired, listed, removed, server), space_state, cause_id
-        )
+        target = plan.space_target(desired, listed, removed, server)
+        await self._apply_target(space_id, space_id, target, space_state, cause_id)
         specs = desired.channels.by_key()
 
         async def one(key: str) -> None:
             room_id = listed[key]
             current = await self._rooms.state(room_id, _CHANNEL_FILTER)
             target = plan.channel_target(desired, space_id, specs[key], server, now)
-            await self._apply_target(room_id, target, current, cause_id)
+            await self._apply_target(space_id, room_id, target, current, cause_id)
 
         await concurrently_execute(one, sorted(k for k in listed if k in specs), ROOM_CONCURRENCY)
 
     async def _apply_target(
         self,
+        space_id: str,
         room_id: str,
         target: Mapping[tuple[str, str], Mapping[str, Any]],
         current: Mapping[tuple[str, str], StateEvent],
@@ -975,19 +972,34 @@ class Reconciler:
             if plan.differs(key, seen, content):
                 if key[0] == plan.PL and cause_id is not None:
                     content = {**content, ev.CAUSE_FIELD: ev.cause(cause_id)}
-                done = await self._send_state(room_id, key[0], key[1], content) and done
+                done = await self._send_state(space_id, room_id, *key, content) and done
         return done
 
     async def _send_state(
-        self, room_id: str, event_type: str, state_key: str, content: Mapping[str, Any]
+        self,
+        space_id: str,
+        room_id: str,
+        event_type: str,
+        state_key: str,
+        content: Mapping[str, Any],
     ) -> bool:
-        """Whether it worked; if not, the next pass tries again."""
+        """Whether it worked."""
+        done = True
         try:
             await self._rooms.send_state(self.service, room_id, event_type, state_key, content)
         except ActionFailed as e:
             logger.warning("could not send %s: %s", event_type, e)
-            return False
-        return True
+            done = False
+        return self._or_again(done, space_id, (room_id, event_type), Scope(settings=True))
+
+    def _or_again(self, done: bool, space_id: str, key: tuple[str, str], scope: Scope) -> bool:
+        """Whether something is ``done``. If not, look at ``scope`` again soon, and each time
+        later: nothing else may happen in this community for a long time. ``key``: what it was."""
+        if done:
+            self._backoff.pop(key, None)
+        else:
+            self._retry(space_id, scope, self._back_off(key))
+        return done
 
     # -- 4. membership --------------------------------------------------------
 
@@ -1103,7 +1115,8 @@ class Reconciler:
         self._update_pending(state, waiting, looked_at, {r.key for r in channels}, partial)
         await self._execute(space_id, actions)
         if self._knocks is not None and not partial:
-            await self._knocks.settle(space_id, users, in_space)
+            left = await self._knocks.settle(space_id, users, in_space)
+            self._or_again(not left, space_id, (space_id, plan.REDACTION), Scope(members=left))
 
     def _update_pending(
         self,
@@ -1358,7 +1371,7 @@ class Reconciler:
         content = status.content()
         current = space_state.get((ev.STATUS, ""))
         if current is None or plain(current.content) != content:
-            await self._send_state(space_id, ev.STATUS, "", content)
+            await self._send_state(space_id, space_id, ev.STATUS, "", content)
 
     def _schedule_mute_expiry(self, space_id: str, desired: Desired, now: int) -> None:
         """``now``: when the pass began. It can have taken minutes, and a mute can have ended
@@ -1395,14 +1408,21 @@ class Reconciler:
         cause = marker.event_id if marker else ""
 
         async def end(channel: ChannelRow) -> None:
-            if channel.room_id is not None and await self._created_ts(channel.room_id) is not None:
-                await self._silence(channel.room_id, cause)
+            room_id = channel.room_id
+            if (
+                room_id is not None
+                and await self._created_ts(room_id) is not None
+                and not await self._silence(space_id, room_id, cause)
+            ):
+                return
             await self._store.mark_channel(channel.channel_id, removed_ts=now, ended_ts=now)
 
         channels = [row for row in await self._store.channels(space_id) if not row.over]
         await concurrently_execute(end, channels, ROOM_CONCURRENCY)
+        erased = True
         if self._knocks is not None:  # while the servers of the members still hear of it
-            await self._knocks.clear(space_id)
+            erased = not await self._knocks.clear(space_id)
+            self._or_again(erased, space_id, (space_id, plan.REDACTION), Scope(settings=True))
         before, left = await self._empty(space_id, cause)
         applicants = [user for user, event in before.items() if event.membership == "knock"]
         if self._on_applicant_removed is not None and applicants:
@@ -1414,8 +1434,9 @@ class Reconciler:
                         await self._on_applicant_removed(space_id, user, removal)
                     except Exception:
                         logger.exception("telling a waiting applicant of the dissolution failed")
-        if left:
-            return  # some kicks failed; the retry pass comes back here
+        silent = all(channel.over for channel in await self._store.channels(space_id))
+        if left or not erased or not silent:
+            return  # something failed; the pass that tries again comes back here
         await self._store.space_ended(space_id, self._clock_ms())
         self.spaces.discard(space_id)
         if self._on_members is not None:
