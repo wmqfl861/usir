@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """What takes another server, on two real ones (``two_synapses``): one of them goes back to a
 backup, and the other one knows more than it does (``common.lost_rooms``, ``common.beginnings``,
-``community.recovery``). A third one knows no more than the first."""
+``community.recovery``). A third one knows no more than the first. And two that come into a
+community at the same moment (``community.introductions``)."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -43,12 +46,13 @@ def comes_in(user: User, room_id: str) -> None:
 
 
 def adds_a_channel(owner: User, space_id: str) -> str:
-    """Its room, once it is there."""
+    """Its room, once the owner is in there."""
     listed = owner.state(space_id)[CHANNELS, ""]["content"]["channels"]
     late = {"key": "late", "name": "后来的", "kind": "chat", "order": 9}
     status, answer = owner.put_state(space_id, CHANNELS, "", {"v": 1, "channels": [*listed, late]})
     assert status == 200, answer
-    return wait_for("the channel", lambda: late_channel(owner, space_id))
+    wait_for("the channel", lambda: is_in_the_late_channel(owner, space_id))
+    return str(late_channel(owner, space_id))
 
 
 def late_channel(owner: User, space_id: str) -> str | None:
@@ -177,3 +181,22 @@ def test_a_channel_created_since_the_backup_is_the_one_that_the_others_have(
             if kind == MEMBER and event["content"]["membership"] == "join"
         }
         assert {bob.user_id, cat.user_id} <= there and room_id in bob.joined_rooms()
+
+
+def test_two_servers_that_come_in_at_the_same_moment_know_of_each_other(
+    restored: SimpleNamespace,
+) -> None:
+    """In the list of members of the space: whoever is not in it there gets no keys."""
+    bob, cat = restored.bob, restored.cat
+    space_id, _ = create(restored.ann)
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(partial(comes_in, room_id=space_id), (bob, cat)))
+    for one, other in ((bob, cat), (cat, bob)):
+        is_there = partial(has_come_in, one, space_id, other)
+        wait_for("the one to hear of the other", is_there, timeout_s=10)
+
+
+def has_come_in(user: User, room_id: str, other: User) -> bool | None:
+    """Whether a user's server knows somebody else in the room."""
+    member = user.state(room_id).get((MEMBER, other.user_id))
+    return (member is not None and member["content"]["membership"] == "join") or None
