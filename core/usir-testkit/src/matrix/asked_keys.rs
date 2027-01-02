@@ -176,9 +176,10 @@ impl Server {
             if !given.insert((from.clone(), session.id())) {
                 continue;
             }
-            // Nothing new is written with it.
-            there.outbound.retain(|_, current| *current != position);
-            session.keyed.insert(from.clone());
+            if session.keyed.insert(from.clone()) {
+                // Nothing new is written with it.
+                there.outbound.retain(|_, current| *current != position);
+            }
             let holds = session.holders.entry(from.clone()).or_insert(first);
             *holds = first.min(*holds);
             positions.push(position);

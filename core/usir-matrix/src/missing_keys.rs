@@ -611,17 +611,18 @@ mod tests {
                 sender: UserId::new(user),
                 ..message(json!({ "room_id": "!room:s", "session_ids": ["one"] }))
             });
-            requests.lock().requests.len()
         };
-        let of_bob = (0..=MOST_WAITING_OF_ONE).map(|_| ask("@bob:s")).last();
-        assert_eq!(of_bob, Some(MOST_WAITING_OF_ONE));
-        assert_eq!(
-            ask("@carol:s"),
-            MOST_WAITING_OF_ONE + 1,
-            "nobody takes the place of all"
-        );
-        let of_many = (0..MOST_WAITING).map(|at| ask(&format!("@many{at}:s"))).last();
-        assert_eq!(of_many, Some(MOST_WAITING));
+        let waiting = || requests.lock().requests.len();
+        for _ in 0..=MOST_WAITING_OF_ONE {
+            ask("@bob:s");
+        }
+        assert_eq!(waiting(), MOST_WAITING_OF_ONE);
+        ask("@carol:s");
+        assert_eq!(waiting(), MOST_WAITING_OF_ONE + 1, "nobody takes the place of all");
+        for at in 0..MOST_WAITING {
+            ask(&format!("@many{at}:s"));
+        }
+        assert_eq!(waiting(), MOST_WAITING);
     }
 
     #[test]

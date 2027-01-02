@@ -24,6 +24,17 @@ async fn next_phone(harness: &dyn MatrixHarness, first: &TestAccount) -> TestAcc
     next
 }
 
+/// `phone` asks `writer` for room keys.
+async fn asks(phone: &TestAccount, writer: &TestAccount, request: &Value) {
+    let targets = [DeviceTarget {
+        user_id: writer.user_id.clone(),
+        device_id: writer.device_id(),
+    }];
+    let key = master_key_of(phone, writer).await;
+    let asked = phone.matrix.send_to_device(REQUEST, &targets, &key, request.clone());
+    assert!(asked.await.expect("ask for it").failed.is_empty());
+}
+
 /// Syncs `phones` in turns until `outcome` is there.
 async fn sync_all_until<T>(
     harness: &dyn MatrixHarness,
@@ -122,7 +133,8 @@ pub async fn a_new_phone_asks_for_the_room_keys_it_missed(harness: &dyn MatrixHa
 
 /// A phone gives a room key only to an account that it was for when it was in
 /// use, while that is in the channel and has the encryption identity from then.
-/// A device that the server makes up gets none.
+/// A device that the server makes up gets none. One that has the key already
+/// can ask as often as it likes: the channel goes on with it.
 pub async fn room_keys_go_only_to_those_they_were_for(harness: &dyn MatrixHarness) {
     let alice = cross_signed_account(harness).await;
     let bob = cross_signed_account(harness).await;
@@ -131,11 +143,29 @@ pub async fn room_keys_go_only_to_those_they_were_for(harness: &dyn MatrixHarnes
     dora.crypto.bootstrap_cross_signing().await.expect("an identity");
     let room = encrypted_room(harness, &alice, &[&bob, &carol, &dora]).await;
     set_rule(harness, &alice, &room, its_own_space(&room)).await;
+    // That ends the use of a room key too, once.
+    sync_until(
+        harness,
+        &alice,
+        "that the room's creator has a device",
+        |item| match item {
+            SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. }) => Some(()),
+            _ => None,
+        },
+    )
+    .await;
     let message = send_text(&alice, &room, "for three").await;
     for phone in [&bob, &carol, &dora] {
         reads(harness, phone, &message, "for three").await;
     }
     let session = harness.session_of(&alice, &room, &message).await;
+    let asks_for = json!({ "v": 1, "room_id": room, "session_ids": [session] });
+    asks(&bob, &alice, &asks_for).await;
+    for _ in 0..3 {
+        alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    }
+    let next = send_text(&alice, &room, "the next one").await;
+    assert_eq!(harness.session_of(&alice, &room, &next).await, session);
 
     let late = cross_signed_account(harness).await;
     invite_and_join(harness, &alice, &late, &room).await;
@@ -146,7 +176,6 @@ pub async fn room_keys_go_only_to_those_they_were_for(harness: &dyn MatrixHarnes
     let made_up = harness.new_device(&bob).await;
     let same = next_phone(harness, &bob).await;
 
-    let asks_for = json!({ "v": 1, "room_id": room, "session_ids": [session] });
     harness
         .forge_to_device(&made_up, &alice, REQUEST, asks_for.clone())
         .await;
@@ -154,13 +183,7 @@ pub async fn room_keys_go_only_to_those_they_were_for(harness: &dyn MatrixHarnes
     let mut heard = phones.map(|phone| phone.matrix.room_keys());
     for phone in [&late, &gone, &replaced, &same] {
         phone.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
-        let targets = [DeviceTarget {
-            user_id: alice.user_id.clone(),
-            device_id: alice.device_id(),
-        }];
-        let key = master_key_of(phone, &alice).await;
-        let asked = phone.matrix.send_to_device(REQUEST, &targets, &key, asks_for.clone());
-        assert!(asked.await.expect("ask for it").failed.is_empty());
+        asks(phone, &alice, &asks_for).await;
     }
     let mut is_given = |phone: usize| {
         let keys = iter::from_fn(|| heard[phone].next().now_or_never().flatten());

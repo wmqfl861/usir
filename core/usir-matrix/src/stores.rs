@@ -581,9 +581,9 @@ impl KeyRuleCryptoStore {
     /// after this save; a refused save therefore sends nothing, and the SDK
     /// discards that room key. Sessions from a key bundle and the room keys
     /// this device sends with count as used now, and it notes whom these are
-    /// for in channels. Backup keys that other devices sent are left out while none
-    /// may be taken. Whoever wants to hear of room keys hears of the new ones
-    /// and of those whose sender this device knows better now.
+    /// for in channels. Backup keys that other devices sent are left out while
+    /// none may be taken. Whoever wants to hear of room keys hears of the new
+    /// ones and of those whose sender this device knows better now.
     async fn save(&self, mut changes: Changes) -> Result<(), CryptoStoreError> {
         let of_channels = self
             .rules

@@ -89,7 +89,9 @@ use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Attempt, Waiting};
 use crate::key_rooms::KeyRooms;
-use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for};
+use crate::key_rules::{
+    KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for, went_to,
+};
 use crate::lists::{Lists, Told, Who, is_brought};
 use crate::missing_keys::{self, Ask, MissingKeys, Request, Requests};
 use crate::pause::{self, RotationPause};
@@ -697,8 +699,8 @@ impl MatrixClient {
         let _ = self.ask_for_missing_keys().await;
     }
 
-    /// Gives the device that sent `request` those of the room keys that its
-    /// account got before, with the identity that vouches for the device.
+    /// Gives the device that sent `request` those of the room keys that were
+    /// for its account, with the identity that vouches for the device.
     async fn give_once_more(&self, request: &Request) -> Result<()> {
         let Request {
             user,
@@ -722,13 +724,17 @@ impl MatrixClient {
                 continue;
             }
             let key = given_keys::once_more(store, room, session, user, &master_key).await;
-            let Some(key) = key.map_err(|e| stores_error("read who got a room key", &e))? else {
+            let Some(key) = key.map_err(|e| stores_error("read whom a room key was for", &e))? else {
                 continue;
             };
-            // Nothing new is written with it: the SDK does not know that the
-            // device has it, and would go on with it once that is gone.
-            let is_current = current.as_ref().is_some_and(|current| current.session_id() == session);
-            if let Some(channel) = self.client.get_room(room).filter(|_| is_current) {
+            // Nothing new is written with it, unless the SDK gave it to this
+            // device as well: it does not know of the others that have it, and
+            // would go on with it once those are gone.
+            let current = current.as_ref().filter(|current| current.session_id() == session);
+            if let Some(current) = current
+                && !went_to(&current.pickle().await, user, device)
+                && let Some(channel) = self.client.get_room(room)
+            {
                 let ended = channel.discard_room_key().await;
                 ended.map_err(|e| sdk("end the use of a room key", e))?;
             }

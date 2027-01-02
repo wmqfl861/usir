@@ -52,7 +52,7 @@ use std::fmt;
 use std::hash::{BuildHasher as _, RandomState};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use matrix_sdk::ruma::{OwnedDeviceId, OwnedRoomId, OwnedUserId, RoomId, UserId};
+use matrix_sdk::ruma::{DeviceId, OwnedDeviceId, OwnedRoomId, OwnedUserId, RoomId, UserId};
 use matrix_sdk_base::crypto::UserIdentityData;
 use matrix_sdk_base::crypto::olm::{Curve25519PublicKey, OutboundGroupSession, PickledOutboundGroupSession, ShareInfo};
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
@@ -472,6 +472,13 @@ fn waiting_devices(session: &PickledOutboundGroupSession) -> BTreeMap<OwnedUserI
     waiting
 }
 
+/// Whether the SDK has given `session` to this device of `user`.
+pub(crate) fn went_to(session: &PickledOutboundGroupSession, user: &UserId, device: &usir_types::DeviceId) -> bool {
+    let devices = session.shared_with_set.get(user);
+    let info = devices.and_then(|devices| devices.get::<DeviceId>(device.as_str().into()));
+    matches!(info, Some(ShareInfo::Shared(_)))
+}
+
 /// The master key of `identity`, as callers know it.
 pub(crate) fn master_key_of(identity: &UserIdentityData) -> Option<MasterKey> {
     let key = identity.master_key().get_first_key()?;
@@ -538,7 +545,7 @@ pub(crate) mod tests {
     use matrix_sdk::ruma::api::client::keys::get_keys;
     use matrix_sdk::ruma::events::{AnyToDeviceEventContent, StateEventType};
     use matrix_sdk::ruma::serde::Raw;
-    use matrix_sdk::ruma::{DeviceId, TransactionId, device_id, owned_device_id, owned_room_id, owned_user_id};
+    use matrix_sdk::ruma::{TransactionId, device_id, owned_device_id, owned_room_id, owned_user_id};
     use matrix_sdk_base::crypto::olm::Account;
     use matrix_sdk_base::crypto::store::caches::SequenceNumber;
     use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
