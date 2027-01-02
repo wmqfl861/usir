@@ -135,16 +135,18 @@ impl Signals {
     }
 
     /// Waits until that can be something else. Going away and coming back is
-    /// a change as well: the connections from before may be gone.
-    pub(super) async fn change(&mut self, device: &DeviceId) {
-        tokio::select! {
-            _ = self.open.wait_for(|open| !open) => {}
-            _ = self.account.wait_for(|state| !state.is_logged_in_as(device)) => {}
-            Ok(()) = self.lifecycle.changed() => {}
-            Ok(()) = self.network.changed() => {}
-            Ok(()) = self.rest_for.changed() => {}
-        }
+    /// a change as well: the connections from before may be gone. Returns
+    /// whether the phone has another network now, or none: then they are.
+    pub(super) async fn change(&mut self, device: &DeviceId) -> bool {
+        let is_network = tokio::select! {
+            _ = self.open.wait_for(|open| !open) => false,
+            _ = self.account.wait_for(|state| !state.is_logged_in_as(device)) => false,
+            Ok(()) = self.lifecycle.changed() => false,
+            Ok(()) = self.network.changed() => true,
+            Ok(()) = self.rest_for.changed() => false,
+        };
         self.changed = true;
+        is_network
     }
 
     /// Whether there was a change since [`Self::take_change`].

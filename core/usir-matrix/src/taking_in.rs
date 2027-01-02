@@ -36,9 +36,15 @@
 //! few that failed for another reason than want of space, the next one goes
 //! without all this, as the SDK does it by itself ([`NotOpened`]).
 //!
+//! Before all that the sync may still be given up ([`crate::http::Waiting`]).
+//! The SDK has all of the answer by the time it first goes to the crypto store
+//! for it, and has changed nothing yet: it notes there whose devices have
+//! changed, and that before it opens the first message.
+//!
 //! To be checked with every upgrade of the SDK, which the tests in
 //! `tests/verifying/storing.rs` do: that the task which asks for a sync takes
-//! it in itself, what the SDK stores last, and when it forgets the sessions.
+//! it in itself, what the SDK stores first and last, and when it forgets the
+//! sessions.
 
 use std::cell::RefCell;
 use std::error::Error;
@@ -56,6 +62,7 @@ use usir_types::archive::codes::STORAGE_FULL;
 use usir_types::{ErrorKind, UsirError};
 
 use crate::error::passes;
+use crate::http::{Stage, Waiting};
 
 /// How often in a row the crypto store may fail while the SDK opens what
 /// comes, before the SDK leaves out what it cannot open.
@@ -175,37 +182,59 @@ impl From<Failure> for CryptoStoreError {
     }
 }
 
+/// A sync that a task asks for.
+struct Sync {
+    progress: RefCell<Progress>,
+    /// Whoever wants to give it up asks here.
+    waiting: Arc<Waiting>,
+}
+
 tokio::task_local! {
-    /// How far this task is with the sync that it asks for.
-    static PROGRESS: RefCell<Progress>;
+    /// The one that this task asks for.
+    static SYNC: Sync;
 
     /// This task only wants the SDK to forget its sessions.
     static FORGETTING: ();
 }
 
-/// Runs `sync`, in which the SDK asks for a sync and takes it in.
-pub(crate) async fn as_a_whole<F: Future>(sync: F) -> F::Output {
-    PROGRESS.scope(RefCell::new(Progress::Elsewhere), sync).await
+/// Runs `sync`, in which the SDK asks for a sync and takes it in, and tells
+/// `waiting` when it begins with that.
+pub(crate) async fn as_a_whole<F: Future>(waiting: Arc<Waiting>, sync: F) -> F::Output {
+    let progress = RefCell::new(Progress::Elsewhere);
+    SYNC.scope(Sync { progress, waiting }, sync).await
 }
 
 /// Does `change` when this task asks for a sync.
 fn in_a_sync<T>(change: impl FnOnce(&mut Progress) -> T) -> Option<T> {
-    PROGRESS.try_with(|progress| change(&mut progress.borrow_mut())).ok()
+    SYNC.try_with(|sync| change(&mut sync.progress.borrow_mut())).ok()
 }
 
 /// The server answers a request of this task: the sync, or another one.
-pub(crate) fn answer_comes(is_sync: bool) {
-    in_a_sync(|progress| match progress {
+/// Returns whether that is a task which asks for a sync as this module wants.
+pub(crate) fn answer_comes(is_sync: bool) -> bool {
+    let is_watched = in_a_sync(|progress| match progress {
         Progress::Elsewhere if is_sync => *progress = Progress::Opening(Vec::new()),
         // There was nothing new, and the SDK has gone on.
         Progress::Opening(sessions) if !is_sync && sessions.is_empty() => *progress = Progress::Elsewhere,
         _ => {}
+    });
+    is_watched.is_some()
+}
+
+/// The SDK goes to the crypto store. After the answer to a sync that is the
+/// first thing it does with it.
+fn takes_in() {
+    let _ = SYNC.try_with(|sync| {
+        if matches!(*sync.progress.borrow(), Progress::Opening(_)) {
+            sync.waiting.is_at(Stage::TakenIn);
+        }
     });
 }
 
 /// Runs `call`, something that the SDK wants of the crypto store. After a
 /// failure while it opens the messages of a sync, it fails like that one.
 pub(crate) async fn step<T>(call: impl Future<Output = Result<T>>) -> Result<T> {
+    takes_in();
     let before = in_a_sync(|progress| match progress {
         Progress::Failed(failure) => Some(failure.clone()),
         _ => None,
@@ -311,7 +340,7 @@ mod tests {
                 next_batch_token: Some("s1".to_owned()),
                 ..begins()
             };
-            as_a_whole(async {
+            as_a_whole(Arc::default(), async {
                 store(begins()).await;
                 answer_comes(true);
                 store(begins()).await;
@@ -322,7 +351,7 @@ mod tests {
             .await;
             assert_eq!(stored.take(), [1, 0, 0, 3, 1]);
 
-            as_a_whole(async {
+            as_a_whole(Arc::default(), async {
                 answer_comes(false);
                 store(begins()).await;
                 answer_comes(true);
@@ -342,7 +371,7 @@ mod tests {
         usir_testkit::block_on(async {
             let full = || rusqlite::Error::SqliteFailure(SqliteError::new(SQLITE_FULL), None);
             let call = || step(async { Err::<(), _>(CryptoStoreError::backend(full())) });
-            let sync = as_a_whole(async {
+            let sync = as_a_whole(Arc::default(), async {
                 call().await.unwrap_err();
                 answer_comes(true);
                 call().await.unwrap_err();

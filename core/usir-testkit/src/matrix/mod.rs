@@ -145,7 +145,7 @@ pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
 pub(crate) use media::FileLimits;
 pub use media::{FILES_WAIT, FileRequest, LARGEST_FILE};
-pub use sending::MESSAGE_IDS_KEPT;
+pub use sending::{MESSAGE_IDS_KEPT, SyncStop};
 pub use signals::{NUDGE_WINDOW, NUDGES};
 
 use std::cell::Cell;
@@ -2958,6 +2958,7 @@ impl FakeMatrix {
         FakeMatrixClient {
             server: self.clone(),
             given_up: Arc::default(),
+            broken_off: Arc::default(),
             stores: Arc::default(),
             state: Arc::new(Mutex::new(ClientState {
                 session: None,
@@ -3627,6 +3628,8 @@ pub struct FakeMatrixClient {
     server: FakeMatrix,
     /// Tells a sync that waits for news not to.
     given_up: Arc<Notify>,
+    /// The same for one of whose answer a part is there.
+    broken_off: Arc<Notify>,
     /// Whose turn it is at what the device has stored.
     stores: Arc<tokio::sync::Mutex<()>>,
     state: Arc<Mutex<ClientState>>,
@@ -3682,6 +3685,97 @@ impl FakeMatrixClient {
     async fn use_stores(&self) {
         self.take_turn().await;
         self.server.goes_on().await;
+    }
+
+    /// What a sync brings this device, and what the real client does with that.
+    fn take_sync(&self) -> Result<Vec<SyncItem>> {
+        let mut server = self.server.lock();
+        // Whoever does not get the answer asks for the same again.
+        server.network.bring_answer()?;
+        let me = self.me(&server)?;
+        // Before the first sync of the device counts as one.
+        let has_other_push_rules = server.has_other_push_rules(&me);
+        server.sync_push_rules(&me);
+        server.sync_ignore_list(&me);
+        let (mut items, inbox) = server.take_sync(&me);
+        if server.note_other_devices(&me) {
+            items.push(SyncItem::OwnDevices);
+        }
+        if has_other_push_rules {
+            items.push(SyncItem::PushRules);
+        }
+        server.sync_rooms(&me);
+        // As the real client after a sync: the room keys the device holds go
+        // to its key backup, in the background.
+        let _ = server.upload_room_keys(&me.0, &me.1);
+        // The device has now seen these messages and their sessions used.
+        for item in &items {
+            if let SyncItem::Timeline(event) = item
+                && let Some(room) = server.rooms.get_mut(&event.room_id)
+            {
+                room.note_seen(&event.event_id, &me);
+            }
+        }
+        let mut state = self.lock();
+        let state = &mut *state;
+        state.verifications.sync(&mut server, &me);
+        // Like the real client, the device starts a new session after someone
+        // left the room, or the space of its community.
+        for left in rooms_left(&items) {
+            let channels = state.key_rules.iter();
+            let channels = channels.filter(|(_, rule)| matches!(rule, KeyRule::Community { space } if space == left));
+            for room in channels.map(|(channel, _)| channel).chain([left]) {
+                server.renew_room_key(room, &me);
+            }
+        }
+        for item in &items {
+            if let SyncItem::Gap { room_id, .. } = item {
+                server.reset_list(&me, room_id);
+            }
+        }
+        state.changed.note(server.take_changed_peers(&me), &state.key_rules);
+        items.extend(state.changed.tell());
+        let now = server.clock.now();
+        let compared = state.room_list.is_due(now);
+        if compared {
+            items.extend(server.gone_rooms(&me));
+        }
+        state.room_list.synced(now, compared);
+        let events = items.iter().filter_map(|item| match item {
+            SyncItem::Timeline(event) => Some(event),
+            _ => None,
+        });
+        server.note_missing_keys(&me, events);
+        state.exchange.synced(&mut items);
+        // In a direct chat only the events of both sides reach the caller.
+        items.retain(|item| match item {
+            SyncItem::Timeline(event) | SyncItem::State(event) => match state.key_rules.get(&event.room_id) {
+                Some(KeyRule::Direct { peer, .. }) => event.sender == me.0 || event.sender == *peer,
+                _ => true,
+            },
+            _ => true,
+        });
+        let alerts = server.key_rule_alerts(&me, state);
+        let replaced = std::mem::take(&mut state.replaced);
+        items.extend(replaced.into_iter().map(|room_id| SyncItem::Members { room_id }));
+        for alert in alerts {
+            if state.alerted.insert(alert.clone()) {
+                // Like the real client, a device of a creator also ends this
+                // device's current session in the room.
+                if let KeyRuleAlert::CreatorDevice { room_id, .. } = &alert
+                    && let Some(room) = server.rooms.get_mut(room_id)
+                {
+                    room.outbound.remove(&me);
+                }
+                items.push(SyncItem::KeyRuleAlert(alert));
+            }
+        }
+        if !items.is_empty() {
+            state.position = state.position.following();
+        }
+        server.note_given(&me, state.position, inbox, &items);
+        state.replaced.extend(server.catch_up(&me));
+        Ok(items)
     }
 
     /// See [`FakeMatrix::have_stores_take_turns`].
@@ -3928,8 +4022,16 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
         // Like the real client, it can be given up from now on until it has
-        // the answer.
+        // the answer, and broken off until it has all of that.
         let mut given_up = pin!(self.given_up.notified());
+        let broken_off = pin!(self.broken_off.notified());
+        let is_over = || {
+            Err(UsirError::new(
+                ErrorKind::Cancelled,
+                codes::CANCELLED,
+                "the sync was given up",
+            ))
+        };
         self.take_turn().await;
         let session = self.session().ok_or_else(UsirError::no_session)?;
         if let Some(error) = self.server.lock().syncs_fail.get(&session.device_id) {
@@ -3939,107 +4041,25 @@ impl MatrixGateway for FakeMatrixClient {
         self.wait_for_news(timeout, given_up.as_mut()).await?;
         self.take_turn().await;
         if given_up.enable() {
-            return Err(UsirError::new(
-                ErrorKind::Cancelled,
-                codes::CANCELLED,
-                "the sync was given up",
-            ));
+            return is_over();
         }
-        let mut server = self.server.lock();
-        // Whoever does not get the answer asks for the same again.
-        server.network.bring_answer()?;
-        let me = self.me(&server)?;
-        // Before the first sync of the device counts as one.
-        let has_other_push_rules = server.has_other_push_rules(&me);
-        server.sync_push_rules(&me);
-        server.sync_ignore_list(&me);
-        let (mut items, inbox) = server.take_sync(&me);
-        if server.note_other_devices(&me) {
-            items.push(SyncItem::OwnDevices);
+        let rest = pin!(self.server.sync_goes_on(SyncStop::InTheAnswer));
+        if let Either::Left(_) = select(broken_off, rest).await {
+            return is_over();
         }
-        if has_other_push_rules {
-            items.push(SyncItem::PushRules);
-        }
-        server.sync_rooms(&me);
-        // As the real client after a sync: the room keys the device holds go
-        // to its key backup, in the background.
-        let _ = server.upload_room_keys(&me.0, &me.1);
-        // The device has now seen these messages and their sessions used.
-        for item in &items {
-            if let SyncItem::Timeline(event) = item
-                && let Some(room) = server.rooms.get_mut(&event.room_id)
-            {
-                room.note_seen(&event.event_id, &me);
-            }
-        }
-        let mut state = self.lock();
-        let state = &mut *state;
-        state.verifications.sync(&mut server, &me);
-        // Like the real client, the device starts a new session after someone
-        // left the room, or the space of its community.
-        for left in rooms_left(&items) {
-            let channels = state.key_rules.iter();
-            let channels = channels.filter(|(_, rule)| matches!(rule, KeyRule::Community { space } if space == left));
-            for room in channels.map(|(channel, _)| channel).chain([left]) {
-                server.renew_room_key(room, &me);
-            }
-        }
-        for item in &items {
-            if let SyncItem::Gap { room_id, .. } = item {
-                server.reset_list(&me, room_id);
-            }
-        }
-        state.changed.note(server.take_changed_peers(&me), &state.key_rules);
-        items.extend(state.changed.tell());
-        let now = server.clock.now();
-        let compared = state.room_list.is_due(now);
-        if compared {
-            items.extend(server.gone_rooms(&me));
-        }
-        state.room_list.synced(now, compared);
-        let events = items.iter().filter_map(|item| match item {
-            SyncItem::Timeline(event) => Some(event),
-            _ => None,
-        });
-        server.note_missing_keys(&me, events);
-        state.exchange.synced(&mut items);
-        // In a direct chat only the events of both sides reach the caller.
-        items.retain(|item| match item {
-            SyncItem::Timeline(event) | SyncItem::State(event) => match state.key_rules.get(&event.room_id) {
-                Some(KeyRule::Direct { peer, .. }) => event.sender == me.0 || event.sender == *peer,
-                _ => true,
-            },
-            _ => true,
-        });
-        let alerts = server.key_rule_alerts(&me, state);
-        let replaced = std::mem::take(&mut state.replaced);
-        items.extend(replaced.into_iter().map(|room_id| SyncItem::Members { room_id }));
-        for alert in alerts {
-            if state.alerted.insert(alert.clone()) {
-                // Like the real client, a device of a creator also ends this
-                // device's current session in the room.
-                if let KeyRuleAlert::CreatorDevice { room_id, .. } = &alert
-                    && let Some(room) = server.rooms.get_mut(room_id)
-                {
-                    room.outbound.remove(&me);
-                }
-                items.push(SyncItem::KeyRuleAlert(alert));
-            }
-        }
-        if !items.is_empty() {
-            state.position = state.position.following();
-        }
-        server.note_given(&me, state.position, inbox, &items);
-        state.replaced.extend(server.catch_up(&me));
-        drop(server);
-        for item in &items {
-            state.subscribers.send(item);
-        }
+        let items = self.take_sync()?;
+        self.server.sync_goes_on(SyncStop::AfterTheAnswer).await;
+        self.repeat(&items);
         Ok(items)
     }
 
     fn interrupt_sync(&self) {
         self.given_up.notify_waiters();
+    }
+
+    fn break_off_sync(&self) {
+        self.given_up.notify_waiters();
+        self.broken_off.notify_waiters();
     }
 
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {

@@ -980,7 +980,7 @@ impl MatrixClient {
                 let sync = self.client.sync_once(settings);
                 // Its type is too deep for the compiler.
                 if as_a_whole {
-                    Box::pin(taking_in::as_a_whole(sync))
+                    Box::pin(taking_in::as_a_whole(Arc::clone(&self.waiting), sync))
                 } else {
                     Box::pin(sync)
                 }
@@ -1012,6 +1012,15 @@ impl MatrixClient {
             since,
             unlisted,
         })
+    }
+
+    /// Gives up the sync that waits, and what belongs to it; `with_a_part`:
+    /// also when a part of the answer is there ([`crate::http::Waiting`]).
+    fn give_up_sync(&self, with_a_part: bool) {
+        self.waiting.give_up(with_a_part);
+        self.lists.give_up();
+        // The phone may have another network now, or was away.
+        self.files.leave();
     }
 
     /// Has the SDK go on from the Olm sessions as they are stored
@@ -1948,10 +1957,11 @@ impl MatrixGateway for MatrixClient {
     }
 
     fn interrupt_sync(&self) {
-        self.waiting.give_up();
-        self.lists.give_up();
-        // The phone may have another network now, or was away.
-        self.files.leave();
+        self.give_up_sync(false);
+    }
+
+    fn break_off_sync(&self) {
+        self.give_up_sync(true);
     }
 
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
