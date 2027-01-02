@@ -7,6 +7,7 @@ import { DeletionPage } from "../deletion.ts";
 new DeletionPage(document, {
   place: location,
   history,
+  device: navigator,
   leave: (url) => location.assign(url),
   fetch: (url, init) => fetch(url, init),
   now: () => Date.now(),

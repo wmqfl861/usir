@@ -49,6 +49,7 @@ import {
   reauthBytes,
 } from "./reauth.ts";
 import { DELETION, type DeletionWords, providerName } from "./strings.ts";
+import { type Device, shownIn } from "./where.ts";
 
 /** What the build tells the page, in data-* attributes of <body> (tools/pages.ts). */
 export interface PageConfig {
@@ -78,6 +79,8 @@ export interface Surroundings {
   /** Where the page is; after Google or Apple, their answer is after "#". */
   place: { origin: string; pathname: string; hash: string };
   history: Pick<History, "replaceState">;
+  /** What the browser says about itself: navigator in the browser. */
+  device: Device;
   /** Goes to Google's or Apple's sign-in page. */
   leave: (url: string) => void;
   fetch: Fetch;
@@ -188,6 +191,11 @@ export class DeletionPage {
     this.onEnter("phone-number", "phone-send");
     this.onEnter("code-input", "code-verify");
     this.onEnter("guard-input", "guard-verify");
+    // Google refuses to sign anybody in on a page that another app shows.
+    const inApp = this.doc.getElementById("google-in-app");
+    if (inApp !== null) {
+      inApp.hidden = ["browser", "computer"].includes(shownIn(this.env.device));
+    }
 
     const fragment = this.env.place.hash.replace(/^#/, "");
     if (fragment !== "") {

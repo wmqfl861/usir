@@ -241,8 +241,8 @@ function Listings({
           </button>
         </p>
       )}
-      {!review && (
-        <p class="filters">
+      <p class="filters">
+        {!review && (
           <label>
             {D.status}{" "}
             <select
@@ -258,16 +258,16 @@ function Listings({
                 </option>
               ))}
             </select>
-          </label>{" "}
-          <button type="button" onClick={() => setRound(round + 1)}>
-            {D.reload}
-          </button>
-        </p>
-      )}
+          </label>
+        )}{" "}
+        <button type="button" onClick={() => setRound(round + 1)}>
+          {D.reload}
+        </button>
+      </p>
       <Failure text={failure} />
       <EntryList
         items={items}
-        none={find === "" ? D.empty : D.noMatch}
+        none={failure !== null ? null : find === "" ? D.empty : D.noMatch}
         directory={directory}
         fail={fail}
         clear={clear}
@@ -290,8 +290,8 @@ function sameListing(a: ListingEntry, b: ListingEntry): boolean {
 
 interface EntryListProps {
   items: ListingEntry[] | null;
-  /** What to say when there are none. */
-  none: string;
+  /** What to say when there are none; null when nobody knows, as they could not be read. */
+  none: string | null;
   directory: DirectoryApi;
   fail: (error: unknown) => void;
   clear: () => void;
@@ -305,7 +305,7 @@ function EntryList({ items, none, ...rest }: EntryListProps) {
     return <p class="state">{D.loading}</p>;
   }
   if (items.length === 0) {
-    return <p>{none}</p>;
+    return none === null ? null : <p>{none}</p>;
   }
   return (
     <ul class="entries">
@@ -509,6 +509,7 @@ function Reports({
   const [only, setOnly] = useState<string | undefined>(isReason(about) ? undefined : about);
   const [items, setItems] = useState<DirectoryReport[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
   const { failure, fail, clear } = useFailure(onSessionEnded);
 
   const read = async (cursor: string | null): Promise<Page<DirectoryReport>> => {
@@ -555,7 +556,7 @@ function Reports({
     return () => {
       cancelled = true;
     };
-  }, [directory, state, reason, only]);
+  }, [directory, state, reason, only, round]);
 
   const more = async () => {
     if (next === null) {
@@ -575,30 +576,35 @@ function Reports({
 
   return (
     <Fragment>
-      {only !== undefined ? (
-        <p class="filters">
-          <span>{D.onlyReport(only)}</span>
-          <button type="button" onClick={() => setOnly(undefined)}>
-            {D.showAll}
-          </button>
-        </p>
-      ) : (
-        <p class="filters">
-          <label>
-            {D.state}{" "}
-            <select
-              value={state}
-              onChange={(event) =>
-                setState((event.currentTarget as HTMLSelectElement).value as "open" | "resolved")
-              }
-            >
-              <option value="open">{D.open}</option>
-              <option value="resolved">{D.resolved}</option>
-            </select>
-          </label>{" "}
-          <ReasonFilter value={reason} onChange={setReason} />
-        </p>
-      )}
+      <p class="filters">
+        {only !== undefined ? (
+          <Fragment>
+            <span>{D.onlyReport(only)}</span>
+            <button type="button" onClick={() => setOnly(undefined)}>
+              {D.showAll}
+            </button>
+          </Fragment>
+        ) : (
+          <Fragment>
+            <label>
+              {D.state}{" "}
+              <select
+                value={state}
+                onChange={(event) =>
+                  setState((event.currentTarget as HTMLSelectElement).value as "open" | "resolved")
+                }
+              >
+                <option value="open">{D.open}</option>
+                <option value="resolved">{D.resolved}</option>
+              </select>
+            </label>{" "}
+            <ReasonFilter value={reason} onChange={setReason} />
+          </Fragment>
+        )}{" "}
+        <button type="button" onClick={() => setRound(round + 1)}>
+          {D.reload}
+        </button>
+      </p>
       <Failure text={failure} />
       {items === null ? (
         <p class="state">{D.loading}</p>
@@ -757,6 +763,17 @@ function ReportEntry({
   );
 }
 
+/** In place of what is being read, or could not be. */
+function NotRead({ failure, again }: { failure: string | null; again: () => void }) {
+  return failure === null ? (
+    <p class="state">{D.loading}</p>
+  ) : (
+    <button type="button" onClick={again}>
+      {D.reload}
+    </button>
+  );
+}
+
 // ---- Refused servers and keywords ----------------------------------------------------
 
 function StringListPage({
@@ -844,7 +861,7 @@ function StringListPage({
       <p class="hint">{D.listHint}</p>
       <Failure text={failure} />
       {items === null ? (
-        failure === null && <p class="state">{D.loading}</p>
+        <NotRead failure={failure} again={() => setRound(round + 1)} />
       ) : (
         <Fragment>
           <form class="add" onSubmit={add}>
@@ -900,10 +917,12 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
   const [rows, setRows] = useState<Category[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [round, setRound] = useState(0);
   const { failure, fail, clear } = useFailure(onSessionEnded);
 
   useEffect(() => {
     let cancelled = false;
+    clear();
     directory.call<Categories>("GET", "/categories").then(
       (list) => {
         if (!cancelled) {
@@ -920,7 +939,7 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
     return () => {
       cancelled = true;
     };
-  }, [directory]);
+  }, [directory, round]);
 
   const change = (index: number, field: "key" | "zh-Hans" | "en", value: string) => {
     setSaved(false);
@@ -971,7 +990,7 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
     return (
       <Fragment>
         <Failure text={failure} />
-        {failure === null && <p class="state">{D.loading}</p>}
+        <NotRead failure={failure} again={() => setRound(round + 1)} />
       </Fragment>
     );
   }

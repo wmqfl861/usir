@@ -432,6 +432,21 @@ describe("the self-hosting guide", () => {
     }
   });
 
+  it("takes off the machine what the deployment's README takes off, and the same way", () => {
+    const WHAT = /docker compose down[ a-z-]*|\/(?:opt|usr|etc)\/[\w./*-]+/g;
+    const named = (text: string, code: RegExp) =>
+      [...text.matchAll(code)].flatMap(([piece]) =>
+        [...piece.matchAll(WHAT)].map(([what]) => what),
+      );
+    const readme = /^### 卸载\n([\s\S]*?)^## /m.exec(read("server/deploy/README.md"))?.[1] ?? "";
+    const taken = named(readme, /```[\s\S]*?```|`[^`]+`/g).filter((what) => !/\/bin\/b/.test(what));
+    expect(taken.length).toBeGreaterThan(4);
+    for (const page of pages) {
+      const body = page.sections.find(({ id }) => id === "uninstall")?.body.text ?? "";
+      expect(named(body, /<code>[\s\S]*?<\/code>/g)).toEqual(taken);
+    }
+  });
+
   it("writes the addresses of cloud storage the way the deployment's README does", () => {
     const addresses = (text: string) =>
       [...text.matchAll(/https:\/\/[\w./-]*BUCKET[\w./-]*/g)].map((m) => m[0]);

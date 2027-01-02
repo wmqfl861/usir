@@ -10,6 +10,7 @@ import { reauthNonce } from "../src/reauth.ts";
 import { DELETION } from "../src/strings.ts";
 import type { SiteConfig } from "../tools/config.ts";
 import { sitePages } from "../tools/pages.ts";
+import { CHROME, QQ, SAFARI, WECHAT, WEIBO, WINDOWS } from "./agents.ts";
 import { type Watch, watch } from "./guard.ts";
 
 const API = "https://chat.example.org";
@@ -34,6 +35,8 @@ interface Call {
   path: string;
   init: RequestInit;
   body: Record<string, unknown>;
+  /** What the page said it was doing meanwhile. */
+  said: string;
 }
 
 /** The auth API: answers queued per path, every request kept. */
@@ -59,7 +62,7 @@ class Server {
   readonly fetch: Fetch = async (url, init) => {
     expect(url.startsWith(`${AUTH}/`), url).toBe(true);
     const path = url.slice(AUTH.length + 1);
-    this.calls.push({ path, init, body: JSON.parse(String(init.body)) });
+    this.calls.push({ path, init, body: JSON.parse(String(init.body)), said: text("status") });
     const next = this.answers.get(path)?.shift();
     if (next === undefined) {
       throw new Error(`no answer for ${path}`);
@@ -122,7 +125,12 @@ function show(language: "zh" | "en" = "zh", config: SiteConfig = CONFIG): void {
   Object.assign(document.body.dataset, page.data);
 }
 
-function open(hash = "", language: "zh" | "en" = "zh", config: SiteConfig = CONFIG) {
+function open(
+  hash = "",
+  language: "zh" | "en" = "zh",
+  config: SiteConfig = CONFIG,
+  device = CHROME,
+) {
   show(language, config);
   const page = new DeletionPage(document, {
     place: {
@@ -135,6 +143,7 @@ function open(hash = "", language: "zh" | "en" = "zh", config: SiteConfig = CONF
         replaced.push(String(url));
       },
     },
+    device,
     leave: (url) => left.push(url),
     fetch: server.fetch,
     now: () => now,
@@ -150,9 +159,25 @@ const text = (id: string) => byId(id).textContent ?? "";
 const type = (id: string, value: string) => {
   (byId(id) as HTMLInputElement).value = value;
 };
+
+/** Waits until the page is done, and no longer says what it was doing: it does go on saying
+ * that it opens Google or Apple, as the browser leaves it then. */
+async function settled(page: DeletionPage): Promise<void> {
+  await page.idle;
+  if (left.length === 0) {
+    expect(text("status")).toBe("");
+  }
+}
+
 async function click(page: DeletionPage, id: string): Promise<void> {
   (byId(id) as HTMLButtonElement).click();
-  await page.idle;
+  await settled(page);
+}
+
+/** Enter in a field that somebody has typed in. */
+async function enter(page: DeletionPage, id: string): Promise<void> {
+  byId(id).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+  await settled(page);
 }
 
 /** The panels shown, in page order. */
@@ -238,6 +263,75 @@ describe("the page", () => {
     expect(shown).toEqual([]);
     expect(byId("method-key").getAttribute("aria-pressed")).toBe("true");
     expect(server.calls).toEqual([]);
+  });
+
+  it("opens the panel of the method that is clicked, ready for typing", () => {
+    open();
+    for (const [method, field] of [
+      ["email", "email-address"],
+      ["phone", "phone-number"],
+      ["google", null],
+      ["apple", null],
+      ["key", null],
+      ["email", "email-address"],
+    ] as const) {
+      byId(`method-${method}`).click();
+      expect(panels()).toEqual(["choose", method]);
+      const pressed = [...document.querySelectorAll('[aria-pressed="true"]')].map((b) => b.id);
+      expect(pressed).toEqual([`method-${method}`]);
+      if (field !== null) {
+        expect(document.activeElement?.id).toBe(field);
+      }
+    }
+    expect(server.calls).toEqual([]);
+  });
+
+  it("does on Enter what the button next to the field does", async () => {
+    const page = open();
+    server.answer("challenge", 200, challenge()).answer("reauth/start", 200, started("phone"));
+    page.choose("phone");
+    type("phone-number", PHONE);
+    await enter(page, "phone-number");
+    expect(panels()).toEqual(["choose", "phone", "code"]);
+    server.answer("challenge", 200, challenge()).answer("reauth/start", 200, started("email"));
+    page.choose("email");
+    type("email-address", EMAIL);
+    await enter(page, "email-address");
+    expect(panels()).toEqual(["choose", "email", "code"]);
+    server.answer("reauth/verify", 401, error("USIR_AUTH_LOGIN_GUARD_REQUIRED"));
+    type("code-input", "123456");
+    await enter(page, "code-input");
+    expect(panels()).toEqual(["choose", "guard"]);
+    server.answer("reauth/verify", 200, VERIFIED);
+    type("guard-input", "correct horse battery staple");
+    await enter(page, "guard-input");
+    expect(panels()).toEqual(["confirm"]);
+  });
+
+  it("does one thing at a time, and says what", async () => {
+    const page = open();
+    let answer: (response: Response) => void = () => {};
+    server.answer("challenge", 200, challenge()).answerWith(
+      "reauth/start",
+      () =>
+        new Promise((done) => {
+          answer = done;
+        }),
+    );
+    page.choose("email");
+    type("email-address", EMAIL);
+    byId("email-send").click();
+    await vi.waitFor(() => expect(text("status")).toBe(zh.sending));
+    const controls = [...document.querySelectorAll<HTMLButtonElement>("main button, main input")];
+    expect(controls.filter((control) => !control.disabled)).toEqual([]);
+    page.choose("phone");
+    expect(panels()).toEqual(["choose", "email"]);
+    answer(Response.json(started("email")));
+    await settled(page);
+    expect(controls.filter((control) => control.disabled).map((c) => c.id)).toEqual([
+      "code-resend",
+    ]);
+    expect(document.activeElement?.id).toBe("code-input");
   });
 });
 
@@ -375,7 +469,7 @@ describe("by email", () => {
     type("email-address", EMAIL);
     (byId("email-send") as HTMLButtonElement).click();
     (byId("email-send") as HTMLButtonElement).click();
-    await page.idle;
+    await settled(page);
     expect(server.paths()).toEqual(["challenge", "reauth/start"]);
   });
 });
@@ -390,6 +484,23 @@ describe("by phone", () => {
     expect(server.calls[0]?.body).toEqual({ v: 1, method: "phone" });
     expect(server.calls[1]?.body).toMatchObject({ method: "phone", address: PHONE });
     expect(text("code-sent")).toBe(zh.codeSent(PHONE));
+  });
+
+  it("sends another code to the same number", async () => {
+    const page = open();
+    for (const id of ["first", "second"]) {
+      server
+        .answer("challenge", 200, challenge(id))
+        .answer("reauth/start", 200, started("phone", id, 0));
+    }
+    page.choose("phone");
+    type("phone-number", PHONE);
+    await click(page, "phone-send");
+    await click(page, "code-resend");
+    expect(server.calls.slice(2).map((call) => call.body)).toMatchObject([
+      { method: "phone" },
+      { method: "phone", address: PHONE, challenge: { challenge_id: "second" } },
+    ]);
   });
 
   it("asks for the country code rather than guessing it", async () => {
@@ -452,6 +563,21 @@ describe("an account with a login passphrase", () => {
     await click(page, "confirm-go");
     expect(server.calls[4]?.body).toEqual({ v: 1, credential: "cred-1" });
     expect(panels()).toEqual(["done"]);
+  });
+
+  it("reads what it waits for, each time the server is asked", async () => {
+    const page = open();
+    await toGuard(page);
+    server.answer("reauth/verify", 200, VERIFIED).answer("deactivate", 200, { v: 1 });
+    type("guard-input", GUARD);
+    await click(page, "guard-verify");
+    await click(page, "confirm-go");
+    expect(server.calls.slice(1).map(({ path, said }) => [path, said])).toEqual([
+      ["reauth/start", zh.sending],
+      ["reauth/verify", zh.checking],
+      ["reauth/verify", zh.checking],
+      ["deactivate", zh.deleting],
+    ]);
   });
 
   it("can try again after a wrong one, with the same code", async () => {
@@ -624,6 +750,24 @@ describe("the proof of work", () => {
 });
 
 describe("with Google or Apple", () => {
+  it.each([
+    ["WeChat", WECHAT, true],
+    ["QQ", QQ, true],
+    ["Weibo", WEIBO, true],
+    ["Chrome on a phone", CHROME, false],
+    ["Safari on an iPhone", SAFARI, false],
+    ["a computer", WINDOWS, false],
+  ])(
+    "in %s: whether to open the page in the browser first, for Google's sake",
+    (_name, device, says) => {
+      const page = open("", "zh", CONFIG, device);
+      page.choose("google");
+      expect(visible("google-in-app")).toBe(says);
+      expect(byId("google").contains(byId("google-in-app"))).toBe(true);
+      expect(text("google-in-app")).toBe(zh.googleInApp);
+    },
+  );
+
   it("starts a verification and leaves for Google with the nonce of its reauth_id", async () => {
     const page = open();
     server.answer("reauth/start", 200, started("google"));
@@ -633,6 +777,7 @@ describe("with Google or Apple", () => {
     expect(server.calls.map((c) => c.body)).toEqual([
       { v: 1, purpose: "deactivate", method: "google" },
     ]);
+    expect(server.calls[0]?.said).toBe(zh.leaving("Google"));
     expect(left).toHaveLength(1);
     const url = new URL(left[0] ?? "");
     expect(`${url.origin}${url.pathname}`).toBe("https://accounts.example/auth");
@@ -671,10 +816,11 @@ describe("with Google or Apple", () => {
     server.answer("reauth/verify", 200, VERIFIED);
     const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}&authuser=0`);
     expect(replaced).toEqual(["/delete-account"]);
-    await page.idle;
+    await settled(page);
     expect(server.calls.map((c) => c.body)).toEqual([
       { v: 1, reauth_id: REAUTH_ID, id_token: TOKEN },
     ]);
+    expect(server.calls[0]?.said).toBe(zh.returning);
     expect(panels()).toEqual(["confirm"]);
     expect(text("account")).toBe(USER);
     expect(document.body.textContent).not.toContain(TOKEN);
@@ -682,7 +828,7 @@ describe("with Google or Apple", () => {
 
   it("says so when the person cancelled, and sends nothing", async () => {
     const page = open(`#error=user_cancelled_authorize&state=${REAUTH_ID}`);
-    await page.idle;
+    await settled(page);
     expect(replaced).toEqual(["/delete-account"]);
     expect(server.calls).toEqual([]);
     expect(text("problem")).toBe(zh.providerCancelled);
@@ -691,7 +837,7 @@ describe("with Google or Apple", () => {
 
   it("refuses an answer that is not one, and sends nothing", async () => {
     const page = open(`#state=short&id_token=${TOKEN}`);
-    await page.idle;
+    await settled(page);
     expect(server.calls).toEqual([]);
     expect(text("problem")).toBe(zh.callbackBroken);
     expect(panels()).toEqual(["choose"]);
@@ -700,7 +846,7 @@ describe("with Google or Apple", () => {
   it("says a Google or Apple account with no account here has none", async () => {
     server.answer("reauth/verify", 403, error("USIR_AUTH_REAUTH_WRONG_ACCOUNT"));
     const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}`);
-    await page.idle;
+    await settled(page);
     expect(text("problem")).toBe(zh.wrongAccount.provider);
     expect(panels()).toEqual(["choose"]);
   });
@@ -708,13 +854,13 @@ describe("with Google or Apple", () => {
   it("asks to verify again when the token does not pass", async () => {
     server.answer("reauth/verify", 401, error("USIR_AUTH_OIDC_NONCE_MISMATCH"));
     const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}`);
-    await page.idle;
+    await settled(page);
     expect(text("problem")).toBe(zh.providerFailed);
   });
 
   it("leaves anything else after # alone", async () => {
     const page = open("#intro");
-    await page.idle;
+    await settled(page);
     expect(server.calls).toEqual([]);
     expect(panels()).toEqual(["choose"]);
     expect(visible("problem")).toBe(false);
@@ -728,7 +874,7 @@ describe("with Google or Apple", () => {
     async (language, step, url) => {
       server.answer("reauth/verify", 200, VERIFIED).answer("deactivate", 200, { v: 1 });
       const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}`, language);
-      await page.idle;
+      await settled(page);
       expect(visible("done-apple")).toBe(false);
       await click(page, "confirm-go");
       expect(panels()).toEqual(["done"]);
@@ -744,7 +890,7 @@ describe("with Google or Apple", () => {
   it("says nothing of Apple to those who registered another way", async () => {
     server.answer("reauth/verify", 200, VERIFIED);
     const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}`);
-    await page.idle;
+    await settled(page);
     // Back from Apple, but it is another account that goes.
     await click(page, "confirm-cancel");
     await emailToConfirm(page);
@@ -758,7 +904,7 @@ describe("with Google or Apple", () => {
     server.answer("reauth/verify", 200, VERIFIED).answer("deactivate", 200, { v: 1 });
     const { apple: _, ...google } = CONFIG;
     const page = open(`#state=${REAUTH_ID}&id_token=${TOKEN}`, "zh", google);
-    await page.idle;
+    await settled(page);
     await click(page, "confirm-go");
     expect(panels()).toEqual(["done"]);
     expect(document.getElementById("done-apple")).toBeNull();

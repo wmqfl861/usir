@@ -7,6 +7,7 @@ import { appLink, type Browser, handBack, onAndroid } from "../src/oidc.ts";
 import { DEFAULT_CONFIG } from "../tools/config.ts";
 import { sitePages } from "../tools/pages.ts";
 import { type Watch, watch } from "./guard.ts";
+import { CHINESE, readable } from "./wording.ts";
 
 const STATE = "oF5mE4tiJ9Ni8fSJwZq1Hk2bW3cXu7yRvL0sTgAeDpQ";
 const TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl";
@@ -142,6 +143,17 @@ describe("the sign-in answer", () => {
     expect(calls).toEqual(["replaceState /oidc?q=1", `open usir://oidc#${fragment}`]);
     expect(document.documentElement.lang).toBe("en");
     expect(byId("title").textContent).toBe("Back to U社");
+  });
+
+  it.each([
+    ["an answer", `#state=${STATE}`],
+    ["none", ""],
+  ])("reads in English for an English browser, with %s", (_name, hash) => {
+    expect(readable(document)).toMatch(CHINESE);
+    const browser = { ...IPHONE, languages: ["en-GB"] };
+    handBack(document, { pathname: "/oidc", search: "", hash }, history, open, browser);
+    expect(readable(document)).not.toMatch(CHINESE);
+    expect(byId("open").hidden).toBe(hash === "");
   });
 
   it.each([IPHONE, ANDROID])("never shows it in the page's text or title", (browser) => {
