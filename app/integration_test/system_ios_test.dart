@@ -67,16 +67,28 @@ void main() {
     final core = await openCore();
     addTearDown(() => restBeforeSuspension(core));
 
-    /// How long after the app had left the screen the core library rested, and
-    /// how long after it the system said that the time was nearly up. When
-    /// [isSlow], the app does nothing until then.
-    Future<(Duration?, Duration?)> stayAway({required bool isSlow}) async {
+    /// Whether the user's stay in another app has gone as it should; null when
+    /// it does not tell. When [isSlow], the app does nothing until the system
+    /// says that the time is nearly up.
+    Future<bool?> stayAway({required bool isSlow}) async {
       final away = Stopwatch();
       Duration? rested;
       Duration? hurried;
+      // How long the app got no time at all, from when it left the screen until
+      // the system had nothing more to wait for.
+      var looked = Duration.zero;
+      var stood = Duration.zero;
+      void look() {
+        if (rested != null && hurried != null) return;
+        final now = away.elapsed;
+        if (now - looked > stood) stood = now - looked;
+        looked = now;
+      }
+
       Future<void> rest(Future<void> Function() rests) async {
         core.setForeground(foreground: false);
         await rests();
+        look();
         if (!isInFront()) rested ??= away.elapsed;
       }
 
@@ -86,33 +98,44 @@ void main() {
         return isSlow ? Completer<void>().future : rest(core.restInBackground);
       };
       app.restNow = () {
+        look();
         hurried ??= away.elapsed;
         return rest(core.restAtOnce);
       };
       restBeforeSuspension(app);
+      final looks = Timer.periodic(
+        const Duration(milliseconds: 200),
+        (_) => look(),
+      );
       await outside('stay-away');
+      look();
+      looks.cancel();
       core.setForeground(foreground: true);
       app.dispose();
-      debugPrint('rested after $rested, hurried after $hurried');
-      return (rested, hurried);
-    }
-
-    for (final isSlow in [false, true]) {
-      final stays = <(Duration?, Duration?)>[];
-      bool isRight() => switch (stays.lastOrNull) {
+      debugPrint(
+        'slow: $isSlow, rested after $rested, hurried after $hurried, '
+        'stood still for $stood',
+      );
+      return switch ((rested, hurried)) {
         // The system has heard that the app is done, or it would hurry.
         (final rested?, null) =>
           !isSlow && rested >= const Duration(seconds: 14),
-        (final rested?, final hurried?) =>
-          isSlow && rested - hurried < const Duration(seconds: 3),
-        _ => false,
+        (final rested?, final hurried?)
+            when isSlow && rested - hurried < const Duration(seconds: 3) =>
+          true,
+        // Back before the system had said anything.
+        (null, null) => null,
+        // The computer can be too busy for the app to do anything in time.
+        _ => stood > const Duration(seconds: 2) ? null : false,
       };
-      // The computer can be too busy for the app to do anything in time: a
-      // timer of an app that is away comes up to half a minute late then.
-      while (stays.length < 4 && !isRight()) {
-        stays.add(await stayAway(isSlow: isSlow));
+    }
+
+    for (final isSlow in [false, true]) {
+      bool? isRight;
+      for (var stay = 1; stay <= 5 && isRight == null; stay++) {
+        isRight = await stayAway(isSlow: isSlow);
       }
-      expect(isRight(), isTrue, reason: 'slow: $isSlow, stays: $stays');
+      expect(isRight, isTrue, reason: 'slow: $isSlow');
     }
   });
 
