@@ -1084,7 +1084,7 @@ impl Run {
             Op::Slow(direct_time, delay) => self.world.p2p.set_config(FakeP2pConfig {
                 direct_time,
                 delay,
-                ..FakeP2pConfig::default()
+                ..self.world.p2p.config()
             }),
             Op::Stall(i, true) => self.world.stall(&self.phones[i]),
             Op::Stall(i, false) => self.world.resume(&self.phones[i]),

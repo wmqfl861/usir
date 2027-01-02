@@ -370,7 +370,8 @@ impl Core {
         // An offer that may go now waits for something else.
         let next_offer = |link: &Link| link.next_offer().filter(|next| *next > now);
         let of = |link: &Link| link.patience().or(link.receipt_due()).or(next_offer(link));
-        links.filter_map(of).min()
+        let looks = self.connections.keys().filter_map(|id| self.next_look(id));
+        links.filter_map(of).chain(looks).min()
     }
 
     // --- The steps ---------------------------------------------------------
@@ -576,6 +577,7 @@ impl Core {
             None => {}
         }
         self.heed_silence(id);
+        self.look_beside(id);
     }
 
     /// The channel of a chat may be dead when the peer confirms nothing on it
@@ -626,20 +628,18 @@ impl Core {
         self.connections.get_mut(id)?.channel()?.carriers.as_mut()
     }
 
+    /// The same, to look at.
+    pub fn carriers_of(&self, id: &ConversationId) -> Option<&Carriers> {
+        match &self.connections.get(id)?.current.as_ref()?.stage {
+            Stage::Channel(channel) => channel.carriers.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Whether the peer has a message of this side and has not asked for its
     /// file, as its phone said on the channel that there is.
     pub fn is_left(&self, id: &ConversationId, message: &MessageId) -> bool {
-        let current = self
-            .connections
-            .get(id)
-            .and_then(|connection| connection.current.as_ref());
-        match current.map(|current| &current.stage) {
-            Some(Stage::Channel(Channel {
-                carriers: Some(carriers),
-                ..
-            })) => carriers.is_left(message),
-            _ => false,
-        }
+        self.carriers_of(id).is_some_and(|carriers| carriers.is_left(message))
     }
 
     /// Sends a frame, if there is a channel.

@@ -153,6 +153,10 @@ impl Transport for SecureTransport {
         self.raw.close().await;
     }
 
+    async fn under_way(&self) -> u64 {
+        self.raw.under_way().await
+    }
+
     fn is_open(&self) -> bool {
         self.raw.is_open()
     }

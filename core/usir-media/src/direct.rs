@@ -39,6 +39,10 @@ impl Uploads for Media {
     async fn let_go(&self, conversation: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>> {
         Self::let_go(self, conversation, message).await
     }
+
+    fn went(&self, conversation: &ConversationId, message: &MessageId) -> u64 {
+        self.moved(conversation, message, true)
+    }
 }
 
 #[async_trait]
@@ -57,6 +61,10 @@ impl Downloads for Media {
                 "the file is not wanted any more",
             )),
         }
+    }
+
+    fn came(&self, conversation: &ConversationId, message: &MessageId) -> u64 {
+        self.moved(conversation, message, false)
     }
 
     fn cancel(&self, conversation: &ConversationId, message: &MessageId) {

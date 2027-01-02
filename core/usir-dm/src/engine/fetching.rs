@@ -19,6 +19,7 @@ use usir_types::{ConversationId, ErrorKind, MessageId, Result, UsirError};
 use super::Reply;
 use super::files::{FileState, Hitch, Key, Want, part_of};
 use super::jobs::Done;
+use super::slow::Way;
 use super::state::{Core, Kept};
 use crate::delivery::IncomingMsg;
 use crate::frame::FilePart;
@@ -27,29 +28,64 @@ use crate::frame::FilePart;
 /// this one of its files.
 pub(super) type Look = (Key, FilePart, Reply<()>);
 
+/// A file that is coming from a server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Fetch {
+    /// Which attempt this is of all to have one come.
+    number: u64,
+    /// How large the file is.
+    bytes: u64,
+}
+
 impl Core {
     /// Has the files that are wanted come from the server, if it has them and
-    /// no channel brings them.
+    /// no channel brings them, or only slowly.
     pub fn fetch_files(&mut self) {
         if !self.network.is_online() {
             // Nobody can tell which way there will be.
             return;
         }
-        let is_due = |want: &&Want| want.is_for_server() && !self.is_fetched(want) && !self.comes_on_channel(want);
-        for key in self.wants.values().filter(is_due).map(Want::key).collect::<Vec<_>>() {
+        let is_due = |want: &&Want| {
+            let is_wanted = want.is_for_server() && !self.is_fetched(want);
+            is_wanted && (!self.comes_on_channel(want) || self.is_worth_it(want))
+        };
+        let due = self
+            .wants
+            .values()
+            .filter(is_due)
+            .map(|want| (want.key(), want.own_size()));
+        for (key, bytes) in due.collect::<Vec<_>>() {
             self.fetched += 1;
             let (number, downloads) = (self.fetched, self.deps.downloads.clone());
-            self.fetches.insert(key.clone(), number);
+            let fetch = Fetch { number, bytes };
+            self.fetches.insert(key.clone(), fetch);
             self.jobs.push(async move {
                 let result = downloads.download(&key.0, &key.1).await;
-                Done::Downloaded(key, number, result)
+                Done::Downloaded(key, fetch, result)
             });
         }
+    }
+
+    /// How many bytes the channel has to bring until it is done with the file
+    /// of a message. The one with the least to come goes first.
+    pub fn to_come(&self, want: &Want) -> u64 {
+        let left = |want: &Want| self.moving.left(&want.key()).unwrap_or(want.own_size());
+        let place = (left(want), &want.message);
+        let others = self.wants_of(&want.chat).filter(|other| self.comes_on_channel(other));
+        let before = others.map(|other| (left(other), &other.message));
+        let before = before.filter(|other| *other < place).map(|(left, _)| left);
+        place.0 + before.sum::<u64>()
     }
 
     /// Whether the file of a message is coming from the server.
     pub fn is_fetched(&self, want: &Want) -> bool {
         self.fetches.contains_key(&want.key())
+    }
+
+    /// The messages of a chat whose files are coming from there.
+    pub fn fetched_in(&self, id: &ConversationId) -> impl Iterator<Item = &MessageId> {
+        let fetches = self.fetches.keys().filter(move |(chat, _)| chat == id);
+        fetches.map(|(_, message)| message)
     }
 
     /// Whether a channel brings the file of a message, or may in a moment.
@@ -65,12 +101,15 @@ impl Core {
     }
 
     /// The server gave a file, or it did not.
-    pub async fn on_downloaded(&mut self, key: Key, number: u64, result: Result<()>) {
-        if self.fetches.get(&key) != Some(&number) {
+    pub async fn on_downloaded(&mut self, key: Key, fetch: Fetch, result: Result<()>) {
+        if self.fetches.get(&key) != Some(&fetch) {
             // Nobody wanted it any more, or somebody does again.
             return;
         }
         self.fetches.remove(&key);
+        if result.is_ok() {
+            self.has_gone_beside(&key.0, &key.1, Way::Comes, fetch.bytes);
+        }
         let Some(want) = self.wants.get_mut(&key) else {
             return;
         };

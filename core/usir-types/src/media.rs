@@ -223,6 +223,11 @@ pub trait Uploads: Send + Sync {
     ///
     /// When the archive cannot be read.
     async fn let_go(&self, conversation: &ConversationId, message: &MessageId) -> Result<Vec<Mutation>>;
+
+    /// How many bytes of the file of a message have gone so far, without the
+    /// small version of an image; 0 while others are before it, and when it is
+    /// not on its way.
+    fn went(&self, conversation: &ConversationId, message: &MessageId) -> u64;
 }
 
 /// Brings the files of direct chats that a server has: what [`Uploads`] has
@@ -244,6 +249,10 @@ pub trait Downloads: Send + Sync {
     ///   and when the message went meanwhile;
     /// - what kept it from coming otherwise. It can help to ask again later.
     async fn download(&self, conversation: &ConversationId, message: &MessageId) -> Result<()>;
+
+    /// How many bytes of the file of a message have come so far; 0 while
+    /// others are before it, and when it is not on its way.
+    fn came(&self, conversation: &ConversationId, message: &MessageId) -> u64;
 
     /// The file of a message need not come any more.
     fn cancel(&self, conversation: &ConversationId, message: &MessageId);

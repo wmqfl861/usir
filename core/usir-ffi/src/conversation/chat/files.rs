@@ -57,14 +57,18 @@ pub(in crate::conversation) fn progress(
     now_and_then(how_far(is_on_its_way, ways), clock)
 }
 
-/// How far a file is that comes or leaves, as the two ways say. It stays where
-/// it was while neither says anything, and ends with being on its way.
+/// How far a file is that comes or leaves, as the two ways say: on the one
+/// where it is further, when it goes both. It stays where it was while neither
+/// says anything, and ends with being on its way.
 fn how_far(
     comes_or_leaves: BoxStream<'static, (bool, bool)>,
     ways: BoxStream<'static, (Option<Progress>, Option<Progress>)>,
 ) -> BoxStream<'static, Progress> {
     let far = together(comes_or_leaves, ways).scan(None, |last, ((comes, leaves), (channel, server))| {
-        *last = channel.or(server).or(*last);
+        *last = match (channel, server) {
+            (Some(channel), Some(server)) => Some(further(channel, server)),
+            _ => channel.or(server).or(*last),
+        };
         let nothing_yet = Progress {
             leaves,
             ..Progress::default()
@@ -72,6 +76,17 @@ fn how_far(
         ready((comes || leaves).then_some(last.unwrap_or(nothing_yet)))
     });
     far.boxed()
+}
+
+/// The way that has more of a file. Each has its own total: the server gets
+/// the file encrypted.
+fn further(channel: Progress, server: Progress) -> Progress {
+    let share = |way: Progress| Some((u128::from(way.done) << 64) / u128::from(way.total?.max(1)));
+    if share(server) > share(channel) {
+        server
+    } else {
+        channel
+    }
 }
 
 fn of_channel(transfer: Transfer) -> Progress {
@@ -147,6 +162,7 @@ pub(in crate::conversation) async fn error(
 #[cfg(test)]
 mod tests {
     use futures::channel::mpsc;
+    use futures::future::pending;
     use usir_testkit::clock::ManualClock;
 
     use super::*;
@@ -173,6 +189,33 @@ mod tests {
         }
         now.unbounded_send((false, false)).unwrap();
         assert_eq!(hears(), Some(None));
+    }
+
+    #[test]
+    fn a_file_on_both_ways_is_where_it_is_further() {
+        let (says, ways) = mpsc::unbounded();
+        let mut far = how_far(
+            once(ready((false, true))).chain(pending().into_stream()).boxed(),
+            ways.boxed(),
+        );
+        let is_at = |done, total| Progress {
+            done,
+            total,
+            leaves: true,
+        };
+        let of_ten = |done| Some(is_at(done, Some(10)));
+        for (channel, server, expected) in [
+            (of_ten(3), None, of_ten(3)),
+            (of_ten(3), Some(is_at(0, None)), of_ten(3)),
+            (of_ten(3), Some(is_at(6, Some(20))), of_ten(3)),
+            (of_ten(3), Some(is_at(7, Some(20))), Some(is_at(7, Some(20)))),
+            // The server was slower, and nobody waits for it any more.
+            (of_ten(4), None, of_ten(4)),
+            (None, of_ten(1), of_ten(1)),
+        ] {
+            says.unbounded_send((channel, server)).unwrap();
+            assert_eq!(far.next().now_or_never().flatten(), expected, "{channel:?} {server:?}");
+        }
     }
 
     #[test]

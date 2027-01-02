@@ -421,6 +421,17 @@ impl Media {
         Ok(())
     }
 
+    /// How many bytes of the file of a message have come so far, or have gone
+    /// when it `leaves`; 0 when it does not do so now.
+    pub(crate) fn moved(&self, conversation: &ConversationId, message: &MessageId, leaves: bool) -> u64 {
+        let which = Which::of(conversation, message, false);
+        let progress = self.expected.now(|files| files.progress(&which));
+        let progress = progress.map(|progress| *progress.borrow());
+        progress
+            .filter(|progress| progress.leaves == leaves)
+            .map_or(0, |progress| progress.done)
+    }
+
     /// Stops the file of a message that is coming.
     pub fn cancel(&self, conversation: &ConversationId, message: &MessageId) {
         let which = Which::of(conversation, message, false);

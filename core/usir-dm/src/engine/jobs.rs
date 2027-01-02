@@ -20,6 +20,7 @@ use usir_types::{
     Result, RoomId, Timestamp, Uploads, UserId, UsirError,
 };
 
+use super::fetching::Fetch;
 use super::files::Key;
 use super::gaps::PAGE;
 use super::incoming::Waiting;
@@ -44,9 +45,8 @@ pub(super) enum Done {
     Task(Run, Outcome<Finding>),
     /// The server took a nudge, or not.
     Nudged(Nudge, Result<InRoom>),
-    /// The file of a message came from the server, or not; which attempt this
-    /// was.
-    Downloaded(Key, u64, Result<()>),
+    /// The file of a message came from the server, or not.
+    Downloaded(Key, Fetch, Result<()>),
     /// The account that the user chose as the peer of a chat was checked, or
     /// not.
     Chosen(ConversationId, UserId, Outcome<Finding>, Reply<()>),

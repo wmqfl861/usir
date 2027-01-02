@@ -63,6 +63,10 @@ pub(super) struct Message {
     /// The server has its files for the next post, and `content` says where.
     #[serde(default)]
     pub is_uploaded: bool,
+    /// Its files take long on the channel that it went on: it goes to the
+    /// server as well.
+    #[serde(skip)]
+    pub is_beside: bool,
 }
 
 /// Where a message or a recall is.
@@ -126,6 +130,21 @@ impl Outgoing {
         !self.has_files() || self.message().is_some_and(|message| message.is_uploaded)
     }
 
+    /// Whether it goes to the server beside the channel that it went on.
+    pub fn is_beside(&self) -> bool {
+        self.message().is_some_and(|message| message.is_beside)
+    }
+
+    /// Whether the server is to have it as soon as it can: no channel has it,
+    /// or that is not enough.
+    pub fn is_for_post(&self) -> bool {
+        match self.slot {
+            Slot::Pending => true,
+            Slot::OnChannel(_) => self.is_beside(),
+            _ => false,
+        }
+    }
+
     /// Whether it is a message with files.
     pub fn has_files(&self) -> bool {
         self.largest_file().is_some()
@@ -167,8 +186,9 @@ impl Outgoing {
     /// costs nothing, but for one with files: the copy that is there does.
     pub fn wait_again(&mut self) {
         let under_way = self.is_under_way();
-        if let Some(message) = self.message_mut().filter(|_| under_way) {
-            message.paths.insert(Path::Server);
+        if let Some(message) = self.message_mut() {
+            message.paths.extend(under_way.then_some(Path::Server));
+            message.is_beside = false;
         }
         self.slot = if self.has_files() && self.posted.is_some() {
             Slot::OnServer
@@ -200,6 +220,7 @@ impl Outgoing {
         paths.extend(self.is_under_way().then_some(Path::Server));
         Some(OutgoingStatus {
             state: match self.slot {
+                Slot::Posting { .. } if message.is_beside => OutgoingState::Transferring,
                 Slot::Pending | Slot::Posting { .. } => OutgoingState::Pending,
                 Slot::OnChannel(_) if self.has_files() && self.posted.is_none() => OutgoingState::Transferring,
                 Slot::OnChannel(_) | Slot::OnServer => OutgoingState::Sent,

@@ -32,7 +32,7 @@ fn state(world: &mut World, phone: &Phone, chat: &ConversationId, message: &Mess
 }
 
 /// How often somebody asked the server for a file.
-fn downloads(world: &World) -> usize {
+pub fn downloads(world: &World) -> usize {
     asked(world, 0)
         .into_iter()
         .filter(|request| *request == "download")

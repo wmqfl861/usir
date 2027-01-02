@@ -16,6 +16,7 @@ use usir_types::{EventId, RoomKeyId};
 use super::*;
 use crate::frame::{self, Gap, Msg, MsgKind, Recall};
 
+mod beside;
 mod files;
 mod silence;
 mod uploads;

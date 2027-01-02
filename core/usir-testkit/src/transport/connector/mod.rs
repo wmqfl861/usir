@@ -76,6 +76,9 @@ pub struct FakeP2pConfig {
     /// How long each frame is on its way, on a channel paired from now on
     /// ([`LinkConditions::delay`]). Zero by default.
     pub delay: Duration,
+    /// How fast files go on such a channel ([`LinkConditions::speed`]).
+    /// `None` by default.
+    pub file_speed: Option<u64>,
 }
 
 impl Default for FakeP2pConfig {
@@ -86,6 +89,7 @@ impl Default for FakeP2pConfig {
             blocked_time: Duration::ZERO,
             attempt_lifetime: Duration::from_secs(30),
             delay: Duration::ZERO,
+            file_speed: None,
         }
     }
 }
@@ -169,6 +173,11 @@ impl FakeP2p {
         *lock(&inner.driver) = Some(handle);
         (self.shared.spawn)(driver.map(drop).boxed());
         FakeConnector { inner }
+    }
+
+    /// The configuration as it is now.
+    pub fn config(&self) -> FakeP2pConfig {
+        lock(&self.shared.state).config
     }
 
     /// The configuration for channels paired from now on.
@@ -309,6 +318,7 @@ impl FakeP2p {
         link.set_connection_kind(kind);
         link.set_conditions(LinkConditions {
             delay: state.config.delay,
+            speed: state.config.file_speed,
             ..LinkConditions::default()
         });
         session.link = Some(link.clone());

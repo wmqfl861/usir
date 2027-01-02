@@ -406,7 +406,8 @@ fn a_message_shows_before_its_files_are_there() {
         over(Path::Direct, OutgoingState::Transferring)
     );
 
-    world.pass(WAY * 2);
+    // Not much of it goes before the first bytes are there.
+    world.pass(WAY * 4);
     assert_eq!(here(&mut world, &bob, &chat, &message), image.files);
     assert!(files.files().is_empty());
     world.pass(WAY);
@@ -734,9 +735,11 @@ fn a_file_that_the_user_stops_goes_on_when_asked_for() {
     let before = part(&mut world, &bob, &chat, &message);
     assert!(before > 0);
     // Alice hears of it, and sends nothing more.
-    world.pass(WAY * 2);
+    world.pass(WAY);
     let [link] = world.channels(&alice).try_into().ok().expect("one channel");
-    assert_eq!(link.in_flight(), 0);
+    let sent = link.stats(0).sent;
+    world.pass(WAY * 3);
+    assert_eq!((link.stats(0).sent, link.in_flight()), (sent, 0));
     let left = [Progress::Waits(WaitsFor::PeerToAsk)];
     assert_eq!(world.progress(&alice, &chat), left);
     break_off(&mut world, &alice);

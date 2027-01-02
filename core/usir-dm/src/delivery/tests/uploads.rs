@@ -17,7 +17,7 @@ fn with_a_picture(rng: &SeededRng) -> (Delivery, MessageRecord) {
 }
 
 /// The content of a message whose files the server has as `name`.
-fn there(record: &MessageRecord, name: &str) -> Value {
+pub(super) fn there(record: &MessageRecord, name: &str) -> Value {
     let mut content = record.content.clone();
     content["file"] = json!({ "url": format!("mxc://hs/{name}") });
     content["info"]["thumbnail_file"] = json!({ "url": format!("mxc://hs/{name}-small") });

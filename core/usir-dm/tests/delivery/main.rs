@@ -31,8 +31,9 @@
 //!   bring a message across, and its receipt back, without a channel. The
 //!   recalls go through the server whatever the sides keep off it;
 //! - the server gets nothing that an open channel takes, unless the phone has
-//!   waited for a receipt there for too long. What came through it has its
-//!   receipt there, also beside a channel;
+//!   waited for a receipt there for too long, or the files of a message take
+//!   long there. What came through it has its receipt there, also beside a
+//!   channel;
 //! - while waiting for the user to confirm the peer's new identity nothing
 //!   is sent, not even a receipt, and no channel counts, neither one that
 //!   was up before nor one that comes up meanwhile;
@@ -120,6 +121,9 @@ fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
         (1, phone().prop_map(Op::Retention).boxed()),
         (2, phone().prop_map(Op::Retry).boxed()),
         (4, phone().prop_map(Op::Silence).boxed()),
+        (2, send_slow_file().boxed()),
+        (2, beside().boxed()),
+        (1, phone().prop_map(Op::NoHelp).boxed()),
         (1, (phone(), any::<bool>()).prop_map(|(i, on)| Op::Never(i, on)).boxed()),
         (3, except().boxed()),
         (1, limit().boxed()),
@@ -162,6 +166,17 @@ fn send_file() -> impl Strategy<Value = Op> {
         1 => Just(SERVER_LIMIT + 1),
     ];
     (phone(), size).prop_map(|(i, size)| Op::SendFile(i, size))
+}
+
+/// The same, where it takes long on a channel.
+fn send_slow_file() -> impl Strategy<Value = Op> {
+    (phone(), 0..=SERVER_LIMIT, 0..3u8).prop_map(|(i, size, steps)| Op::SendSlowFile(i, size, steps))
+}
+
+/// The server is to get the files of a message that is on the channel, or no
+/// longer.
+fn beside() -> impl Strategy<Value = Op> {
+    (phone(), 0..2u8, any::<bool>()).prop_map(|(i, n, beside)| Op::Beside(i, n, beside))
 }
 
 /// The server gets one of the files that wait for that, mostly the first.
@@ -242,6 +257,9 @@ fn hold_op() -> impl Strategy<Value = Op> {
         (6, phone().prop_map(Op::Retention).boxed()),
         (2, phone().prop_map(Op::Retry).boxed()),
         (4, phone().prop_map(Op::Silence).boxed()),
+        (2, send_slow_file().boxed()),
+        (2, beside().boxed()),
+        (1, phone().prop_map(Op::NoHelp).boxed()),
         (1, phone().prop_map(Op::Backup).boxed()),
         (
             1,

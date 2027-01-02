@@ -43,6 +43,10 @@ pub enum Op {
     Send(usize),
     /// The same with a file of so many bytes.
     SendFile(usize, u64),
+    /// The same, and the file takes long if it goes over a channel: the server
+    /// is to get it too. So much of that happens at once: nothing, the server
+    /// gets the file, or also the message.
+    SendSlowFile(usize, u64, u8),
     /// Phone `i` gets the file of the `n`th message that waits for one, if a
     /// channel is up. It does without when the peer does not have it any more.
     Fetch(usize, u8),
@@ -56,6 +60,11 @@ pub enum Op {
     /// Phone `i` has waited for a receipt on the channel for too long, if it
     /// waits for one. The channel may work all the same.
     Silence(usize),
+    /// The files of the `n`th message that phone `i` has on the channel take
+    /// long there: the server is to get them too, or no longer.
+    Beside(usize, u8, bool),
+    /// The server is no help with what phone `i` has on the channel.
+    NoHelp(usize),
     /// Up to `n` frames from phone `i` arrive.
     Deliver(usize, u8),
     /// Phone `i` fetches from the server.
@@ -226,6 +235,9 @@ struct Link {
     /// Whether each phone waited for a receipt for too long
     /// ([`Op::Silence`]), and got none since.
     silent: [bool; 2],
+    /// The messages of each phone that are to go to the server as well
+    /// ([`Op::Beside`]).
+    beside: [BTreeSet<MessageId>; 2],
 }
 
 /// How large the files of a message on this path may be.
@@ -382,6 +394,10 @@ pub struct Events {
     pub answers_from_syncs: u64,
     /// Channels on which a phone waited for a receipt for too long.
     pub silences: u64,
+    /// Messages whose files took long on a channel, and those that went to the
+    /// server for that.
+    pub files_slow: u64,
+    pub posts_beside: u64,
     /// Receipts through the server while a channel was up.
     pub receipts_both_ways: u64,
 }
@@ -420,6 +436,8 @@ impl Events {
         self.uploads_lost += other.uploads_lost;
         self.answers_from_syncs += other.answers_from_syncs;
         self.silences += other.silences;
+        self.files_slow += other.files_slow;
+        self.posts_beside += other.posts_beside;
         self.receipts_both_ways += other.receipts_both_ways;
     }
 }
@@ -582,8 +600,13 @@ impl World {
     /// Runs one operation.
     pub fn run(&mut self, op: &Op) {
         match *op {
-            Op::Send(i) => self.send(i, None),
-            Op::SendFile(i, size) => self.send(i, Some(size)),
+            Op::Send(i) => {
+                self.send(i, None);
+            }
+            Op::SendFile(i, size) => {
+                self.send(i, Some(size));
+            }
+            Op::SendSlowFile(i, size, steps) => self.send_slow_file(i, size, steps),
             Op::Fetch(i, n) => {
                 self.fetch(i, n.into());
             }
@@ -644,6 +667,19 @@ impl World {
                     self.traffic.events.silences += 1;
                     self.link.as_mut().expect("a channel is up").silent[i] = true;
                     self.with(i, Input::Local, Delivery::channel_silent);
+                }
+            }
+            Op::Beside(i, n, beside) => {
+                let id = self.on_channel(i).nth(n.into());
+                if let Some(id) = id {
+                    self.go_beside(i, &id, beside);
+                }
+            }
+            Op::NoHelp(i) => {
+                let uploaded = &self.phones[i].uploaded;
+                if let Some(link) = &mut self.link {
+                    link.beside[i].retain(|id| uploaded.contains_key(id));
+                    self.with(i, Input::Local, Delivery::stay_on_channel);
                 }
             }
             Op::Never(i, never) => self.set_never(i, never),
@@ -938,25 +974,33 @@ impl World {
     /// Phone `i` gives the server the file of the `n`th message that waits for
     /// that. Says whether there was one.
     fn upload(&mut self, i: usize, n: usize) -> bool {
+        let Some(id) = self.to_upload(i).into_iter().nth(n) else {
+            return false;
+        };
+        self.give_file(i, &id);
+        true
+    }
+
+    /// The messages of phone `i` that wait until the server has their files.
+    fn to_upload(&self, i: usize) -> Vec<MessageId> {
         // It may have begun before the server was closed to the messages.
         let server = self.by_settings(i);
         let delivery = self.phones[i].delivery.iter();
         let waiting = delivery.flat_map(|d| d.to_upload(server)).cloned();
-        let waiting: Vec<MessageId> = waiting.filter(|id| self.can_upload(i, id)).collect();
-        let Some(id) = waiting.into_iter().nth(n) else {
-            return false;
-        };
-        self.check_upload(i, &id);
-        let place = self.counts_on_file(i, &id).unwrap_or_else(|| {
+        waiting.filter(|id| self.can_upload(i, id)).collect()
+    }
+
+    fn give_file(&mut self, i: usize, id: &MessageId) {
+        self.check_upload(i, id);
+        let place = self.counts_on_file(i, id).unwrap_or_else(|| {
             self.traffic.events.uploads += 1;
             self.server.files.push(self.now);
             self.server.files.len() as u64 - 1
         });
         self.phones[i].uploaded.insert(id.clone(), place);
-        let record = self.message(i, &id).expect("the archive has what waits");
+        let record = self.message(i, id).expect("the archive has what waits");
         let content = at_place(&record.content, place);
-        self.with(i, Input::Local, |d| d.uploaded(&id, &content));
-        true
+        self.with(i, Input::Local, |d| d.uploaded(id, &content));
     }
 
     /// Whether the server takes the file of a message of phone `i`, and the
@@ -1055,11 +1099,50 @@ impl World {
         let Some(link) = self.link.as_ref().filter(|_| counts) else {
             return;
         };
+        if posted.message().is_some_and(|id| link.beside[i].contains(id)) {
+            self.traffic.events.posts_beside += 1;
+            return;
+        }
         let file = posted.message().and_then(|id| self.traffic.files.get(id).copied());
         let fits = file.is_none_or(|size| size <= file_limit(link.path));
         if fits && !link.silent[i] {
             self.violations
                 .push(format!("phone {i} gave the server {posted:?} beside a channel"));
+        }
+    }
+
+    /// The messages of phone `i` whose files the channel has.
+    fn on_channel(&self, i: usize) -> impl Iterator<Item = MessageId> {
+        let unconfirmed = self.phones[i].delivery.iter().flat_map(Delivery::unconfirmed);
+        let on_channel = |message: &Unconfirmed| message.status.state == OutgoingState::Transferring;
+        unconfirmed.filter(on_channel).map(|message| message.id)
+    }
+
+    /// The files of a message that the channel has take long there, or no
+    /// longer.
+    fn go_beside(&mut self, i: usize, id: &MessageId, beside: bool) {
+        let link = self.link.as_mut().expect("a channel has them");
+        if beside {
+            self.traffic.events.files_slow += 1;
+            link.beside[i].insert(id.clone());
+        } else if !self.phones[i].uploaded.contains_key(id) {
+            link.beside[i].remove(id);
+        }
+        self.with(i, Input::Local, |d| d.go_beside(id, beside));
+    }
+
+    fn send_slow_file(&mut self, i: usize, size: u64, steps: u8) {
+        let Some(id) = self.send(i, Some(size)) else {
+            return;
+        };
+        if self.on_channel(i).any(|one| one == id) {
+            self.go_beside(i, &id, true);
+        }
+        if steps > 0 && self.to_upload(i).contains(&id) {
+            self.give_file(i, &id);
+        }
+        if steps > 1 && self.alive(i) {
+            self.begin_posts(i);
         }
     }
 
@@ -1089,9 +1172,9 @@ impl World {
     }
 
     /// The user of phone `i` sends a message, with a file of `file` bytes.
-    fn send(&mut self, i: usize, file: Option<u64>) {
+    fn send(&mut self, i: usize, file: Option<u64>) -> Option<MessageId> {
         if !self.alive(i) {
-            return;
+            return None;
         }
         self.counter += 1;
         let body = format!("message {}", self.counter);
@@ -1118,8 +1201,9 @@ impl World {
             self.traffic.files.insert(id.clone(), size);
             self.phones[i].files.insert(id.clone());
         }
-        self.traffic.sent_at.entry(id).or_insert(self.now);
+        self.traffic.sent_at.entry(id.clone()).or_insert(self.now);
         self.apply(i, step);
+        Some(id)
     }
 
     /// Phone `i` gets the file of the `n`th message that waits for one, or
@@ -1215,6 +1299,7 @@ impl World {
             queues: [VecDeque::new(), VecDeque::new()],
             bypassed: [false; 2],
             silent: [false; 2],
+            beside: Default::default(),
         });
         for i in 0..2 {
             self.with(i, Input::PeerShowsUp, |d| d.channel_opened(path));

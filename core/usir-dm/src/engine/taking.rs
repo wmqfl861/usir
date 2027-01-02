@@ -14,17 +14,20 @@ use std::slice;
 use std::sync::Arc;
 
 use futures::channel::mpsc;
+use futures::future::{BoxFuture, Fuse, FusedFuture};
 use futures::lock::Mutex;
 use futures::stream::StreamExt;
 use futures::{FutureExt, select_biased};
 use sha2::{Digest, Sha256};
 use usir_types::archive::{FileOwner, FileWriter, Mutation, codes};
 use usir_types::content::SaidFile;
-use usir_types::{Archive, ConversationId, ErrorKind, FileId, MessageId, Result, Transport, UsirError};
+use usir_types::{Archive, Clock, ConversationId, ErrorKind, FileId, MessageId, Result, Transport, UsirError};
 
 use super::files::{note, part_in, part_of};
 use super::giving::{AT_ONCE, READ_AT_ONCE, Which};
 use super::moving::{Mover, Moving, Transfer};
+use super::pace::{LOOK_EVERY, Pace, time_for};
+use super::slow::{Slow, WORTH_IT, Way};
 use crate::frame::{self, Body, FileChunk, FileGet, FilePart, FileStop, FilesTaken};
 
 /// The next file is asked for when fewer bytes than this are to come before
@@ -32,7 +35,6 @@ use crate::frame::{self, Body, FileChunk, FileGet, FilePart, FileStop, FilesTake
 const AHEAD: u64 = 8 << 20;
 /// After how many frames the peer hears that this phone has taken them.
 const TELL_AFTER: u64 = 32;
-
 /// A file that this phone wants.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Wanted {
@@ -67,16 +69,17 @@ pub(super) enum Fate {
     Failed(UsirError),
 }
 
-/// What became of a file of a message in `chat`.
-pub(super) struct News {
-    pub chat: ConversationId,
-    pub wanted: Wanted,
-    pub fate: Fate,
+/// What the engine hears about the files that go over the channels.
+pub(super) enum News {
+    /// What became of one that was to come in this chat.
+    Settled(ConversationId, Wanted, Fate),
+    Slow(Slow),
 }
 
 /// What gets the files of a chat on one channel.
 pub(super) struct Taker {
     pub archive: Arc<dyn Archive>,
+    pub clock: Arc<dyn Clock>,
     pub chat: ConversationId,
     /// The channel beside the one for files.
     pub messages: Arc<dyn Transport>,
@@ -110,6 +113,10 @@ struct Files {
     /// The messages whose files this phone does without for now, as the peer
     /// has heard, and those of which it asked for the file since.
     left: BTreeSet<MessageId>,
+    /// How fast the files come.
+    pace: Pace,
+    /// The engine has heard of these that they take long.
+    told: BTreeSet<MessageId>,
 }
 
 impl Taker {
@@ -124,15 +131,22 @@ impl Taker {
         turn: Arc<Mutex<()>>,
     ) {
         let _turn = turn.lock().await;
+        let clock = self.clock.clone();
         let mut all = Files {
             taker: self,
             waiting: Vec::new(),
             coming: BTreeMap::new(),
             left: BTreeSet::new(),
+            pace: Pace::default(),
+            told: BTreeSet::new(),
         };
-        let mut taken = 0;
+        let (mut taken, mut came) = (0, 0);
         let mut frame = files.recv().fuse();
+        let mut look: Fuse<BoxFuture<'_, ()>> = Fuse::terminated();
         loop {
+            if look.is_terminated() && !all.coming.is_empty() {
+                look = clock.sleep(LOOK_EVERY).fuse();
+            }
             select_biased! {
                 orders = orders.next() => match orders {
                     Some(orders) => all.follow(orders).await,
@@ -145,13 +159,15 @@ impl Taker {
                     if let Ok(Body::FileChunk(chunk)) = frame::decode(&bytes) {
                         all.on_chunk(chunk).await;
                     }
-                    taken += 1;
+                    (taken, came) = (taken + 1, came + bytes.len() as u64);
                     if taken % TELL_AFTER == 0 {
                         all.taker.say(Body::FilesTaken(FilesTaken { frames: taken })).await;
                     }
                     frame = files.recv().fuse();
                 }
+                () = look => {}
             }
+            all.look(came);
         }
     }
 
@@ -172,9 +188,8 @@ impl Taker {
     }
 
     fn tell(&self, wanted: Wanted, fate: Fate) {
-        let chat = self.chat.clone();
         // Nobody listens any more when the engine ends.
-        let _ = self.news.unbounded_send(News { chat, wanted, fate });
+        let _ = self.news.unbounded_send(News::Settled(self.chat.clone(), wanted, fate));
     }
 
     /// Opens a file to write on where it ends; `None` when all of it is here.
@@ -267,6 +282,8 @@ impl Files {
                 self.taker.stop(&(message, FilePart::Whole)).await;
             }
         }
+        self.told
+            .retain(|message| wanted.iter().any(|wanted| wanted.message == *message));
         wanted.retain(|wanted| !self.coming.contains_key(&wanted.which()));
         wanted.sort_by_key(|wanted| wanted.file.size);
         self.waiting = wanted;
@@ -306,6 +323,37 @@ impl Files {
         self.taker.stop(&which).await;
         if which.1 == FilePart::Whole {
             self.left.insert(which.0);
+        }
+    }
+
+    /// Sees how long the files take when so many bytes have come. The engine
+    /// hears once of each that takes long.
+    fn look(&mut self, came: u64) {
+        if self.coming.is_empty() {
+            return self.pace.rest();
+        }
+        self.pace.saw(self.taker.clock.uptime(), came);
+        let Some(rate) = self.pace.slow() else {
+            return;
+        };
+        let coming = self.coming.values().map(|coming| (&coming.wanted, coming.left()));
+        let waiting = self.waiting.iter().map(|wanted| (wanted, wanted.file.size));
+        let mut all: Vec<_> = coming.chain(waiting).collect();
+        all.sort_by_key(|(_, left)| *left);
+        let mut before = 0;
+        for (wanted, left) in all {
+            before += left;
+            let is_whole = part_of(wanted.file.role) == FilePart::Whole;
+            if !is_whole || time_for(before, rate) < WORTH_IT || !self.told.insert(wanted.message.clone()) {
+                continue;
+            }
+            let slow = Slow {
+                chat: self.taker.chat.clone(),
+                message: wanted.message.clone(),
+                rate,
+                way: Way::Comes,
+            };
+            let _ = self.taker.news.unbounded_send(News::Slow(slow));
         }
     }
 
@@ -397,6 +445,7 @@ mod tests {
     use futures::future::pending;
     use serde_json::json;
     use usir_testkit::archive::MemoryArchive;
+    use usir_testkit::clock::ManualClock;
     use usir_types::archive::{ConversationKind, ConversationRecord, FileRole, MessageRecord};
     use usir_types::{ConnectionKind, Timestamp, UserId};
 
@@ -455,6 +504,10 @@ mod tests {
     /// What gets the files of the message, what it says to the peer, and what
     /// the engine hears.
     async fn taking() -> Result<(Files, Arc<Said>, mpsc::UnboundedReceiver<News>)> {
+        taking_by(ManualClock::default()).await
+    }
+
+    async fn taking_by(clock: ManualClock) -> Result<(Files, Arc<Said>, mpsc::UnboundedReceiver<News>)> {
         let archive = MemoryArchive::new();
         let at = Timestamp::from_millis(1);
         let conversation = ConversationRecord {
@@ -477,6 +530,7 @@ mod tests {
         let (said, (news, heard)) = (Arc::new(Said::default()), mpsc::unbounded());
         let taker = Taker {
             archive: Arc::new(archive),
+            clock: Arc::new(clock),
             chat: chat(),
             messages: said.clone(),
             news,
@@ -487,8 +541,18 @@ mod tests {
             waiting: Vec::new(),
             coming: BTreeMap::new(),
             left: BTreeSet::new(),
+            pace: Pace::default(),
+            told: BTreeSet::new(),
         };
         Ok((files, said, heard))
+    }
+
+    /// What the engine hears next became of a file.
+    fn fate(heard: &mut mpsc::UnboundedReceiver<News>) -> Option<(Wanted, Fate)> {
+        match heard.try_recv().ok()? {
+            News::Settled(_, wanted, fate) => Some((wanted, fate)),
+            News::Slow(slow) => panic!("{slow:?}"),
+        }
     }
 
     /// The picture of the message has come another way.
@@ -516,14 +580,51 @@ mod tests {
             left: BTreeSet::new(),
         };
         block_on(files.follow(orders));
-        let first = heard.try_recv().unwrap();
-        assert_eq!((first.wanted, first.fate), (wanted(FileRole::Picture), Fate::Here));
-        assert!(heard.try_recv().is_err());
+        assert_eq!(fate(&mut heard), Some((wanted(FileRole::Picture), Fate::Here)));
+        assert_eq!(fate(&mut heard), None);
         let asked = said.0.lock().unwrap();
         let [Body::FileGet(get)] = asked.as_slice() else {
             panic!("{asked:?}");
         };
         assert_eq!(get.part(), FilePart::Small);
+    }
+
+    #[test]
+    fn the_engine_hears_once_that_a_file_comes_slowly() {
+        // What is to come of the message, at ten thousand bytes a second, and
+        // whether that takes long.
+        for (small, picture, takes_long) in [
+            (None, Some(80_000), false),
+            (None, Some(150_000), true),
+            // The small version comes first.
+            (Some(60_000), Some(70_000), true),
+            // Nobody wants the picture itself.
+            (Some(300_000), None, false),
+        ] {
+            let clock = ManualClock::default();
+            let (mut files, _said, mut heard) = block_on(taking_by(clock.clone())).unwrap();
+            let sizes = [(FileRole::Small, small), (FileRole::Picture, picture)];
+            let to_come = sizes.into_iter().filter_map(|(role, size)| {
+                let Wanted { message, file } = wanted(role);
+                let file = SaidFile { size: size?, ..file };
+                Some(Wanted { message, file })
+            });
+            let orders = Orders {
+                wanted: to_come.collect(),
+                left: BTreeSet::new(),
+            };
+            block_on(files.follow(orders));
+            for second in 0..30 {
+                files.look(second * 10_000);
+                clock.advance(LOOK_EVERY);
+            }
+            let told = std::iter::from_fn(|| match heard.try_recv().ok()? {
+                News::Slow(slow) => Some((slow.message, slow.rate, slow.way)),
+                News::Settled(_, wanted, fate) => panic!("{wanted:?} {fate:?}"),
+            });
+            let expected = takes_long.then(|| (message(), 10_000, Way::Comes));
+            assert!(told.eq(expected), "{small:?} {picture:?}");
+        }
     }
 
     /// Writes a file, which the user can clear as soon as it is complete.
@@ -573,7 +674,7 @@ mod tests {
                 has_room,
             });
             block_on(files.finish(picture.which(), coming));
-            let is_here = heard.try_recv().unwrap().fate == Fate::Here;
+            let is_here = fate(&mut heard).unwrap().1 == Fate::Here;
             assert_eq!((is_here, is_noted()), (has_room, !has_room));
         }
     }

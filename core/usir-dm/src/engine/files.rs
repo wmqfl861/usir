@@ -27,6 +27,7 @@ use usir_types::content::{SaidFile, files_of, has_place};
 use usir_types::{ConversationId, ErrorKind, FileId, MessageId, Result, Transport, UsirError};
 
 use super::giving::{self, Giver, Order};
+use super::slow::Beside;
 use super::state::{Core, Entry, Kept};
 use super::taking::{Fate, News, Orders, Taker, Wanted};
 use crate::chat::ChatState;
@@ -47,7 +48,7 @@ const LEFT_OPEN: usize = 32;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Want {
     pub chat: ConversationId,
-    message: MessageId,
+    pub message: MessageId,
     /// Its own file comes, and not only the small version of its image.
     pub whole: bool,
     /// The files that are not here, and may still come.
@@ -56,6 +57,9 @@ pub(super) struct Want {
     /// Why none comes on the channel that there is.
     #[serde(skip)]
     pub hitch: Option<Hitch>,
+    /// Its own file takes long there: so many bytes arrive in a second.
+    #[serde(skip)]
+    pub slow: Option<u64>,
     /// The peer's phone does not give its own file any more, on no channel.
     #[serde(skip)]
     pub gone: bool,
@@ -106,6 +110,7 @@ pub(super) struct Carriers {
     /// Those whose files this phone could not give. The peer's phone does
     /// without them for that reason.
     refused: BTreeSet<MessageId>,
+    pub beside: Beside,
 }
 
 impl Carriers {
@@ -148,6 +153,7 @@ impl Want {
             whole,
             open,
             hitch: None,
+            slow: None,
             gone: false,
             on_server: false,
             failed: None,
@@ -162,6 +168,11 @@ impl Want {
     /// Its own file, when that is to come.
     pub fn own_file(&self) -> Option<SaidFile> {
         own_file(&self.open).filter(|_| self.whole)
+    }
+
+    /// How many bytes that has.
+    pub fn own_size(&self) -> u64 {
+        self.own_file().map_or(0, |file| file.size)
     }
 
     /// The files that the peer's phone is to give.
@@ -364,9 +375,11 @@ impl Core {
     }
 
     /// The files of a message that the peer's phone is to give as things are:
-    /// not one that is just coming from the server.
+    /// not one that is just coming from the server, unless it does so beside
+    /// the channel.
     fn asks_peer_for<'a>(&'a self, want: &'a Want) -> impl Iterator<Item = &'a SaidFile> {
-        let is_fetched = self.is_fetched(want);
+        let is_beside = want.slow.is_some() && self.carriers_of(&want.chat).is_some();
+        let is_fetched = self.is_fetched(want) && !is_beside;
         let files = want.for_peer();
         files.filter(move |file| !is_fetched || file.role == FileRole::Small)
     }
@@ -388,18 +401,21 @@ impl Core {
     /// before may do so now.
     pub fn carry(&mut self, id: &ConversationId, messages: &Arc<dyn Transport>, files: Arc<dyn Transport>) -> Carriers {
         for want in self.wants.values_mut().filter(|want| want.chat == *id) {
-            want.hitch = None;
+            (want.hitch, want.slow) = (None, None);
         }
         let (giver, give) = mpsc::unbounded();
         let (taker, take) = mpsc::unbounded();
         let giving = Giver {
             chat: id.clone(),
             messages: messages.clone(),
+            clock: self.clock(),
+            news: self.news.clone(),
             moving: self.moving.clone(),
         };
         self.loose_ends.push(giving.run(files.clone(), give).map(|()| None));
         let taking = Taker {
             archive: self.deps.archive.clone(),
+            clock: self.clock(),
             chat: id.clone(),
             messages: messages.clone(),
             news: self.news.clone(),
@@ -413,6 +429,7 @@ impl Core {
             orders: Orders::default(),
             left: BTreeSet::new(),
             refused: BTreeSet::new(),
+            beside: Beside::default(),
         }
     }
 
@@ -488,16 +505,23 @@ impl Core {
         }
     }
 
-    /// Something became of a file that was to come.
+    /// Something happened to a file on a channel.
     pub fn on_file(&mut self, news: News) {
-        let file = news.wanted.file;
-        let (key, part) = ((news.chat, news.wanted.message), part_of(file.role));
+        match news {
+            News::Settled(id, wanted, fate) => self.has_come(id, wanted, fate),
+            News::Slow(slow) => self.on_slow(slow),
+        }
+    }
+
+    /// Something became of a file that was to come in a chat.
+    fn has_come(&mut self, id: ConversationId, Wanted { message, file }: Wanted, fate: Fate) {
+        let (key, part) = ((id, message), part_of(file.role));
         // It may be about another one, which the message had when nobody
         // vouched for it.
         let Some(want) = self.wants.get_mut(&key).filter(|want| want.open.contains(&file)) else {
             return;
         };
-        match news.fate {
+        match fate {
             Fate::Here => self.is_settled(&key, part, None),
             Fate::NotAsSent => {
                 let error = UsirError::new(ErrorKind::Internal, NOT_AS_SENT, "the peer's phone gave another file");
@@ -510,6 +534,9 @@ impl Core {
     /// Nothing more is to come of a file: it is here, or else `lost` says
     /// what became of it.
     pub fn is_settled(&mut self, key: &Key, part: FilePart, lost: Option<FileState>) {
+        if part == FilePart::Whole {
+            self.stop_fetching(key);
+        }
         let Some(want) = self.wants.get_mut(key) else {
             return;
         };
@@ -569,6 +596,8 @@ impl Core {
         }
         let mut want = Want::new(&key, true, open);
         want.gone = !self.peer_gives(id, &record);
+        // Nobody says it again.
+        want.slow = self.wants.get(&key).and_then(|before| before.slow);
         let on_server = has_place(&record.content);
         if want.gone && !on_server {
             want.open.clear();
@@ -695,6 +724,8 @@ impl Core {
             && !carriers.refused.contains(&key.1)
         {
             carriers.left.insert(key.1.clone());
+            // The server need not get it for now either.
+            self.deliver(id, |line, _| line.go_beside(&key.1, false));
         }
         let waits = |want: &&mut Want| want.open.iter().any(|file| part_of(file.role) == part);
         let Some(want) = self.wants.get_mut(&key).filter(waits) else {

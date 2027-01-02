@@ -98,6 +98,13 @@ pub trait Transport: Send + Sync {
     /// Closes the channel for both sides. Frames in flight are lost.
     async fn close(&self);
 
+    /// How many of the bytes that went into [`Transport::send`] have not
+    /// arrived yet, as far as this side knows. They may not have left this
+    /// phone. A channel that cannot tell says 0.
+    async fn under_way(&self) -> u64 {
+        0
+    }
+
     /// Whether the channel is still open.
     fn is_open(&self) -> bool;
 

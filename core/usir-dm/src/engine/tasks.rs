@@ -361,6 +361,15 @@ impl Tasks {
         })
     }
 
+    /// The messages of this chat whose files are just going to the server.
+    pub fn running_uploads(&self, id: &ConversationId) -> impl Iterator<Item = &MessageId> {
+        let running = self.entries.iter().filter(|(_, entry)| entry.running.is_some());
+        running.filter_map(move |(task, _)| match task {
+            Task::Upload(chat, message) if chat == id => Some(message),
+            _ => None,
+        })
+    }
+
     /// Whether the server took the files of a message in this chat not at
     /// all, so that they need a channel.
     pub fn has_refused_upload(&self, id: &ConversationId) -> bool {

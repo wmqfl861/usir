@@ -52,6 +52,14 @@ impl Moving {
         unfold((self.0.subscribe(), key, None), next).boxed()
     }
 
+    /// How many bytes of the file of a message are still to go over its
+    /// channel; `None` when it is on none.
+    pub fn left(&self, key: &Key) -> Option<u64> {
+        let files = self.0.borrow();
+        let (_, transfer) = files.now.get(key)?;
+        Some(transfer.total - transfer.done)
+    }
+
     /// The file of a message is on its way from now on. Whoever gets it says
     /// where it goes on, which can be anywhere.
     pub fn begin(&self, key: Key, mut transfer: Transfer) -> Mover {

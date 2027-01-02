@@ -2,7 +2,8 @@
 
 //! Files in the property tests: messages with files among the others, users
 //! who ask for them, stop them and clear them, channels that break in the
-//! middle, and a server that does not take every file or is slow with them.
+//! middle or on which files take long, and a server that does not take every
+//! file or is slow with them.
 //!
 //! Along the way:
 //!
@@ -29,6 +30,7 @@
 //!   left to tell it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use proptest::prelude::*;
@@ -38,7 +40,7 @@ use usir_dm::codes;
 use usir_dm::delivery::{OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{ChatState, FileState};
 use usir_dm::view::ChatView;
-use usir_testkit::transport::LoopbackLink;
+use usir_testkit::transport::{FakeP2pConfig, LinkConditions, LoopbackLink};
 use usir_types::archive::{FileOwner, FileRecord, FileRole, MessageRecord};
 use usir_types::media::MediaUri;
 use usir_types::{Archive, ConversationId, FileId, MessageId, Result, UserId};
@@ -92,6 +94,12 @@ pub(super) enum FileOp {
     /// From now on files stop on their way to the server and from it, or they
     /// go on.
     Stop(bool),
+    /// How many KiB of files go in a second from now on: on the channels, and
+    /// to the servers and from there. `None` when they take no time.
+    Speeds(Option<u64>, Option<u64>),
+    /// The first two both have the app open for so many seconds, and nothing
+    /// keeps what they write from getting to the other.
+    Stay(u64),
 }
 
 pub(super) fn op() -> impl Strategy<Value = FileOp> {
@@ -102,6 +110,9 @@ pub(super) fn op() -> impl Strategy<Value = FileOp> {
         1 => Just(Kind::Large),
         1 => Just(Kind::Wrong),
     ];
+    let on_channel = prop::sample::select(vec![None, Some(0), Some(10), Some(20), Some(40)]);
+    let to_server = prop::sample::select(vec![None, Some(5), Some(20), Some(60), Some(300)]);
+    let speeds = (on_channel, to_server).prop_map(|(channel, server)| FileOp::Speeds(channel, server));
     prop_oneof![
         12 => (chat(), kind).prop_map(|((i, chat), kind)| FileOp::Send(i, chat, kind)),
         6 => (chat(), any::<Index>()).prop_map(|((i, chat), message)| FileOp::Download(i, chat, message)),
@@ -112,6 +123,8 @@ pub(super) fn op() -> impl Strategy<Value = FileOp> {
         4 => Just(FileOp::Cut),
         1 => any::<bool>().prop_map(FileOp::Limit),
         3 => any::<bool>().prop_map(FileOp::Stop),
+        4 => speeds,
+        3 => prop::sample::select(vec![5, 20, 60, 150]).prop_map(FileOp::Stay),
     ]
 }
 
@@ -139,6 +152,8 @@ pub(super) struct Known {
     looks: Vec<Begun<Result<()>>>,
     /// Whether the server takes no large files now.
     is_limited: bool,
+    /// How many bytes of files go in a second on the channels.
+    pub speed: Option<u64>,
     /// The messages whose writer has another phone since, which has none of
     /// their files, or has nothing of them any more.
     left_behind: BTreeSet<MessageId>,
@@ -205,11 +220,40 @@ impl Run {
         self.world.set_file_limit(if on { SERVER_LIMIT } else { LARGEST });
     }
 
-    /// The server takes every file and gives it out.
+    /// How many KiB of files go in a second from now on.
+    fn set_speeds(&mut self, on_channel: Option<u64>, to_server: Option<u64>) {
+        let in_bytes = |speed: Option<u64>| speed.map(|speed| speed << 10);
+        self.known.speed = in_bytes(on_channel);
+        self.world.p2p.set_config(FakeP2pConfig {
+            file_speed: self.known.speed,
+            ..self.world.p2p.config()
+        });
+        for phone in &self.phones {
+            for link in self.world.channels(phone) {
+                link.set_conditions(LinkConditions {
+                    speed: self.known.speed,
+                    ..link.conditions()
+                });
+            }
+            let clock = Arc::new(self.world.clock.clone());
+            phone.network.set_file_speed(in_bytes(to_server), clock);
+        }
+    }
+
+    /// The server takes every file and gives it out, and nothing takes long.
     pub(super) fn heal_files(&mut self) {
         self.limit_files(false);
+        self.set_speeds(None, None);
         self.world.server.stop_files_after(None);
         self.world.run();
+    }
+
+    /// The first two both have the app open for a moment.
+    fn open_both(&mut self) {
+        for i in 0..2 {
+            self.shown[i] = true;
+            self.world.show_app(&self.phones[i], true);
+        }
     }
 
     /// Whether the relays between user `i` and `peer` do not take a file of so
@@ -260,10 +304,7 @@ impl Run {
                 }
             }
             FileOp::Meet => {
-                for i in 0..2 {
-                    self.shown[i] = true;
-                    self.world.show_app(&self.phones[i], true);
-                }
+                self.open_both();
                 for _ in 0..3 {
                     self.sync_all();
                     self.world.pass(Duration::from_secs(1));
@@ -274,6 +315,14 @@ impl Run {
                     link.disconnect();
                 }
                 self.world.run();
+            }
+            FileOp::Speeds(on_channel, to_server) => self.set_speeds(on_channel, to_server),
+            FileOp::Stay(seconds) => {
+                self.open_both();
+                for _ in 0..seconds {
+                    self.world.pass(Duration::from_secs(1));
+                    self.sync_all();
+                }
             }
             FileOp::Limit(on) => self.limit_files(on),
             FileOp::Stop(on) => {

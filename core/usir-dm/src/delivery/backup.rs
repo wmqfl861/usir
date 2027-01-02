@@ -298,6 +298,7 @@ impl Delivery {
                 had_elsewhere: true,
                 largest_file: largest_file(&message.content),
                 is_uploaded: false,
+                is_beside: false,
             }),
         });
     }

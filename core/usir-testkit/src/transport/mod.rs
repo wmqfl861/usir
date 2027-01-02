@@ -33,6 +33,9 @@ pub struct LinkConditions {
     /// Probability in `[0, 1]` that a frame is lost on the way. With 0 the
     /// link is reliable until it is disconnected.
     pub loss: f64,
+    /// How many bytes a second go on the channel for files, one frame after
+    /// the other. `None` when they take no time.
+    pub speed: Option<u64>,
 }
 
 impl Default for LinkConditions {
@@ -40,6 +43,7 @@ impl Default for LinkConditions {
         Self {
             delay: Duration::ZERO,
             loss: 0.0,
+            speed: None,
         }
     }
 }
@@ -67,6 +71,7 @@ pub fn loopback_pair(clock: Arc<dyn Clock>, rng: Arc<dyn Rng>) -> (LoopbackTrans
             kind: ConnectionKind::Direct,
             max_frame_len: MAX_FRAME_LEN,
             queues: Default::default(),
+            free: [Timestamp::UNIX_EPOCH; 2],
             stalled: [false; 2],
             stats: [LinkStats::default(); 2],
         }),
@@ -108,10 +113,37 @@ struct State {
     max_frame_len: usize,
     /// Frames on the way to each side, by channel.
     queues: [[Queue; 2]; 2],
+    /// When the channel for files is done with what each side has sent, if
+    /// that takes time.
+    free: [Timestamp; 2],
     /// Whether nothing arrives of what a side sends.
     stalled: [bool; 2],
     /// Counters by sending side.
     stats: [LinkStats; 2],
+}
+
+impl LinkConditions {
+    /// How long a frame keeps the channel for files busy.
+    fn takes(&self, frame: &[u8]) -> Duration {
+        let speed = self.speed.map_or(u64::MAX, |speed| speed.max(1));
+        Duration::from_millis(frame.len() as u64 * 1000 / speed)
+    }
+}
+
+impl State {
+    /// The speed of the channel for files has changed.
+    fn go_on(&mut self, now: Timestamp) {
+        for side in 0..2 {
+            let mut free = now;
+            for (due, frame) in &mut self.queues[FILES][1 - side] {
+                if *due > now {
+                    free = free.saturating_add(self.conditions.takes(frame));
+                    *due = free.saturating_add(self.conditions.delay);
+                }
+            }
+            self.free[side] = free;
+        }
+    }
 }
 
 impl Shared {
@@ -148,9 +180,18 @@ pub struct LoopbackLink {
 }
 
 impl LoopbackLink {
-    /// New conditions for frames sent from now on.
+    /// New conditions for frames sent from now on. What still waits for its
+    /// turn on the channel for files goes at the new speed, too.
     pub fn set_conditions(&self, conditions: LinkConditions) {
-        self.shared.lock().conditions = conditions;
+        let now = self.shared.clock.now();
+        {
+            let mut state = self.shared.lock();
+            let before = std::mem::replace(&mut state.conditions, conditions);
+            if before.speed != conditions.speed {
+                state.go_on(now);
+            }
+        }
+        self.shared.wake();
     }
 
     /// The conditions as they are now.
@@ -238,7 +279,13 @@ impl Transport for LoopbackTransport {
             state.stats[self.side].lost += 1;
             return Ok(());
         }
-        let due = self.shared.clock.now().saturating_add(state.conditions.delay);
+        let mut leaves = self.shared.clock.now();
+        if self.channel == FILES {
+            let begins = leaves.max(state.free[self.side]);
+            leaves = begins.saturating_add(state.conditions.takes(&frame));
+            state.free[self.side] = leaves;
+        }
+        let due = leaves.saturating_add(state.conditions.delay);
         let queue = &mut state.queues[self.channel][1 - self.side];
         queue.push_back((due, frame));
         let waiting = queue.len();
@@ -286,6 +333,14 @@ impl Transport for LoopbackTransport {
 
     async fn close(&self) {
         self.shared.close();
+    }
+
+    async fn under_way(&self) -> u64 {
+        let state = self.shared.lock();
+        let (now, is_stalled) = (self.shared.clock.now(), state.stalled[self.side]);
+        let frames = state.queues[self.channel][1 - self.side].iter();
+        let under_way = frames.filter(|(due, _)| is_stalled || *due > now);
+        under_way.map(|(_, frame)| frame.len() as u64).sum()
     }
 
     fn is_open(&self) -> bool {
@@ -365,7 +420,7 @@ mod tests {
         let (a, b, link, clock) = pair();
         link.set_conditions(LinkConditions {
             delay: Duration::from_millis(300),
-            loss: 0.0,
+            ..LinkConditions::default()
         });
         a.send(vec![7]).await.unwrap();
         let mut receive = b.recv().boxed();
@@ -382,8 +437,8 @@ mod tests {
         let run = || async {
             let (a, b, link, _) = pair();
             link.set_conditions(LinkConditions {
-                delay: Duration::ZERO,
                 loss: 0.5,
+                ..LinkConditions::default()
             });
             for n in 0..100u8 {
                 a.send(vec![n]).await.unwrap();
@@ -403,7 +458,7 @@ mod tests {
         let (a, b, link, _) = pair();
         link.set_conditions(LinkConditions {
             delay: Duration::from_secs(1),
-            loss: 0.0,
+            ..LinkConditions::default()
         });
         a.send(vec![1]).await.unwrap();
         let receiver = tokio::spawn(async move { (b.recv().await, b.is_open()) });
@@ -447,13 +502,71 @@ mod tests {
         // The conditions are those of the link.
         link.set_conditions(LinkConditions {
             delay: Duration::from_secs(1),
-            loss: 0.0,
+            ..LinkConditions::default()
         });
         b_files.send(b"back".to_vec()).await.unwrap();
         assert!(a_files.recv().now_or_never().is_none());
         clock.advance(Duration::from_secs(1));
         assert_eq!(a_files.recv().await.unwrap(), Some(b"back".to_vec()));
         assert_eq!((link.stats(0).sent, link.stats(1).sent), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn files_take_their_time_on_a_slow_link() {
+        let (a, b, link, clock) = pair();
+        let (a_files, b_files) = (a.files().unwrap(), b.files().unwrap());
+        link.set_conditions(LinkConditions {
+            delay: Duration::from_secs(1),
+            speed: Some(10),
+            ..LinkConditions::default()
+        });
+        for n in 0..3 {
+            a_files.send(vec![n; 20]).await.unwrap();
+        }
+        a.send(vec![9; 1000]).await.unwrap();
+        assert_eq!((a_files.under_way().await, b_files.under_way().await), (60, 0));
+
+        clock.advance(Duration::from_secs(1));
+        assert_eq!(b.recv().await.unwrap(), Some(vec![9; 1000]), "messages take none");
+        assert!(b_files.recv().now_or_never().is_none());
+        clock.advance(Duration::from_secs(2));
+        assert_eq!(
+            a_files.under_way().await,
+            40,
+            "it arrived, whether or not somebody looked"
+        );
+        assert_eq!(b_files.recv().await.unwrap(), Some(vec![0; 20]));
+        assert!(b_files.recv().now_or_never().is_none());
+
+        // Nothing arrives while the network is gone.
+        link.stall(0, true);
+        clock.advance(Duration::from_secs(4));
+        assert_eq!(a_files.under_way().await, 40);
+        link.stall(0, false);
+        assert_eq!(a_files.under_way().await, 0);
+
+        // The channel has been free since, and the next frame takes its time.
+        a_files.send(vec![3; 20]).await.unwrap();
+        clock.advance(Duration::from_millis(2999));
+        assert_eq!(a_files.under_way().await, 20);
+        clock.advance(Duration::from_millis(1));
+        assert_eq!(a_files.under_way().await, 0);
+
+        // What waits goes on at another speed, and in the same order.
+        for n in 4..7 {
+            a_files.send(vec![n; 20]).await.unwrap();
+        }
+        link.set_conditions(LinkConditions {
+            speed: Some(20),
+            ..link.conditions()
+        });
+        clock.advance(Duration::from_secs(2));
+        assert_eq!(a_files.under_way().await, 40);
+        link.set_conditions(LinkConditions::default());
+        assert_eq!(a_files.under_way().await, 0);
+        for n in 1..7 {
+            assert_eq!(b_files.recv().await.unwrap(), Some(vec![n; 20]));
+        }
     }
 
     #[tokio::test]

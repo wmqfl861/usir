@@ -668,11 +668,15 @@ impl Delivery {
     }
 
     /// The messages whose files the server is to have next, when it may be
-    /// used for as much as `server`: none that a channel takes, or may take.
-    /// Report each with [`Delivery::uploaded`].
+    /// used for as much as `server`: none that a channel takes, or may take,
+    /// unless it goes there beside that ([`Delivery::go_beside`]). Report each
+    /// with [`Delivery::uploaded`].
     pub fn to_upload(&self, server: ServerUse) -> impl Iterator<Item = &MessageId> {
         let channel = self.channel;
-        let may_go_on = move |entry: &Outgoing| channel.is_some_and(|channel| entry.may_go_on(&channel));
+        let may_go_on = move |entry: &Outgoing| {
+            let is_enough = |channel: Channel| entry.may_go_on(&channel) && !entry.is_beside();
+            channel.is_some_and(is_enough)
+        };
         let begin = self.without_upload(server).filter(move |entry| !may_go_on(entry));
         begin.map(|entry| &entry.id)
     }
@@ -690,13 +694,42 @@ impl Delivery {
         self.without_upload(server).any(|entry| entry.id == *id)
     }
 
-    /// The messages that no channel has, and that the server can only have
+    /// The messages that are to go to the server, and that it can only have
     /// after their files.
     fn without_upload(&self, server: ServerUse) -> impl Iterator<Item = &Outgoing> {
         let hold = self.state.hold;
-        let waits =
-            move |entry: &&Outgoing| entry.slot == Slot::Pending && entry.is_for(server) && !entry.is_ready() && !hold;
+        let waits = move |entry: &&Outgoing| entry.is_for_post() && entry.is_for(server) && !entry.is_ready() && !hold;
         self.state.outgoing.iter().filter(waits)
+    }
+
+    /// The files of a message take long on the open channel. Until `beside` is
+    /// false again, or the channel closes, the server gets them too, if it may
+    /// have them, and then the message: the peer has the files from there when
+    /// that is quicker. Once they are there the message follows in any case.
+    /// Does nothing for a message that is not on the channel alone.
+    pub fn go_beside(&mut self, id: &MessageId, beside: bool) -> Step {
+        let mut step = Step::default();
+        let is_alone = |entry: &Outgoing| matches!(entry.slot, Slot::OnChannel(_)) && entry.posted.is_none();
+        let mut entries = self.state.outgoing.iter_mut();
+        let entry = entries.find(|entry| entry.id == *id && entry.has_files() && is_alone(entry));
+        if let Some(message) = entry.and_then(Outgoing::message_mut) {
+            message.is_beside = beside || message.is_beside && message.is_uploaded;
+            self.flush(&mut step, false);
+            self.finish(&mut step);
+        }
+        step
+    }
+
+    /// The server is no help with what the open channel takes: no more of it
+    /// goes there beside that ([`Delivery::go_beside`]).
+    pub fn stay_on_channel(&mut self) -> Step {
+        let mut step = Step::default();
+        for message in self.state.outgoing.iter_mut().filter_map(Outgoing::message_mut) {
+            message.is_beside &= message.is_uploaded;
+        }
+        self.flush(&mut step, false);
+        self.finish(&mut step);
+        step
     }
 
     /// The server has the files of a message for its next copy there, and
@@ -965,6 +998,7 @@ impl Delivery {
                 had_elsewhere: false,
                 largest_file,
                 is_uploaded: false,
+                is_beside: false,
             }),
         });
         self.flush(&mut step, false);
@@ -1080,7 +1114,7 @@ impl Delivery {
         if !note_copy(&mut message.paths, &mut message.events, event) {
             return step;
         }
-        message.is_uploaded = false;
+        (message.is_uploaded, message.is_beside) = (false, false);
         self.touched.insert(msg.id.clone());
         match entry.slot {
             Slot::Pending | Slot::Posting { .. } => self.has_taken(&msg.id, at, &mut step),
@@ -1193,6 +1227,12 @@ impl Delivery {
         for entry in &mut self.state.outgoing {
             if entry.slot == Slot::OnChannel(channel.id) {
                 entry.wait_again();
+                self.touched.insert(entry.id.clone());
+            } else if entry.is_beside() {
+                entry
+                    .message_mut()
+                    .into_iter()
+                    .for_each(|message| message.is_beside = false);
                 self.touched.insert(entry.id.clone());
             }
         }
@@ -1345,7 +1385,7 @@ impl Delivery {
             (entry.slot, entry.posted) = (Slot::OnServer, Some(at));
             if let Some(message) = entry.message_mut() {
                 // Its files go with that copy.
-                message.is_uploaded = false;
+                (message.is_uploaded, message.is_beside) = (false, false);
             }
             self.touched.insert(id.clone());
             self.bring_along();
@@ -1762,9 +1802,11 @@ impl Delivery {
         let (open, server, hold) = (self.channel, self.server, self.state.hold);
         let is_silent = open.is_some_and(|channel| channel.is_silent);
         // Not when the channel takes it, or may do so in a moment, unless
-        // nobody knows whether that still gets it to the peer.
+        // nobody knows whether that still gets it to the peer, or it takes
+        // long.
         let may_post = |entry: &Outgoing| {
-            let may_go_on = !is_silent && open.is_some_and(|channel| entry.may_go_on(&channel));
+            let is_enough = !is_silent && !entry.is_beside();
+            let may_go_on = is_enough && open.is_some_and(|channel| entry.may_go_on(&channel));
             entry.is_for(server) && entry.is_ready() && !may_go_on && !hold
         };
         for entry in &mut self.state.outgoing {
@@ -1796,11 +1838,7 @@ impl Delivery {
                 self.hand_over(place, Slot::OnChannel(id), step);
             }
             let entry = &self.state.outgoing[place];
-            let waits = match entry.slot {
-                Slot::Pending => true,
-                Slot::OnChannel(_) => is_silent,
-                _ => false,
-            };
+            let waits = entry.is_for_post() || (is_silent && matches!(entry.slot, Slot::OnChannel(_)));
             let next = match entry.what {
                 What::Message(_) => &mut post_next,
                 What::Recall { .. } => &mut recall_next,

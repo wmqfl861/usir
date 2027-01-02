@@ -204,6 +204,7 @@ mod lost;
 mod messages;
 mod moving;
 mod nudges;
+mod pace;
 mod past;
 mod peers;
 mod progress;
@@ -211,6 +212,7 @@ mod recalls;
 mod rooms;
 mod rotation;
 mod route;
+mod slow;
 mod state;
 mod stopper;
 mod taking;
@@ -931,7 +933,7 @@ enum Input {
     /// Room keys came, from wherever.
     Keys(Vec<(RoomId, RoomKeyId)>),
     Signal(Box<IncomingSignal>),
-    /// Something became of a file that was to come.
+    /// Something happened to a file on a channel.
     File(News),
     /// These messages changed in the archive, or their files.
     Updated(Vec<(ConversationId, MessageId)>),

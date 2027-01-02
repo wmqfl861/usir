@@ -12,7 +12,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::channel::{mpsc, oneshot};
 use futures::stream;
-use futures::{FutureExt, StreamExt};
+use futures::{FutureExt, StreamExt, TryStreamExt};
 use serde_json::{Value, json};
 use usir_dm::delivery::MSG;
 use usir_testkit::archive::MemoryArchive;
@@ -37,9 +37,9 @@ use usir_types::media::{MediaClaim, MediaDeclaration, MediaDownload, MediaStream
 use usir_types::push::{PushRule, PushRuleKind};
 use usir_types::server_api::ServerAddress;
 use usir_types::{
-    Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, FileId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, RoomKeyId, ServerApi, Timestamp, UserId,
-    UsirError,
+    Archive, BoxStream, Clock, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, FileId, IdentityProvider,
+    MasterKey, MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, RoomKeyId, ServerApi, Timestamp,
+    UserId, UsirError,
 };
 
 use crate::world::Lets;
@@ -269,6 +269,9 @@ pub struct Network {
     nudges: Mutex<Vec<RoomId>>,
     /// The copies that the server took of them, whatever it answered.
     copies: Arc<Mutex<Vec<(RoomId, MessageId, EventId)>>>,
+    /// How many bytes of files go to the server in a second, or come from
+    /// there, and by which clock. `None` when they take no time.
+    file_speed: Arc<Mutex<Option<(u64, Arc<dyn Clock>)>>>,
     /// How often the engine had something sealed.
     seals: AtomicUsize,
     /// The identity provider waits for the record key of the account.
@@ -342,6 +345,7 @@ impl Network {
             early: Mutex::default(),
             nudges: Mutex::default(),
             copies: Arc::default(),
+            file_speed: Arc::default(),
             seals: AtomicUsize::new(0),
             waits_for_record_key: AtomicBool::new(false),
         }
@@ -363,6 +367,7 @@ impl Network {
             in_rooms: Mutex::new(before.take_in_rooms()),
             posts: Mutex::new(before.take_posts()),
             early: Mutex::new(before.take_early()),
+            file_speed: before.file_speed.clone(),
             ..Self::new(
                 before.server.clone(),
                 matrix,
@@ -614,6 +619,28 @@ impl Network {
     /// The server says from now on that `user` created every room.
     pub fn show_creator(&self, user: UserId) {
         *lock(&self.other_creator) = Some(user);
+    }
+
+    /// From now on so many bytes of a file go to the server in a second, or
+    /// come from there.
+    pub fn set_file_speed(&self, speed: Option<u64>, clock: Arc<dyn Clock>) {
+        *lock(&self.file_speed) = speed.map(|speed| (speed, clock));
+    }
+
+    /// The bytes of a file on their way at that speed.
+    fn on_the_way(&self, bytes: MediaStream) -> MediaStream {
+        let speed = self.file_speed.clone();
+        let slowly = move |piece: Vec<u8>| {
+            let speed = lock(&speed).clone();
+            async move {
+                if let Some((speed, clock)) = speed {
+                    let takes = piece.len() as u64 * 1000 / speed.max(1);
+                    clock.sleep(Duration::from_millis(takes)).await;
+                }
+                Ok(piece)
+            }
+        };
+        bytes.and_then(slowly).boxed()
     }
 
     pub fn is_online(&self) -> bool {
@@ -879,12 +906,15 @@ impl MatrixGateway for Network {
     }
 
     async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
+        let bytes = self.on_the_way(bytes);
         let upload = self.matrix.upload_media(to, media_type, size, bytes);
         self.pass(Call::UploadFile, upload).await
     }
 
     async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
-        self.pass(Call::DownloadFile, self.matrix.download_media(from)).await
+        let MediaDownload { size, bytes } = self.pass(Call::DownloadFile, self.matrix.download_media(from)).await?;
+        let bytes = self.on_the_way(bytes);
+        Ok(MediaDownload { size, bytes })
     }
 
     // What needs no network.

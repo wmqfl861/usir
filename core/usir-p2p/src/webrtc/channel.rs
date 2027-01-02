@@ -148,6 +148,11 @@ impl Transport for RawChannel {
         self.connection.peer.close().await;
     }
 
+    async fn under_way(&self) -> u64 {
+        // What SCTP has no acknowledgement for. A closed channel has nothing.
+        self.channel.outstanding_bytes().await.map_or(0, |bytes| bytes as u64)
+    }
+
     fn is_open(&self) -> bool {
         self.connection.open.load(Ordering::SeqCst)
     }

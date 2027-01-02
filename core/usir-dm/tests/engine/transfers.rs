@@ -33,7 +33,7 @@ fn route(world: &mut World, phone: &Phone, chat: &ConversationId) -> (Option<Pat
 }
 
 /// How far the file of a message is on the channel of `phone`: how much has
-/// gone, and how much there is.
+/// arrived as far as it knows, and how much there is.
 fn transfer(phone: &Phone, chat: &ConversationId, message: &MessageId) -> Option<(u64, u64)> {
     let mut transfer = phone.engine().transfer(chat, message);
     let now = transfer.next().now_or_never().flatten().expect("how it is now");
@@ -217,9 +217,9 @@ fn both_sides_see_how_far_a_file_is() {
     let mut before = 0;
     for _ in 0..2 {
         world.pass(WAY * 3);
-        let (given, _) = transfer(&alice, &chat, &message).unwrap();
+        let (arrived, _) = transfer(&alice, &chat, &message).unwrap();
         let (taken, _) = transfer(&bob, &chat, &message).unwrap();
-        assert!(before < taken && taken <= given, "{before} {taken} {given}");
+        assert!(before < arrived && arrived <= taken, "{before} {arrived} {taken}");
         assert_eq!(part(&mut world, &bob, &chat, &message), taken);
         before = taken;
 
@@ -230,9 +230,9 @@ fn both_sides_see_how_far_a_file_is() {
         connect(&mut world, &alice, &bob);
         world.pass(WAY);
         // It goes on from there on both sides.
-        let (given, _) = transfer(&alice, &chat, &message).unwrap();
+        let (arrived, _) = transfer(&alice, &chat, &message).unwrap();
         let (taken, _) = transfer(&bob, &chat, &message).unwrap();
-        assert!(here <= taken && taken <= given, "{here} {taken} {given}");
+        assert!(here <= arrived && arrived <= taken, "{here} {arrived} {taken}");
     }
     world.pass(WAY * 10);
     assert_eq!(here(&mut world, &bob, &chat, &message), document.files);
@@ -265,7 +265,7 @@ fn nothing_moves_when_only_the_small_version_does() {
     // it takes it.
     let image = Attached::image(20 * MIB + 1, 5 * MIB / 2);
     let message = send(&mut world, &alice, &chat, &image).unwrap();
-    for _ in 0..20 {
+    for _ in 0..28 {
         for phone in [&alice, &bob] {
             assert_eq!(transfer(phone, &chat, &message), None);
         }
@@ -297,7 +297,7 @@ fn a_file_that_a_phone_cannot_keep_moves_no_more() {
     let message = send(&mut world, &alice, &chat, &Attached::document(9 * MIB)).unwrap();
     world.pass(WAY * 4);
     bob.disk.archive.fill_up();
-    world.pass(WAY * 2);
+    world.pass(WAY * 3);
     assert_eq!(transfer(&bob, &chat, &message), None);
     assert_eq!(transfer(&alice, &chat, &message), None);
 }

@@ -13,6 +13,7 @@ use futures::channel::{mpsc, oneshot};
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::Mutation;
+use usir_types::content::files_of;
 use usir_types::error::codes::NOT_FOUND;
 use usir_types::identity::IdentityCheck;
 use usir_types::lifecycle::LifecycleState;
@@ -24,7 +25,7 @@ use usir_types::{
 
 use super::channels::{Connection, Happened};
 use super::clock::{Lead, Reading};
-use super::fetching::Look;
+use super::fetching::{Fetch, Look};
 use super::files::{FileState, Key, Turn, Want};
 use super::found::{FoundRoom, RecordKey, ThisDevice};
 use super::ignoring::IgnoreList;
@@ -36,6 +37,7 @@ use super::peers::Known;
 use super::progress::{Follower, MessageProgress};
 use super::rooms::Leaving;
 use super::route::Asks;
+use super::slow::Way;
 use super::taking::News;
 use super::tasks::{Failed, Run, Task, Tasks};
 use super::{Block, Deps, Job, Registered, Reply};
@@ -252,9 +254,8 @@ pub(super) struct Core {
     pub file_followers: Vec<Follower<BTreeMap<MessageId, FileState>>>,
     /// The messages of which something is not here that is to come.
     pub wants: BTreeMap<Key, Want>,
-    /// The messages whose files are coming from the server, and which attempt
-    /// each is.
-    pub fetches: BTreeMap<Key, u64>,
+    /// The messages whose files are coming from the server.
+    pub fetches: BTreeMap<Key, Fetch>,
     /// How many attempts to have a file come from there there were.
     pub fetched: u64,
     /// Who waits for the image that a list shows for a message.
@@ -263,7 +264,7 @@ pub(super) struct Core {
     pub asks: Vec<Asks>,
     /// How much of the files has gone over the channels.
     pub moving: Moving,
-    /// Where what gets the files says what became of them.
+    /// Where what carries the files says what happens to them.
     pub news: mpsc::UnboundedSender<News>,
     /// The clock as it was when the engine looked last.
     pub reading: Reading,
@@ -923,6 +924,8 @@ impl Core {
             }
             (Task::FindPhones(peer), Finding::Phones(phones)) => self.found_phones(peer, phones).await,
             (Task::Upload(id, message), Finding::Uploaded(content)) => {
+                let bytes = files_of(&content).iter().map(|file| file.size).sum();
+                self.has_gone_beside(id, message, Way::Leaves, bytes);
                 self.deliver(id, |line, _| line.uploaded(message, &content));
             }
             (Task::Post(id), Finding::Posted { message, event }) => {
