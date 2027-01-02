@@ -30,7 +30,7 @@ const DEFAULT_KEY: &str = "m.secret_storage.default_key";
 
 impl App {
     /// The app on a phone of Alice, who can recover the account.
-    async fn of_careful_alice(world: &World) -> Self {
+    pub(super) async fn of_careful_alice(world: &World) -> Self {
         let app = Self::set_up(world, ALICE).await;
         app.online.set_recovery(OLD).await.unwrap();
         app
@@ -47,7 +47,7 @@ impl App {
     }
 
     /// The user starts over, and is to show that the account is theirs.
-    async fn starts_over(&self, secret: &str) -> Reauth {
+    pub(super) async fn starts_over(&self, secret: &str) -> Reauth {
         let started = self.online.reset_identity(&self.logins(), Some(secret)).await;
         started.unwrap().unwrap()
     }

@@ -17,6 +17,7 @@ use usir_types::Clock;
 
 use super::modules::Turn;
 use super::pace::Rounds;
+use super::security::SecurityKeeper;
 use crate::account::{Account, Login};
 
 /// What those who wait for the server go by.
@@ -54,6 +55,47 @@ impl Drop for AtKeys {
             contact.at_keys -= 1;
             contact.changes += 1;
         });
+    }
+}
+
+/// While this is there, something goes on for the user that may change the
+/// keys of the account. Once that is over this phone sets up what follows from
+/// it. That it has failed says nothing, for some of it may have worked, and
+/// neither does it that nobody knows how it ended: when the system suspends the
+/// app, it is cut off in the middle.
+pub(super) struct KeysMayChange {
+    contact: watch::Sender<Contact>,
+    security: Arc<SecurityKeeper>,
+    may_have: bool,
+}
+
+impl KeysMayChange {
+    pub(super) fn new(contact: &watch::Sender<Contact>, security: &Arc<SecurityKeeper>) -> Self {
+        Self {
+            contact: contact.clone(),
+            security: security.clone(),
+            may_have: true,
+        }
+    }
+
+    /// It is over, and how safe the account is says so at once.
+    pub(super) async fn is_over(self) {
+        let security = self.security.clone();
+        drop(self);
+        security.look().await;
+    }
+
+    /// It has not changed any.
+    pub(super) fn did_not(mut self) {
+        self.may_have = false;
+    }
+}
+
+impl Drop for KeysMayChange {
+    fn drop(&mut self) {
+        if self.may_have {
+            self.contact.send_modify(|contact| contact.changes += 1);
+        }
     }
 }
 

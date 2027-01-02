@@ -4,9 +4,12 @@
 //! day. iOS suspends the app in between, and everything that works for the
 //! account is made anew.
 
+use usir_security::provider::Recovery;
 use usir_testkit::clock::PhoneClock;
+use usir_types::crypto::RECOVERY_NOTE_EVENT_TYPE;
 
-use super::modules::{PASSWORD, SECOND, TENTH, time_goes_by};
+use super::modules::{PASSWORD, SECOND, TENTH, in_time, time_goes_by};
+use super::security::Heard;
 use super::standing::suspended;
 use super::*;
 
@@ -29,6 +32,44 @@ impl App {
     async fn stops(&self, world: &World) {
         self.host.set_lifecycle(LifecycleState::Background);
         takes(world, SECOND, self.online.rest_in_background()).await;
+    }
+
+    /// The system suspends the app in the middle of `call`, as soon as that has
+    /// changed what there is to `see`. Then the user is back.
+    async fn is_cut_off<S: PartialEq, T>(
+        &self,
+        world: &World,
+        see: impl Fn() -> S,
+        call: impl AsyncFn() -> usir_types::Result<T>,
+    ) {
+        loop {
+            let before = see();
+            let goes_on = async {
+                let done = call().await;
+                assert!(see() != before, "it has changed nothing");
+                done
+            };
+            let stops = async {
+                while see() == before {
+                    tokio::task::yield_now().await;
+                }
+                self.host.set_lifecycle(LifecycleState::Background);
+                takes(world, TENTH, self.online.rest_at_once()).await;
+            };
+            let (done, ()) = futures::join!(goes_on, stops);
+            self.host.set_lifecycle(LifecycleState::Foreground);
+            self.shows(Connection::Connected).await;
+            // On a slow machine it may have been done by then.
+            if done.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Whether it has done everything for the identity of the account, if that
+    /// is a new one.
+    async fn is_done_with_it(&self) -> bool {
+        !self.modules().await.identity.is_half_reset().await.unwrap()
     }
 
     /// Until it only waits for news.
@@ -155,4 +196,32 @@ async fn what_happened_just_before_or_meanwhile_counts() {
     };
     assert!(app.asks_after(&world, another_logs_in).await > usual);
     assert_eq!(app.asks_after(&world, || ()).await, usual);
+}
+
+/// The system suspends the app in the middle of something that the user does
+/// with the keys of the account, and nobody knows how far that had come. So
+/// this phone looks as soon as they are back, and does the rest: until then
+/// nobody may be able to write to the account.
+#[tokio::test]
+async fn what_was_cut_off_goes_on() {
+    let world = World::new();
+    let matrix = world.server.matrix();
+    let app = App::of_careful_alice(&world).await;
+    let (heard, user) = (Heard::by(&app), app.user_id());
+    app.settles(&world).await;
+
+    let noted = || matrix.account_data(&user, RECOVERY_NOTE_EVENT_TYPE);
+    app.is_cut_off(&world, noted, async || app.online.set_recovery(PASSWORD).await)
+        .await;
+    heard.is(|now| now.recovery == Some(Recovery::Missing)).await;
+
+    let shown = || matrix.shown_identity(&user);
+    let starts_over = async || {
+        let key = app.login().device.crypto.generate_recovery_key().unwrap();
+        let reauth = app.starts_over(key.expose()).await;
+        let code = code_for(&world, &reauth).await;
+        reauth.verify_code(&code, None).await
+    };
+    app.is_cut_off(&world, shown, starts_over).await;
+    in_time(&world, async || app.is_done_with_it().await).await;
 }

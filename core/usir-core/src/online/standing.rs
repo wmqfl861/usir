@@ -81,17 +81,19 @@ pub(super) async fn keep_up(
             continue;
         }
         let answer = timeout(&*clock, LIMIT, login.server.standing()).await;
-        *asked = Some(clock.uptime());
-        if *in_doubt {
-            *doubted = *asked;
-        }
+        let was_in_doubt = *in_doubt;
         match answer {
             Ok(Ok(standing)) => {
-                (*has_answered, *in_doubt) = (true, false);
                 account.set_standing(&login.device_id, standing).await;
+                (*has_answered, *in_doubt) = (true, false);
             }
             Ok(Err(e)) => account.refused(&login.device_id, &e).await,
             Err(_) => {}
+        }
+        // Not before: whoever is cut off has to ask again.
+        *asked = Some(clock.uptime());
+        if was_in_doubt {
+            *doubted = *asked;
         }
     }
 }

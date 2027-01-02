@@ -39,10 +39,12 @@ impl Online {
             if modules.suspended && is_key_identity(&modules.user_id) {
                 return Err(UsirError::suspended());
             }
+            let changing = modules.keys_may_change();
             let started = synced(connection, || modules.identity.start_reset(secret)).await;
-            // Nothing has changed until the user is verified.
-            if !matches!(started, Ok(ResetStarted::NeedsReauth(_))) {
-                modules.keys_may_have_changed().await;
+            match &started {
+                // Nothing has changed until the user is verified.
+                Ok(ResetStarted::NeedsReauth(_)) => changing.did_not(),
+                _ => changing.is_over().await,
             }
             started
         });
@@ -71,8 +73,9 @@ impl Operation for Reset {
     /// user has left the app to read the code.
     async fn run(&self, credential: &ReauthCredential) -> Result<()> {
         let finish = self.calls.clone().with(|modules| async move {
+            let changing = modules.keys_may_change();
             let finished = modules.identity.finish_reset(&self.pending, credential).await;
-            modules.keys_may_have_changed().await;
+            changing.is_over().await;
             finished
         });
         finish.await

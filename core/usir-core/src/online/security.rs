@@ -117,8 +117,9 @@ impl Online {
     /// [`Self::with`].
     pub async fn set_recovery(&self, secret: &str) -> Result<()> {
         self.with(|modules| async move {
+            let changing = modules.keys_may_change();
             let done = modules.identity.set_recovery(secret).await;
-            modules.keys_may_have_changed().await;
+            changing.is_over().await;
             done
         })
         .await

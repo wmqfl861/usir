@@ -145,7 +145,7 @@ async fn nobody_else_fetches_the_room_keys_meanwhile() {
 
     let room_keys = new.online.restore_from_server(Some(PASSWORD)).await.unwrap();
     // Not even when something else happens to the keys.
-    new.modules().await.keys_have_changed();
+    drop(new.modules().await.keys_may_change());
     all_rest().await;
     assert!(!new.reads(&message).await);
     assert_eq!(*new.modules().await.set_up.borrow(), Some(SetUp::NotHeld));

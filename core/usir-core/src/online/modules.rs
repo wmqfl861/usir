@@ -36,7 +36,7 @@ use super::communities::{self, Communities};
 use super::profile::ProfileKeeper;
 use super::quiet::QuietKeeper;
 use super::security::SecurityKeeper;
-use super::set_up::{AtKeys, Contact, keep_set_up};
+use super::set_up::{AtKeys, Contact, KeysMayChange, keep_set_up};
 use super::signals::Session;
 use super::syncing::Course;
 use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
@@ -114,18 +114,11 @@ pub struct Modules {
 }
 
 impl Modules {
-    /// The user has changed something about the keys of the account, or has
-    /// brought them to this phone: it sets up at once what follows from that,
-    /// and [`Modules::set_up`] tells how far it is.
-    pub fn keys_have_changed(&self) {
-        self.contact.send_modify(|contact| contact.changes += 1);
-    }
-
-    /// The same, and how safe the account is says so at once. Also for when
-    /// changing them failed: some of it may have worked all the same.
-    pub(super) async fn keys_may_have_changed(&self) {
-        self.keys_have_changed();
-        self.security.look().await;
+    /// The user does something that may change the keys of the account: once
+    /// that is over, this phone sets up what follows from it, and
+    /// [`Modules::set_up`] tells how far it is.
+    pub(super) fn keys_may_change(&self) -> KeysMayChange {
+        KeysMayChange::new(&self.contact, &self.security)
     }
 
     /// The user begins to do something with the keys of the account, and waits

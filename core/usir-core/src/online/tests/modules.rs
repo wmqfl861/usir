@@ -295,7 +295,7 @@ async fn a_new_account_gets_its_identity() {
     changed.unwrap();
     let day = Duration::from_secs(24 * 60 * 60);
     assert!(wait > day / 2 && wait < day * 2, "{wait:?}");
-    modules.keys_have_changed();
+    drop(modules.keys_may_change());
     looked.changed().await.unwrap();
 }
 
