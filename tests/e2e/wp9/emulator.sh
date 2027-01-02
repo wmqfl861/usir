@@ -361,11 +361,35 @@ say() { [ "$(notices "$1")" = "$(printf '%s\n' "${@:2}" | LC_ALL=C sort)" ]; }
 # Android 16 nothing happens when the title itself is tapped. Of some the first tap only shows
 # more, and the second one opens them.
 tap_notice() {
+  local place
   shell 'cmd statusbar expand-notifications'
-  for _ in $(seq 3); do
-    tap "$1"
-    ! until_true 5 not_in_front NotificationShade || return 0
+  for _ in $(seq 10); do
+    read -ra place <<<"$(screen_text | place_of_notice "$1")"
+    if [ "${#place[@]}" = 2 ]; then
+      touch "${place[@]}"
+      ! until_true 5 not_in_front NotificationShade || return 0
+    fi
+    sleep 1
   done
   screen_text | head -n 12 >&2
   fail "the notification does not open: $1"
+}
+
+# place_of_notice <regular expression>: where tap_notice taps, by the texts on the screen.
+# Android 16 puts the notifications of an app together by itself. In such a group each is one
+# line, with the title before the text, and a tap there opens the app and nothing in it. So
+# the group comes first, by the button in the line above its first one.
+place_of_notice() {
+  python3 -c '
+import re, sys
+texts = re.findall(r"^(\d+) (\d+) (.*)$", sys.stdin.read(), re.M)
+places = [(int(x), int(y), re.fullmatch(sys.argv[1], text, re.I), text) for x, y, text in texts]
+for x, y, found, _ in places:
+    if found:
+        buttons = [it[:2] for it in places if it[3] == "Expand" and it[1] < y]
+        if buttons and any(left < x and abs(line - y) < 10 for left, line, _, _ in places):
+            x, y = buttons[-1]
+        print(x, y)
+        break
+' "$1"
 }
