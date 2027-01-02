@@ -66,7 +66,7 @@ impl Phone {
         Screen::of(chats::blocked(&self.core))
     }
 
-    fn settings(&self, chat: &str) -> Screen<ChatSettings> {
+    pub(crate) fn settings(&self, chat: &str) -> Screen<ChatSettings> {
         Screen::of(chats::settings(&self.core, chat.to_owned()))
     }
 

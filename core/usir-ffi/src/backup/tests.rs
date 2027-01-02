@@ -61,7 +61,7 @@ impl Phone {
         self.exports(name).await.0
     }
 
-    async fn opens(&self, path: &str) -> BackupFile {
+    pub(crate) async fn opens(&self, path: &str) -> BackupFile {
         let backup = self.backup();
         backup.open_backup(path.to_owned(), PASSWORD.to_owned()).await.unwrap()
     }

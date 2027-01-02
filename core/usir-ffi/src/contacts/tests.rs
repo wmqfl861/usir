@@ -81,7 +81,7 @@ impl Phone {
     }
 
     /// What its profile declares about its key identity.
-    async fn declaration(&self) -> Option<Value> {
+    pub(crate) async fn declaration(&self) -> Option<Value> {
         let read = self.core.online.with(|modules| async move {
             let matrix = &modules.login.device.matrix;
             matrix.profile_field(&modules.user_id, DECLARATION).await
