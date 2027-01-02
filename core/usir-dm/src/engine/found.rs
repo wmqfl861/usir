@@ -31,6 +31,7 @@ use usir_types::matrix::{RoomEvent, TimelineGap};
 use usir_types::{ConversationId, DeviceId, ErrorKind, Result, RoomId, Timestamp, UserId, UsirError, identity};
 
 use super::Reply;
+use super::ignoring::IgnoreList;
 use super::jobs::{Done, Finding, FoundChat, OnServer, Outcome, unavailable};
 use super::state::{Answer, Core, Entry, Kept, keys_where};
 use super::tasks::Task;
@@ -79,6 +80,8 @@ pub(super) struct ThisDevice {
     pub device: DeviceId,
     /// The first sync is over.
     pub has_synced: bool,
+    #[serde(default)]
+    pub ignoring: IgnoreList,
 }
 
 impl Entry for ThisDevice {
@@ -120,6 +123,7 @@ impl Core {
         let last = self.read::<ThisDevice>().await?.pop();
         let this = last.as_ref().filter(|last| last.device == self.device);
         self.awaits_first_sync = this.is_none_or(|this| !this.has_synced);
+        self.ignoring = this.map(|this| this.ignoring.clone()).unwrap_or_default();
         if this.is_none() {
             self.unsaved.insert(Kept::Device);
         }
