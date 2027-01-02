@@ -929,6 +929,8 @@ struct Knobs {
     /// Who the device is told created every room, as stripped state from a
     /// dishonest server could say.
     creator: Arc<std::sync::Mutex<Option<UserId>>>,
+    /// The error that `room_creation` fails with while set.
+    room_creation_error: Arc<std::sync::Mutex<Option<UsirError>>>,
     /// The servers do not say of an invitation to a channel that it is one.
     unmarked: Arc<AtomicBool>,
     /// The event types that the device cannot read in its own store, which
@@ -1006,6 +1008,7 @@ impl Default for Knobs {
             held: Arc::default(),
             creator_unknown: Arc::new(AtomicBool::new(false)),
             creator: Arc::new(std::sync::Mutex::new(None)),
+            room_creation_error: Arc::new(std::sync::Mutex::new(None)),
             unmarked: Arc::default(),
             unreadable: Arc::default(),
             own_unreadable: Arc::default(),
@@ -1428,6 +1431,9 @@ impl MatrixGateway for Flaky {
         self.inner.room_creator(room).await
     }
     async fn room_creation(&self, room: &RoomId) -> usir_types::Result<Option<RoomCreation>> {
+        if let Some(error) = self.knobs.room_creation_error.lock().unwrap().clone() {
+            return Err(error);
+        }
         if self.knobs.creator_unknown.load(Ordering::SeqCst) {
             return Ok(None);
         }
