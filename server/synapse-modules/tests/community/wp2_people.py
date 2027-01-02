@@ -512,10 +512,12 @@ class People:
             c.messages.remove((room_id, event_id, author))
             if self.cut:
                 return  # the server can be gone before it shows it
+            # They may have come in later than the message, and never see it.
             path = f"{V3}/rooms/{q(room_id)}/event/{q(event_id)}"
-            status, event = who.call("GET", path)
-            if status != 200 or event["content"]:
-                raise Wrong(f"{self.asked}, and it is still there: {status} {event}")
+            answers = (user.call("GET", path) for user in (who, *self.users))
+            event = next((event for status, event in answers if status == 200), {})
+            if event.get("content"):
+                raise Wrong(f"{self.asked}, and it is still there: {event}")
 
     def pins_messages(self, c: Community) -> None:
         by, there = self.somebody_with(c, 50), self.some_channel(c)
@@ -723,10 +725,10 @@ class People:
         now = time.time() * 1000
         if any(-2_000 < u - now < 20_000 for c in self.communities for u in c.of("mute").values()):
             return  # that mute is about to end
-        written, passes = self._written(), self.server.full_passes()
+        written = self._written()
         self.restart()
         deadline = time.monotonic() + PATIENCE_S
-        while self.server.full_passes() == passes:
+        while not self.server.has_looked():
             if time.monotonic() > deadline:
                 raise Wrong("it does not look at the communities")
             time.sleep(0.1)

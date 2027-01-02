@@ -23,9 +23,13 @@ use usir_types::{ConnectionKind, DeviceId, Transport, UserId};
 use webrtc::peer_connection::{RTCIceCandidate, RTCIceCandidateType, RTCPeerConnectionState};
 
 use super::channel::{RawChannel, watch};
-use super::peer::{hiding_related_address, kind_of, remote_candidate_allowed, without_candidates};
+use super::peer::{hiding_related_address, kind_of, ranked, remote_candidate_allowed, without_candidates};
 use super::*;
 use crate::session::Fingerprint;
+
+mod working_relay;
+
+use working_relay::Takes;
 
 /// Fails the test if `future` takes longer than `seconds` of real time.
 pub(super) async fn within<F: Future>(seconds: u64, future: F) -> F::Output {
@@ -128,6 +132,31 @@ impl Phone {
             device.clone(),
             Arc::new(signaling),
             servers,
+            Arc::new(clock.clone()),
+            Arc::new(SeededRng::new(seed)),
+            loopback_settings(),
+        );
+        Self {
+            device,
+            clock,
+            connector,
+            inbox,
+        }
+    }
+
+    fn tampering(
+        signaling: Tampering,
+        clock: &Arc<ManualClock>,
+        device: DeviceTarget,
+        seed: u64,
+        servers: Vec<IceServer>,
+    ) -> Self {
+        let inbox = signaling.subscribe();
+        let clock = PhoneClock::new(clock.clone());
+        let connector = WebRtcConnector::with_settings(
+            device.clone(),
+            Arc::new(signaling),
+            Arc::new(StaticIceServers(servers)),
             Arc::new(clock.clone()),
             Arc::new(SeededRng::new(seed)),
             loopback_settings(),
@@ -266,6 +295,9 @@ async fn descriptions_carry_no_candidates_and_the_caller_sends_its_own_only_afte
         assert!(!sdp.contains("a=candidate"), "{sdp}");
         assert!(sdp.contains("a=fingerprint:sha-256 "));
         assert!(sdp.contains("webrtc-datachannel"));
+        // Both say that the handshakes go along with the rest. An answer says
+        // so only when the offer did, so this is what the two agreed on.
+        assert!(goes_along(sdp), "{sdp}");
     }
     // Alice's candidates follow bob's answer in the order of the network.
     let log = pair.network.sent();
@@ -283,6 +315,71 @@ async fn descriptions_carry_no_candidates_and_the_caller_sends_its_own_only_afte
         assert!(line.starts_with("candidate:") && line.contains(" typ host"), "{line}");
         assert!(remote_candidate_allowed(line, true));
     }
+}
+
+/// Whether the handshakes of DTLS and SCTP go along with the checks of ICE and
+/// with the descriptions, as far as this description says.
+fn goes_along(sdp: &str) -> bool {
+    let options = sdp.lines().filter_map(|line| line.strip_prefix("a=ice-options:"));
+    let dtls = options.flat_map(str::split_whitespace).any(|option| option == "sped");
+    dtls && sdp.lines().any(|line| line.starts_with("a=sctp-init:"))
+}
+
+/// An App from before this was possible, and implementations that know
+/// nothing of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_a_peer_that_cannot_do_it_one_handshake_comes_after_the_other() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let alice_device = target("alice", "PHONE");
+    let mut bob = Phone::new(&network, &clock, target("bob", "PHONE"), 2);
+    let alice_signaling = Arc::new(Tampering(network.device(alice_device.clone()), |body| {
+        if let SignalBody::Offer(offer) = body {
+            let lines: Vec<String> = offer
+                .sdp
+                .split("\r\n")
+                .filter(|line| !line.starts_with("a=sctp-init:"))
+                .map(|line| match line.strip_prefix("a=ice-options:") {
+                    Some(options) => {
+                        let known: Vec<&str> = options.split_whitespace().filter(|option| *option != "sped").collect();
+                        format!("a=ice-options:{}", known.join(" "))
+                    }
+                    None => line.to_owned(),
+                })
+                .collect();
+            offer.sdp = lines.join("\r\n");
+        }
+    }));
+    let alice = WebRtcConnector::with_settings(
+        alice_device,
+        alice_signaling,
+        Arc::new(StaticIceServers::default()),
+        clock.clone(),
+        Arc::new(SeededRng::new(1)),
+        loopback_settings(),
+    );
+    let calling = alice.connect(request(&bob.device, false)).await.unwrap();
+    let offer = bob.next_offer().await;
+    let answering = bob
+        .connector
+        .accept(&offer, &fake_master_key(&offer.sender), false)
+        .await
+        .unwrap();
+    let (a, b) = within(10, async { (calling.connected().await, answering.connected().await) }).await;
+    let (a, b) = (a.expect("alice's channel"), b.expect("bob's channel"));
+    within(5, a.send(b"hello bob".to_vec())).await.unwrap();
+    assert_eq!(within(5, b.recv()).await.unwrap().unwrap(), b"hello bob");
+    within(5, b.send(b"hello alice".to_vec())).await.unwrap();
+    assert_eq!(within(5, a.recv()).await.unwrap().unwrap(), b"hello alice");
+
+    let SignalBody::Offer(offer) = &offer.signal.body else {
+        panic!("alice starts with the offer: {offer:?}");
+    };
+    let answer = sent_by(&network, &bob.device, &calling.session_id()).into_iter().next();
+    let Some(SignalBody::Answer(answer)) = answer else {
+        panic!("bob starts with the answer: {answer:?}");
+    };
+    assert!(!goes_along(&offer.sdp) && !goes_along(&answer.sdp));
 }
 
 /// Nobody has to read what comes for a file for the messages to go on.
@@ -750,6 +847,68 @@ async fn when_the_peer_asks_for_relays_only_the_caller_sends_no_direct_candidate
     assert_eq!(error_of(within(10, answering.connected()).await).code, codes::PEER_LEFT);
 }
 
+/// The phones find no other way, and nobody asked for relays only. ICE waits
+/// for a direct path first, and by then the handshakes are long done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_channel_that_had_to_take_a_relay_says_so() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let relay = working_relay::start(Takes::FromRelays).await;
+    // The peer hears of no address but that at the relay.
+    let phone = |name, seed| {
+        let signaling = Tampering(network.device(target(name, "PHONE")), |body| {
+            if let SignalBody::Candidates(sent) = body {
+                sent.candidates.retain(|line| line.contains(" typ relay"));
+            }
+        });
+        Phone::tampering(signaling, &clock, target(name, "PHONE"), seed, vec![relay.clone()])
+    };
+    let mut pair = Pair {
+        alice: phone("alice", 1),
+        bob: phone("bob", 2),
+        network: network.clone(),
+        clock: clock.clone(),
+    };
+    let (calling, answering) = connected(&mut pair).await;
+    for attempt in [calling, answering] {
+        let channel = within(10, attempt.connected()).await.expect("the channel");
+        assert_eq!(channel.connection_kind(), ConnectionKind::Relayed);
+        assert_eq!(attempt.timings().kind, Some(ConnectionKind::Relayed));
+    }
+}
+
+/// The signal that names it can take longer than the first check that comes
+/// from it, and ICE by itself thinks much of an address that it does not know.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relay_that_knocks_before_it_is_named_does_not_come_before_the_direct_path() {
+    let clock = Arc::new(ManualClock::default());
+    let network = FakeSignalingNetwork::new(clock.clone(), SignalingConfig::default());
+    let relay = working_relay::start(Takes::All).await;
+    // Alice never hears of bob's relay, and what bob names is an address that
+    // he knows from a server.
+    let signaling = Tampering(network.device(target("bob", "PHONE")), |body| {
+        if let SignalBody::Candidates(sent) = body {
+            sent.candidates.retain(|line| line.contains(" typ host"));
+            for line in &mut sent.candidates {
+                let fields: Vec<&str> = line.split(' ').collect();
+                let (address, port) = (fields[4], fields[5]);
+                *line = format!("candidate:1 1 udp 1694498815 {address} {port} typ srflx raddr 0.0.0.0 rport 9");
+            }
+        }
+    });
+    let mut pair = Pair {
+        alice: Phone::new(&network, &clock, target("alice", "PHONE"), 1),
+        bob: Phone::tampering(signaling, &clock, target("bob", "PHONE"), 2, vec![relay]),
+        network: network.clone(),
+        clock: clock.clone(),
+    };
+    let (calling, answering) = connected(&mut pair).await;
+    for attempt in [calling, answering] {
+        let channel = within(10, attempt.connected()).await.expect("the channel");
+        assert_eq!(channel.connection_kind(), ConnectionKind::Direct);
+    }
+}
+
 /// A peer whose app does not keep to "relays only" names an address of its
 /// own: a packet that comes there would tell it where the phone is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -825,6 +984,14 @@ async fn a_peer_connection_binds_every_interface_and_offers_a_data_channel() {
     assert!(offer.contains("m=application") && offer.contains("webrtc-datachannel"));
     assert!(peer::fingerprint(&offer).is_some());
     peer.close().await;
+}
+
+/// The data channels can be open before that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nobody_says_which_path_it_is_before_there_is_one() {
+    let (peer, _events) = Peer::new(&loopback_settings(), false).await.unwrap();
+    let (told, over) = (pin!(peer.connection_kind()), pin!(pause(Duration::from_millis(200))));
+    assert!(matches!(select(told, over).await, Either::Right(_)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1125,6 +1292,34 @@ fn only_udp_candidates_with_plain_addresses_are_used() {
     ));
     let long = format!("candidate:1 1 udp 1 192.0.2.10 50000 typ host {}", "x".repeat(1024));
     assert!(!remote_candidate_allowed(&long, false));
+}
+
+/// Direct addresses first, whatever the peer says; an address that it knows
+/// from a server comes before one that only its checks showed (110, the
+/// library's number), and a relay comes last.
+#[test]
+fn the_rank_of_a_candidate_is_up_to_this_side() {
+    let of = |kind: &str, priority: u32| {
+        let line = format!("candidate:1 1 udp {priority} 192.0.2.7 5000 typ {kind} raddr 0.0.0.0 rport 9 generation 0");
+        let ranked = ranked(&line);
+        assert!(remote_candidate_allowed(&ranked, false), "{ranked}");
+        let fields: Vec<&str> = ranked.split(' ').collect();
+        assert_eq!(fields[..3], ["candidate:1", "1", "udp"]);
+        assert_eq!(fields[4..].join(" "), line.splitn(5, ' ').last().unwrap());
+        fields[3].parse::<u32>().unwrap()
+    };
+    let learned = (110 << 24) + (65_535 << 8) + 255;
+    for priority in [0, 1, 1_694_498_815, 2_130_706_431, u32::MAX] {
+        assert!(of("host", priority) > of("srflx", priority));
+        assert!(of("srflx", priority) > learned);
+        assert!(learned >= of("prflx", priority));
+        assert!(of("prflx", priority) > of("relay", priority));
+    }
+    // What the peer thinks of its own addresses still orders those of a kind.
+    assert!(of("host", 2_130_706_431) > of("host", 2_130_706_175));
+    // ICE refuses what is no number.
+    let broken = "candidate:1 1 udp high 192.0.2.7 5000 typ host";
+    assert_eq!(ranked(broken), broken);
 }
 
 #[test]

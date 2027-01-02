@@ -28,6 +28,7 @@ matrix-sdk 0.20.0 没有现成的挂钩。在加密房间里发消息（`Room::s
    - 自己的账号经交叉签名的设备总是收到。
    - `Community { space }` 的收件人，是既在频道里又在 `space` 里的账号，两边都是已加入的和被邀请的一样算，再去掉频道的创建者（建房事件的发送者和 `additional_creators`）。自己不在空间里时不能发，答 `USIR_MATRIX_OUTSIDE_COMMUNITY`；`invite_with_history` 邀请的人不在空间里，也答这个，不发邀请，也不交历史。所以邀请的次序是先空间、后频道。不属于社群的房间可以写它自己，收件人就是除创建者以外的全部成员。
    - 有人离开空间（自己退出、被移出、被拉黑）以后，这个社群每个频道的下一条消息用新的房间密钥，哪怕他还留在频道里。
+   - 写的时候该收到、却没有手机收的账号，以后换了手机可以来要，条件在 [0041](0041-room-keys-that-a-phone-asks-for.md)。
    - 创建者要经过证明：房间版本 12 的房间 ID 就是建房事件的哈希，`MatrixGateway::room_creation` 用服务器给的发送者、时间和内容重算一遍，对得上才给出（`core/usir-types/src/room_creation.rs`）。对不上的，或者别的版本的房间，答 `USIR_MATRIX_ROOM_CREATION_UNPROVEN`，不能设成 `Community`；`room_creator` 对这样的房间答不知道。被邀请、敲门的时候，带来的建房事件没有时间，核对不了：`room_creation` 答不知道，`room_creator` 照对方说的给，只用来决定要不要让用户看见。
    - 加不加密由规则决定，服务器说了不算。`Community` 和 `Direct` 的房间，服务器没有给出 `m.room.encryption` 时答 `USIR_MATRIX_ROOM_NOT_ENCRYPTED`，只拒绝这一条，下一条再问服务器。`Unencrypted` 的房间其实加密了（社群刚从自由加入改成审核时会这样），答 `USIR_MATRIX_KEY_RULE_MISSING`，换成别的规则以后再发。
    - 没有规则的房间发消息，不管加不加密都答 `USIR_MATRIX_KEY_RULE_MISSING`；私聊的对方当前的主密钥不是登记的那把时答 `USIR_MATRIX_PEER_KEY_CHANGED`。
@@ -38,7 +39,7 @@ matrix-sdk 0.20.0 没有现成的挂钩。在加密房间里发消息（`Room::s
    - 以上被拒的情况都什么也不发出。
    - 同步时报告规则防住的情况，`SyncItem::KeyRuleAlert`：创建者有带加密密钥的设备（`CreatorDevice`，同时作废这个房间当前的房间密钥）；频道里有个账号已经 10 分钟不在空间里（`OutsideCommunity`，每个频道每 5 分钟和空间比一次，一次同步最多比 8 个，等得最久的先比；对账器把退出的人移出频道要几分钟）；私聊里有第三个账号被邀请或已加入（`ExtraMember`）；私聊的对方的主密钥变了（`PeerKeyChanged`）。每种情况每个客户端只报一次，重新设定房间的规则后再报；`MatrixGateway::repeat_alerts` 之后，还是那样的也再报一次。`usir-core` 在各模块重新开始时调用它：iPhone 上 App 退到后台再回来、导入备份文件以后，客户端还是原来那一个，听过告警的模块却已经结束了，该做的核对可能只做到一半。私聊里第三个账号的时间线事件不交给调用方。
    - `MatrixGateway::members` 读的是成员事件，不按规则收窄，App 能看到房间里真实的成员。`complete_members` 先向服务器补齐再给，就是挑收件人用的那一份。
-2. 执行（`core/usir-matrix`）：建客户端时自己打开 SDK 的四个 SQLite 存储，用 `ClientBuilder::store_config` 传进去，其中两个包一层：
+2. 执行（`core/usir-matrix`）：建客户端时自己打开 SDK 的三个 SQLite 存储，用 `ClientBuilder::store_config` 传进去，其中两个包一层：
    - `KeyRuleStateStore` 包住状态存储，只改 `get_user_ids`：社群的频道只留空间里的人，去掉创建者；私聊只留自己和对方；没有规则的房间只留自己。SDK 挑收件人时就只看到这些账号。
    - `KeyRuleCryptoStore` 包住加密存储，只改 `save_changes`：存入每个没有作废的出站会话之前，核对它的待发请求里每一台要收到房间密钥的设备。房间没有规则、或者规则没有收件人（`Unencrypted`），整个会话都拒绝，只给自己的设备也不行；有规则时自己的设备放行，账号不在规则里就拒绝；社群的频道，账号要在空间里，每把房间密钥的每个账号查一次，查过以后才离开的，为这把密钥排好的那几条照发；私聊的对方，要求存储里它当前的身份的主密钥就是登记的那把，这台设备有这套身份的自签名密钥（self-signing key）的签名，而且它的公钥就是房间密钥加密给的那把（`ShareInfo::Shared`；同一个设备 ID 可能刚换了密钥，见 [ADR 0013](0013-senders-by-device-key.md)）。拒绝时这次存储失败，SDK 的分发在发出任何 to-device 消息之前就失败，SDK 随即作废这个出站会话，`send_message` 按记下的原因答上面两个错误码之一。
    - 发消息之前先按规则检查一遍：有没有规则，房间在 SDK 里算不算加密，私聊的对方当前的主密钥对不对（不对时再向服务器查一次，以免本地存储还没更新）。大多数情况在进 SDK 之前就给出明确的错误；该加密的房间不加密，只有这一道能挡住，因为 SDK 发原文时不碰上面两个存储。

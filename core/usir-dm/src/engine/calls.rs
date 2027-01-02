@@ -6,7 +6,7 @@
 use futures::FutureExt;
 use usir_types::{ConversationId, ErrorKind, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
 
-use super::jobs::{Done, Outcome};
+use super::jobs::{Done, Outcome, may_have_arrived};
 use super::state::{Answer, Core, Kept, keys_where};
 use super::tasks::Task;
 use super::{Block, Command, NEVER_SERVER, Reply, StartChat};
@@ -90,7 +90,7 @@ impl Core {
                 shown,
                 reply,
             } => {
-                let result = self.block(user, name, shown);
+                let result = self.block(user, name, shown).await;
                 self.answers.push(Answer::Unit(reply, result));
             }
             Command::Unblock(user, reply) => {
@@ -290,6 +290,9 @@ impl Core {
             // let the invitation go: there is nothing to accept any more.
             self.leave(id);
         } else {
+            if let Some(chat) = self.chats.get_mut(id) {
+                chat.may_be_in |= may_have_arrived(error);
+            }
             self.not_accepted(id);
             self.answer_accepts(id, Err(error.clone()));
         }
@@ -324,7 +327,7 @@ impl Core {
 
     // --- Blocking ----------------------------------------------------------
 
-    pub fn block(&mut self, user: UserId, name: Option<String>, shown: bool) -> Result<()> {
+    pub async fn block(&mut self, user: UserId, name: Option<String>, shown: bool) -> Result<()> {
         self.is_another_account(&user)?;
         if self.blocks.contains_key(&user) {
             return Ok(());
@@ -341,6 +344,7 @@ impl Core {
         self.block_changed(&user);
         for id in self.with_peer(&user) {
             self.part(&id);
+            self.forget_unseen(&id).await;
         }
         // Its requests that do not show yet never will.
         for room in keys_where(&self.invites, |invite| invite.inviter == user) {
@@ -354,6 +358,15 @@ impl Core {
             self.forget_set_aside(&room);
         }
         Ok(())
+    }
+
+    /// Forgets a request that nobody has seen: the archive could not take it
+    /// so far, which is where the app has the chats from.
+    async fn forget_unseen(&mut self, id: &ConversationId) {
+        let is_request = self.chats.get(id).is_some_and(|chat| chat.state == ChatState::Incoming);
+        if is_request && let Ok(None) = self.deps.archive.conversation(id).await {
+            self.remove(id);
+        }
     }
 
     async fn unblock(&mut self, user: UserId) {

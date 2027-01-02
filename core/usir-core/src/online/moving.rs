@@ -191,7 +191,7 @@ impl Rest for Others {
                     let why = "the system suspends the app";
                     return UsirError::new(ErrorKind::Network, codes::INTERRUPTED, why);
                 }
-                _ => signals.change(&self.device).await,
+                _ => drop(signals.change(&self.device).await),
             }
         }
     }

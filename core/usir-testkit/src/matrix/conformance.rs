@@ -81,6 +81,7 @@ use usir_types::{
     RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
+mod asked_keys;
 mod backup_file;
 mod community;
 mod deletion;
@@ -97,6 +98,7 @@ mod stored_backup_key;
 mod syncs;
 mod verification;
 
+pub use asked_keys::*;
 pub use backup_file::*;
 pub use community::*;
 pub use deletion::*;
@@ -351,6 +353,8 @@ macro_rules! matrix_conformance_tests {
             other_devices_of_the_account_are_noticed,
             new_phones_of_the_peer_are_noticed,
             new_phones_from_before_a_rule_are_noticed,
+            a_new_phone_asks_for_the_room_keys_it_missed,
+            room_keys_go_only_to_those_they_were_for,
             waiting_syncs_can_be_given_up,
             what_was_not_stored_comes_again,
             unstored_changes_of_the_rooms_come_again,

@@ -988,12 +988,10 @@ pub enum SyncItem {
     },
     /// A state event that a sync left out of the room's timeline
     /// ([`SyncItem::Gap`]), ahead of it: of each type and state key that the
-    /// timeline has no event of, the last one. After the timeline come those
-    /// that are the room's state although the timeline ends with another
-    /// event of their type and state key: of two changes at the same time the
-    /// servers keep one, and the other can be the later one in the timeline.
-    /// State events of both kinds together, taken in order, lead to the
-    /// room's current state.
+    /// timeline has no event of, the last one. After the timeline come the
+    /// member events that are the room's state although the timeline ends with
+    /// another one of the same account. State events of both kinds together,
+    /// taken in order, lead to the room's current state.
     ///
     /// The first sync after the account joined, and the first one of a new
     /// device, bring the whole state of the room like this, but no member
@@ -1012,6 +1010,13 @@ pub enum SyncItem {
     /// included. The account's own leave event is the last one of a room.
     /// In a room with a [`KeyRule::Direct`], only the events of the
     /// account itself and of the peer.
+    ///
+    /// A change of the state comes only when it is in effect after the
+    /// timeline, or when the timeline has one after it that is. Of two changes
+    /// at the same time the servers keep one, and the other can be the later
+    /// one in the timeline. And what was changed in a room while nobody of its
+    /// accounts was there, a server may hear of only after one of them joined,
+    /// when something else has long been in effect. Member events all come.
     Timeline(RoomEvent),
     /// The list of a room's members that this device keeps
     /// ([`MatrixGateway::members`], and [`MatrixGateway::state_events`] of
@@ -1327,9 +1332,9 @@ pub trait MatrixGateway: Send + Sync {
     ///
     /// Whoever starts a sync waits for its end: when its future is dropped
     /// while it is at the server's answer, what that has is missing until the
-    /// app starts again. To have one end early there is
-    /// [`Self::interrupt_sync`]. After a failure the next sync goes on where
-    /// this one was.
+    /// app starts again. To have one end early there are
+    /// [`Self::interrupt_sync`] and [`Self::break_off_sync`]. After a failure
+    /// the next sync goes on where this one was.
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>>;
 
     /// Has a [`Self::sync_once`] end that still waits for the server: it
@@ -1337,6 +1342,15 @@ pub trait MatrixGateway: Send + Sync {
     /// next one asks for the same again. One whose answer has begun to come
     /// goes on to its end. Does nothing when there is none.
     fn interrupt_sync(&self) {}
+
+    /// The same, but it also ends one of whose answer only a part is there:
+    /// for when the rest may never come, or nobody waits for it any more. What
+    /// has come of it comes again with the next one. Only once all of it is
+    /// there the sync goes on to its end, which can still take a while: it may
+    /// have to ask the server for something else.
+    fn break_off_sync(&self) {
+        self.interrupt_sync();
+    }
 
     /// The items of every later sync.
     fn subscribe(&self) -> BoxStream<'static, SyncItem>;
@@ -1547,6 +1561,12 @@ pub trait MatrixGateway: Send + Sync {
     /// whose they are. They can be used by then: [`Self::look_again`] may
     /// open messages that waited for one of them, or say who sent them. One
     /// can come several times, also without any news.
+    ///
+    /// What this device lacks in the channels of communities
+    /// ([`KeyRule::Community`]) it asks the devices of whoever wrote it for, two
+    /// minutes after it got the message, and it answers the others that ask it
+    /// (`org.usir.community.key_request`). It does both beside its syncs, and
+    /// keeps the messages for that to itself.
     fn room_keys(&self) -> BoxStream<'static, Vec<(RoomId, RoomKeyId)>> {
         stream::pending().boxed()
     }

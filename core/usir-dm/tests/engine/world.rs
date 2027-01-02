@@ -727,6 +727,29 @@ impl World {
         links.into_iter().filter(works).collect()
     }
 
+    /// Nothing arrives any more of what `phone` sends on the channels that it
+    /// has now, and nobody tells the apps. Both ends close them after a while,
+    /// unless [`World::resume`] comes first: then all of it arrives.
+    pub fn stall(&mut self, phone: &Phone) {
+        self.p2p.stall(&phone.target(), true);
+        for link in self.p2p.links_of(&phone.target()) {
+            let clock = self.clock.clone();
+            let close = async move {
+                clock.sleep(NOTICED).await;
+                if link.is_stalled() {
+                    link.disconnect();
+                }
+            };
+            self.pool.spawner().spawn_local(close).unwrap();
+        }
+        self.run();
+    }
+
+    pub fn resume(&mut self, phone: &Phone) {
+        self.p2p.stall(&phone.target(), false);
+        self.run();
+    }
+
     /// Nothing arrives on the channels of `phone` any more.
     fn cut_off(&mut self, phone: &Phone) {
         for link in self.p2p.links_of(&phone.target()) {
@@ -1439,9 +1462,9 @@ fn is_of_direct_chats(row: &ArchiveRow) -> bool {
     }
 }
 
-/// Whether something gets through on a channel.
+/// Whether a channel gets something through both ways.
 fn works(link: &LoopbackLink) -> bool {
-    link.is_open() && link.conditions().loss < 1.0
+    link.is_open() && link.conditions().loss < 1.0 && !link.is_stalled()
 }
 
 /// An offer as any client can send it. Those with other numbers are for other

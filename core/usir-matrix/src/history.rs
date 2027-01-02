@@ -424,6 +424,7 @@ mod tests {
     use matrix_sdk_base::store::IntoStateStore;
 
     use super::*;
+    use crate::given_keys::GivenKeys;
     use crate::stores::KeyRuleCryptoStore;
 
     /// The server shows `user` with new cross-signing keys to the device
@@ -656,6 +657,7 @@ mod tests {
             secret_requests: Arc::default(),
             arrivals: Arc::default(),
             key_rooms: Arc::default(),
+            given_keys: GivenKeys::default(),
         };
         let (dave, erin) = (owned_user_id!("@dave:s"), owned_user_id!("@erin:s"));
         let first = show_new_identity(&inner, &dave).await;

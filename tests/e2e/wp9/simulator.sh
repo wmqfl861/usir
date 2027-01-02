@@ -12,6 +12,7 @@
 # shellcheck source=tests/e2e/wp9/names.sh
 . "$(dirname "${BASH_SOURCE[0]}")/names.sh"
 robot_project="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ios_robot/Robot.xcodeproj"
+app_source="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../app" && pwd)"
 robot=
 desk=
 orders=0
@@ -30,6 +31,103 @@ until_true() {
     sleep 0.5
   done
 }
+
+# The app's process, nothing when it has none.
+process() {
+  xcrun simctl spawn "$simulator" launchctl list |
+    awk -v job="UIKitApplication:$app_id" 'index($3, job) == 1 && $1 > 0 { print $1 }'
+}
+
+# What the system has written of late about how long the app may live. Also the
+# simulator ends an app that has the system wait and does not say within half a
+# minute that it is done. When the computer is too busy for the app to do
+# anything, that is not the app's fault.
+fate() {
+  xcrun simctl spawn "$simulator" log show --last 2m --style compact \
+    --predicate "process == 'runningboardd' AND eventMessage CONTAINS '$app_id'" |
+    grep -i -E 'terminat|timeout|timed-out|permitted|expir' | tail -n 20 || true
+}
+
+# stay_away: the user goes to another app and comes back. Between that is longer
+# than the half minute that the system gives the app. An app that is still not done
+# is ended about 50 seconds after it has left the screen. So one that was given no
+# time on a busy computer is back before that. Fails when the system has ended the
+# app, and says in `ended` what it has written about it.
+stay_away() {
+  xcrun simctl launch "$simulator" com.apple.Preferences
+  sleep 33
+  if [ -n "$(process)" ]; then
+    xcrun simctl launch "$simulator" "$app_id"
+    return
+  fi
+  [ -z "$(find ~/Library/Logs/DiagnosticReports -name 'Runner-*' -mmin -3)" ] || fail 'the app has crashed'
+  ended="$(fate)"
+  echo "the system has ended the app: ${ended:=it does not say why}"
+  return 1
+}
+
+# run_with_steps <test file> <log file>: runs an integration test of the app through
+# tools/ci/device-test.sh. Each time it prints
+#
+#   USIR_STEP <number> <what happens>
+#
+# this has `do_step <what happens>` do that, and then puts a file called
+# usir-step-<number> into the app's directory for temporary files. The script has
+# `prepare` for what comes before the test, and `allow`, which is called over and
+# over until the app is installed. When the system has ended the app on a computer
+# that was too busy, all of it goes once more. Fails when the test does.
+# `stop_test` belongs into the script's cleanup.
+test=
+ended=
+run_with_steps() {
+  local log="$2" number step status
+  for _ in 1 2; do
+    ended=
+    # No steps from an earlier run, neither in the log nor among the app's files.
+    : >"$log"
+    xcrun simctl uninstall "$simulator" "$app_id" 2>/dev/null || true
+    prepare
+    (cd "$app_source" && exec ../tools/ci/device-test.sh "$simulator" "$1" "$log") &
+    test=$!
+    number=1
+    while kill -0 "$test" 2>/dev/null; do
+      # The test before this one took its app off the simulator, and what the user
+      # had allowed that app goes too, now and then only a while later. So until
+      # this app is there, again and again; afterwards it could end the app.
+      if ! grep -q 'simctl install' "$log"; then
+        allow
+        sleep 5
+        continue
+      fi
+      step="$(grep -o "USIR_STEP $number [a-z-]*" "$log" 2>/dev/null | head -n 1 | cut -d ' ' -f 3 || true)"
+      if [ -z "$step" ]; then
+        sleep 0.5
+        continue
+      fi
+      echo "step $number: $step"
+      do_step "$step"
+      [ -n "$ended" ] || touch "$(xcrun simctl get_app_container "$simulator" "$app_id" data)/tmp/usir-step-$number"
+      number=$((number + 1))
+    done
+    status=0
+    wait "$test" || status=$?
+    test=
+    # The system can also end the app just when it comes back.
+    if [ "$status" -ne 0 ] && [ -z "$ended" ]; then
+      ended="$(fate | grep -i 'timed-out' || true)"
+      [ -z "$ended" ] || echo "the system has ended the app: $ended"
+    fi
+    [ -n "$ended" ] || break
+  done
+  if [ "$status" -ne 0 ]; then
+    echo "error: the test failed, see $log" >&2
+    return 1
+  fi
+  [ "$number" -gt 1 ] || fail 'the test had no steps'
+  echo "$((number - 1)) steps"
+}
+
+stop_test() { [ -z "$test" ] || kill "$test" 2>/dev/null || true; }
 
 # Builds the robot and has it wait for orders, which takes a minute or two.
 # Its own app is in front then.

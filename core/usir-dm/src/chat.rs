@@ -407,7 +407,8 @@ pub(crate) struct Chat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_from: Option<DeviceId>,
     /// The server of this account has lost the room. Until the account is back
-    /// in there, nothing goes through it.
+    /// in there, nothing goes through it. This stays when the chat is over for
+    /// that reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_lost: Option<RoomLost>,
     /// When this phone last looked for devices of the peer that lack the
@@ -419,6 +420,10 @@ pub(crate) struct Chat {
     /// stands in for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub accepted: bool,
+    /// Joining it failed, as the user has heard, and may have gone through all
+    /// the same: no answer came. The request still waits for the user.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_be_in: bool,
     /// The peer record on the server is older than the registration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record_due: bool,
@@ -532,6 +537,7 @@ impl Chat {
             room_lost: None,
             looked: None,
             accepted: false,
+            may_be_in: false,
             record_due: false,
             record_unread: false,
             reseal: false,
@@ -859,6 +865,16 @@ impl Chat {
     /// Whether the peer declined or left.
     pub fn is_over(&self) -> bool {
         matches!(self.state, ChatState::Declined | ChatState::PeerLeft)
+    }
+
+    /// Whether the peer's phone may have the messages of the chat. It deletes
+    /// them when the peer leaves, but not when a server loses the room.
+    pub fn is_with_peer(&self) -> bool {
+        match self.state {
+            ChatState::Active => true,
+            ChatState::PeerLeft => self.room_lost.is_some(),
+            ChatState::Requested | ChatState::Incoming | ChatState::Declined => false,
+        }
     }
 
     /// Whether both are in the chat, and the peer is still who it was.

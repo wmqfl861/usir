@@ -17,6 +17,7 @@ use super::*;
 use crate::frame::{self, Gap, Msg, MsgKind, Recall};
 
 mod files;
+mod silence;
 mod uploads;
 
 const T0: i64 = 1_797_465_600_000;

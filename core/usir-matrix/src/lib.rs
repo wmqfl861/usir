@@ -112,6 +112,7 @@
 mod client;
 mod convert;
 mod error;
+mod given_keys;
 mod held;
 mod history;
 mod http;
@@ -121,6 +122,7 @@ mod key_rules;
 mod lists;
 mod media;
 mod mend;
+mod missing_keys;
 mod pause;
 mod push_rules;
 mod pushers;

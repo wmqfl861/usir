@@ -215,6 +215,7 @@ impl Core {
     pub async fn on_synced(&mut self, saved: oneshot::Sender<()>) {
         self.on_server();
         self.take_in_ignore_list().await;
+        self.look_at_nudge_rule().await;
         self.place_rooms().await;
         self.place_found().await;
         self.write_lost_records();
@@ -332,6 +333,7 @@ impl Core {
         let before = std::mem::replace(&mut chat.state, ChatState::Active);
         chat.server_blocked = false;
         if before == ChatState::Incoming {
+            chat.may_be_in = false;
             chat.record_due = true;
             self.tasks.schedule(Task::WriteRecord(id.clone()), now);
         }

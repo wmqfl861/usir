@@ -55,7 +55,7 @@ impl Work {
         let device = &login.device_id;
         let asked = tokio::select! {
             asked = timeout(&*self.clock, LIMIT, new_phone(login)) => asked,
-            () = self.signals.change(device) => return,
+            _ = self.signals.change(device) => return,
         };
         match asked {
             Ok(Ok(found)) => {

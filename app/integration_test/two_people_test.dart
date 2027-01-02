@@ -50,7 +50,7 @@ const _otherServer = 'hs2.usir.test';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(Platform.isAndroid ? loadCoreLibrary : loadHostCore);
+  setUpAll(onPhone ? loadCoreLibrary : loadHostCore);
 
   testWidgets('people from two servers meet and write to each other', (
     tester,
@@ -324,9 +324,8 @@ void main() {
     await backUp(tester, read: read);
     // In between nothing is left on the phone, and the file brings everything
     // back: the chat goes on, and nobody asks the guest whether it is still the
-    // same person. Left out on the emulator, which takes long enough without
-    // it.
-    if (!Platform.isAndroid) {
+    // same person. Left out on a phone, which takes long enough without it.
+    if (!onPhone) {
       final address = _addressOf('owner$now');
       await comeBackWithBackup(
         tester,

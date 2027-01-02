@@ -11,6 +11,12 @@
 //! user opens the chat again, and offers become rarer: each stays on the
 //! server until the peer's phone comes back, ahead of all that comes later.
 //!
+//! A channel can be dead for a long time before the connector says so: an app
+//! that the system ends says nothing, and neither does a router that gets
+//! another address. What shows it is a receipt that does not come. Messages
+//! do not wait for such a channel any more, but it stays: a bad line that
+//! gets better goes on, and the next offer is not due for a while.
+//!
 //! Of two offers that cross, that of the account whose ID comes first counts:
 //! the other phone answers it and gives up its own. The first one looks at
 //! the peer's only once its own has come to nothing.
@@ -37,6 +43,10 @@ pub struct LinkConfig {
     /// How long an offer is valid: 10 seconds. A phone whose app opens
     /// within that time still finds it.
     pub offer_valid: Duration,
+    /// How long messages wait on a channel for the next receipt of the peer:
+    /// 2 seconds. On a bad line a packet and the next one in its place get
+    /// lost about that fast.
+    pub receipt_within: Duration,
 }
 
 impl Default for LinkConfig {
@@ -47,6 +57,7 @@ impl Default for LinkConfig {
             offer_again: Duration::from_secs(30),
             offer_rarely: Duration::from_secs(8 * 60),
             offer_valid: Duration::from_secs(10),
+            receipt_within: Duration::from_secs(2),
         }
     }
 }
@@ -66,6 +77,10 @@ enum Way {
     },
     Channel {
         number: u64,
+        /// Since when something on it waits for the next receipt.
+        waits: Option<Timestamp>,
+        /// It waited for too long: nobody knows whether the peer is there.
+        silent: bool,
     },
 }
 
@@ -109,7 +124,7 @@ impl Link {
     pub fn number(&self) -> Option<u64> {
         match self.way {
             Way::Nothing => None,
-            Way::Attempt { number, .. } | Way::Channel { number } => Some(number),
+            Way::Attempt { number, .. } | Way::Channel { number, .. } => Some(number),
         }
     }
 
@@ -159,12 +174,46 @@ impl Link {
         if self.patience().is_some_and(|until| until <= now) {
             self.away = true;
         }
+        if self.receipt_due().is_some_and(|until| until <= now)
+            && let Way::Channel { waits, silent, .. } = &mut self.way
+        {
+            (*waits, *silent) = (None, true);
+        }
+    }
+
+    /// Whether something on the channel waits for a receipt of the peer, as of
+    /// `now`.
+    pub fn expects_receipt(&mut self, does: bool, now: Timestamp) {
+        if let Way::Channel { waits, silent, .. } = &mut self.way {
+            *waits = waits.or(Some(now)).filter(|_| does && !*silent);
+        }
+    }
+
+    /// The peer sent a receipt on the channel.
+    pub fn hears(&mut self) {
+        if let Way::Channel { waits, silent, .. } = &mut self.way {
+            (*waits, *silent) = (None, false);
+        }
+    }
+
+    /// Whether the peer sent no receipt on the channel for too long.
+    pub fn is_silent(&self) -> bool {
+        matches!(self.way, Way::Channel { silent: true, .. })
+    }
+
+    /// When the next receipt is overdue.
+    pub fn receipt_due(&self) -> Option<Timestamp> {
+        match self.way {
+            Way::Channel { waits, .. } => Some(waits?.saturating_add(self.config.receipt_within)),
+            _ => None,
+        }
     }
 
     /// The user set the clock ahead by so many milliseconds, or back.
     pub fn clock_was_set(&mut self, by: i64) {
-        if let Way::Attempt { since, .. } = &mut self.way {
-            *since = moved(*since, by);
+        match &mut self.way {
+            Way::Attempt { since, .. } | Way::Channel { waits: Some(since), .. } => *since = moved(*since, by),
+            Way::Channel { waits: None, .. } | Way::Nothing => {}
         }
         self.tried = self.tried.map(|tried| moved(tried, by));
     }
@@ -211,7 +260,8 @@ impl Link {
     /// The channel of the attempt is up.
     pub fn up(&mut self) {
         if let Way::Attempt { number, .. } = self.way {
-            self.way = Way::Channel { number };
+            let (waits, silent) = (None, false);
+            self.way = Way::Channel { number, waits, silent };
             self.away = false;
             self.misses = 0;
         }
@@ -305,6 +355,56 @@ mod tests {
     fn waits(link: &mut Link, now: Timestamp) -> bool {
         link.tick(now);
         link.patience().is_some()
+    }
+
+    /// A link with a channel since the beginning.
+    fn on_channel() -> Link {
+        let mut link = link(true);
+        link.offers(1, at(0));
+        link.up();
+        link
+    }
+
+    #[test]
+    fn a_channel_without_a_receipt_for_two_seconds_is_silent() {
+        let mut link = on_channel();
+        // Nothing waits for one.
+        link.expects_receipt(false, at(10));
+        assert_eq!(link.receipt_due(), None);
+        link.tick(at(20));
+        assert!(!link.is_silent());
+        link.expects_receipt(true, at(20));
+        link.expects_receipt(true, at(21));
+        assert_eq!(link.receipt_due(), Some(at(22)));
+        link.tick(at(21));
+        assert!(!link.is_silent());
+        // Every receipt is a sign that the next one comes.
+        link.hears();
+        link.expects_receipt(true, at(21));
+        link.tick(at(22));
+        assert!(!link.is_silent());
+        // The user sets the clock back in the meantime.
+        link.clock_was_set(-15_000);
+        link.tick(at(7));
+        assert!(!link.is_silent());
+        link.tick(at(8));
+        assert!(link.is_silent());
+        // It has been that long enough for what comes now.
+        link.expects_receipt(true, at(8));
+        assert_eq!(link.receipt_due(), None);
+        assert!(link.is_silent());
+        link.hears();
+        assert!(!link.is_silent());
+        // The next channel begins anew.
+        link.expects_receipt(true, at(9));
+        link.tick(at(11));
+        assert!(link.is_silent());
+        link.over(at(40));
+        link.offers(2, at(40));
+        assert!(!link.is_silent());
+        link.up();
+        assert!(!link.is_silent());
+        assert_eq!(link.receipt_due(), None);
     }
 
     #[test]

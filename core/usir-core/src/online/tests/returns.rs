@@ -81,7 +81,7 @@ impl App {
     }
 
     /// Until it only waits for news.
-    async fn settles(&self, world: &World) {
+    pub(super) async fn settles(&self, world: &World) {
         self.shows(Connection::Connected).await;
         self.has_begun_to_chat().await;
         for _ in 0..5 {
@@ -113,8 +113,7 @@ async fn whoever_comes_back_asks_for_nothing_that_is_not_due() {
         let identity = app.modules().await.identity;
         let asked = app.asks_after(&world, || ()).await;
         assert!(!Arc::ptr_eq(&identity, &app.modules().await.identity));
-        // The direct chats look after their push rule whenever they begin.
-        assert!(asked <= usual + 1, "{asked} and not {usual}");
+        assert!(asked <= usual, "{asked} and not {usual}");
     }
 }
 

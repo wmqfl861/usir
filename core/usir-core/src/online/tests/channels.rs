@@ -12,7 +12,7 @@ use usir_types::error::codes::M_UNKNOWN;
 use usir_types::matrix::{KeyRule, RoomEvent};
 use usir_types::{Archive, ConversationId, ErrorKind, JoinMode, MatrixGateway, MessageId, RoomId, UsirError};
 
-use super::modules::{SECOND, TENTH, in_time, takes};
+use super::modules::{PASSWORD, SECOND, TENTH, in_time, takes};
 use super::standing::suspended;
 use super::*;
 use crate::SystemClock;
@@ -417,6 +417,32 @@ async fn whoever_has_come_meanwhile_reads_what_waited() {
     let ((), wait) = takes(&world, TENTH, alice.has_sent_all(&room)).await;
     assert!(wait < 15 * SECOND, "{wait:?}");
     bob.has(&world, &room, &["one", "two"], 2).await;
+}
+
+/// Bob has no phone any more, and nobody has given the room key of what Alice
+/// writes then to one of his. His next one asks hers for it, and knows who
+/// wrote that, unlike what it reads with the keys from the backup.
+#[tokio::test]
+async fn a_new_phone_gets_the_room_keys_that_the_last_one_missed() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let old = App::set_up_with_password(&world, BOB).await;
+    let room = both_in_a_channel(&world, &alice, &old, JoinMode::Approval).await;
+    alice.writes(&world, &room, "one").await;
+    old.has(&world, &room, &["one"], 1).await;
+    old.account.log_out(false).await.unwrap();
+    alice.writes(&world, &room, "two").await;
+    alice.are_so_far(&world, &room, &[]).await;
+
+    let new = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&new.account, BOB).await.unwrap();
+    new.recover(PASSWORD).await;
+    new.account.complete_takeover().await.unwrap();
+    new.has(&world, &room, &["…"], 0).await;
+    let channels = new.modules().await.channels;
+    channels.fetch_older(&room).await.unwrap();
+    new.has(&world, &room, &["one, HandedOver", "KeyMissing"], 0).await;
+    new.has(&world, &room, &["one, HandedOver", "two"], 0).await;
 }
 
 /// The server was there again before the phone heard that it had not been.

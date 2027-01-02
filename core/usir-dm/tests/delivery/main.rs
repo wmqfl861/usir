@@ -30,6 +30,9 @@
 //!   and receipts only for what came through it. An exception is enough to
 //!   bring a message across, and its receipt back, without a channel. The
 //!   recalls go through the server whatever the sides keep off it;
+//! - the server gets nothing that an open channel takes, unless the phone has
+//!   waited for a receipt there for too long. What came through it has its
+//!   receipt there, also beside a channel;
 //! - while waiting for the user to confirm the peer's new identity nothing
 //!   is sent, not even a receipt, and no channel counts, neither one that
 //!   was up before nor one that comes up meanwhile;
@@ -116,6 +119,7 @@ fn op(restores: bool, epochs: bool) -> impl Strategy<Value = Op> {
         ),
         (1, phone().prop_map(Op::Retention).boxed()),
         (2, phone().prop_map(Op::Retry).boxed()),
+        (4, phone().prop_map(Op::Silence).boxed()),
         (1, (phone(), any::<bool>()).prop_map(|(i, on)| Op::Never(i, on)).boxed()),
         (3, except().boxed()),
         (1, limit().boxed()),
@@ -237,6 +241,7 @@ fn hold_op() -> impl Strategy<Value = Op> {
         (4, phone().prop_map(Op::IdentityConfirm).boxed()),
         (6, phone().prop_map(Op::Retention).boxed()),
         (2, phone().prop_map(Op::Retry).boxed()),
+        (4, phone().prop_map(Op::Silence).boxed()),
         (1, phone().prop_map(Op::Backup).boxed()),
         (
             1,

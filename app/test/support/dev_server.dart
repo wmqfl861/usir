@@ -113,14 +113,44 @@ Future<void> decide(String reportId, {required String outcome}) => _operate(
 /// anybody can join and where nothing is encrypted
 /// (contracts/formats/links.md).
 Future<String> linkOfOthersCommunity(String name) async {
+  final (:link, :write) = await othersCommunity(name);
+  return link;
+}
+
+/// Such a community, in whose channel whoever made it can write. What they
+/// write `after` a while the server keeps until then.
+Future<
+  ({String link, Future<void> Function(String text, {Duration after}) write})
+>
+othersCommunity(String name) async {
   final ask = await _somebodyNew();
   final made = await ask('POST', '/_usir/client/v1/communities', {
     'v': 1,
     'name': name,
     'join_mode': 'open',
   });
-  return 'https://${UsirConstants.websiteDomain}/c#$devServer/'
-      '${made['space_id']}';
+  final space = made['space_id']! as String;
+  final inside = await ask(
+    'GET',
+    '/_matrix/client/v1/rooms/${Uri.encodeComponent(space)}/hierarchy',
+  );
+  final channel = [
+    for (final room in inside['rooms']! as List<Object?>)
+      (room! as Map<String, Object?>)['room_id']! as String,
+  ].firstWhere((room) => room != space);
+
+  var written = 0;
+  Future<void> write(String text, {Duration after = Duration.zero}) => ask(
+    'PUT',
+    '/_matrix/client/v3/rooms/${Uri.encodeComponent(channel)}'
+        '/send/m.room.message/${written++}'
+        '${after == Duration.zero ? '' : '?org.matrix.msc4140.delay=${after.inMilliseconds}'}',
+    {'msgtype': 'm.text', 'body': text},
+  );
+  return (
+    link: 'https://${UsirConstants.websiteDomain}/c#$devServer/$space',
+    write: write,
+  );
 }
 
 /// Somebody new comes into the community [communityId], which anybody can join

@@ -70,6 +70,10 @@ paths:
     owner: wp3
     consumers: [wp6, wp8, wp9]
     note: 频道里撤回和删除的通知，WP3 的 usir_core::channels 写，也只由它读；别的包知道它不是消息就行
+  - pattern: contracts/events/community/org.usir.community.key_request.schema.json
+    owner: wp3
+    consumers: [wp4, wp6]
+    note: 新手机向写消息的人要频道的房间密钥，WP3 的 usir-matrix 发，也只由它收；别的包听不到
   - pattern: contracts/events/dm/
     owner: wp5
     consumers: [wp1, wp3, wp8]
@@ -608,6 +612,9 @@ paths:
   - pattern: app/test/scenarios/reports.dart
     owner: wp8
     note: 向运营者举报私聊和社群的场景，对着 Mock 核心和真实的核心库都跑；后台那一侧由 tests/e2e/wp10/app_report.py 查
+  - pattern: app/integration_test/away_test.dart
+    owner: wp9
+    note: 离开 App 的时候有人写了消息，回来马上看得到，手机换了网络也是；由 tests/e2e/wp9/ios_server.sh 在 iOS 模拟器上跑
   - pattern: app/integration_test/https_test.dart
     owner: wp9
     note: 模拟器上经核心库连 HTTPS 服务器；这个目录里没有另列的测试归 app/

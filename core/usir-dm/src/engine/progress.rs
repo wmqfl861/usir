@@ -58,7 +58,10 @@ pub enum Progress {
     /// the peer, the account is suspended, the relays do not take a file that
     /// large and it may not go through the server, or the server refuses the
     /// message or its file. When it is the server, [`Engine::send_now`] tries
-    /// again.
+    /// again. Or the phone is full ([`STORAGE_FULL`]), and it goes by itself
+    /// once there is space.
+    ///
+    /// [`STORAGE_FULL`]: usir_types::archive::codes::STORAGE_FULL
     Failed(UsirError),
 }
 

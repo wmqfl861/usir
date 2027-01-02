@@ -36,9 +36,23 @@
 //! few that failed for another reason than want of space, the next one goes
 //! without all this, as the SDK does it by itself ([`NotOpened`]).
 //!
+//! The SDK stores the rooms after the messages, and how far the syncs have
+//! come with them. From then on it does not ask for the same again, and
+//! whatever it fails with takes all that the sync brought along. There is one
+//! thing left that it stores: the names that it gives to rooms by their
+//! members. It works those out anew when something changes, and nobody here
+//! reads them, so it does no harm when they are not stored
+//! ([`store_rooms`]).
+//!
+//! Before all that the sync may still be given up ([`crate::http::Waiting`]).
+//! The SDK has all of the answer by the time it first goes to the crypto store
+//! for it, and has changed nothing yet: it notes there whose devices have
+//! changed, and that before it opens the first message.
+//!
 //! To be checked with every upgrade of the SDK, which the tests in
 //! `tests/verifying/storing.rs` do: that the task which asks for a sync takes
-//! it in itself, what the SDK stores last, and when it forgets the sessions.
+//! it in itself, what the SDK stores first and last, and when it forgets the
+//! sessions.
 
 use std::cell::RefCell;
 use std::error::Error;
@@ -52,16 +66,18 @@ use matrix_sdk_base::crypto::olm::Session;
 use matrix_sdk_base::crypto::store::CryptoStoreError;
 use matrix_sdk_base::crypto::store::types::Changes;
 use matrix_sdk_base::crypto::{OlmError, OlmMachine};
+use matrix_sdk_base::{StateChanges, StoreError};
 use usir_types::archive::codes::STORAGE_FULL;
 use usir_types::{ErrorKind, UsirError};
 
 use crate::error::passes;
+use crate::http::{Stage, Waiting};
 
 /// How often in a row the crypto store may fail while the SDK opens what
 /// comes, before the SDK leaves out what it cannot open.
 const TRIES: u32 = 4;
 
-/// How much space a sync may need. The log of each of the four databases that
+/// How much space a sync may need. The log of each of the three databases that
 /// it ends up in grows to 4 MB before the database takes it over, and the
 /// databases grow themselves. The app's own big files leave twice as much.
 const SPACE_FOR_A_SYNC: u64 = 32 * 1024 * 1024;
@@ -144,12 +160,16 @@ impl NotOpened {
 
 /// How far a task is with what a sync brings.
 enum Progress {
-    /// It has not come yet, or all of it is stored.
+    /// It has not come yet, or all the messages are stored.
     Elsewhere,
+    /// The SDK takes the messages in by itself.
+    Alone,
     /// The SDK opens the messages. These sessions begin with some of them.
     Opening(Vec<Session>),
     /// The store has failed.
     Failed(Failure),
+    /// The rooms are stored as well. The SDK does not ask for it again.
+    Over,
 }
 
 /// What the store has failed with first. The SDK gets it for every call after
@@ -175,37 +195,69 @@ impl From<Failure> for CryptoStoreError {
     }
 }
 
+/// A sync that a task asks for.
+struct Sync {
+    progress: RefCell<Progress>,
+    /// Whoever wants to give it up asks here.
+    waiting: Arc<Waiting>,
+}
+
 tokio::task_local! {
-    /// How far this task is with the sync that it asks for.
-    static PROGRESS: RefCell<Progress>;
+    /// The one that this task asks for.
+    static SYNC: Sync;
 
     /// This task only wants the SDK to forget its sessions.
     static FORGETTING: ();
 }
 
-/// Runs `sync`, in which the SDK asks for a sync and takes it in.
-pub(crate) async fn as_a_whole<F: Future>(sync: F) -> F::Output {
-    PROGRESS.scope(RefCell::new(Progress::Elsewhere), sync).await
+/// Runs `sync`, in which the SDK asks for a sync and takes it in, and tells
+/// `waiting` when it begins with that. `as_a_whole`: it had better fail than
+/// lose a message.
+pub(crate) async fn take_in<F: Future>(waiting: Arc<Waiting>, sync: F, as_a_whole: bool) -> F::Output {
+    let begins = if as_a_whole {
+        Progress::Elsewhere
+    } else {
+        Progress::Alone
+    };
+    let progress = RefCell::new(begins);
+    SYNC.scope(Sync { progress, waiting }, sync).await
 }
 
 /// Does `change` when this task asks for a sync.
 fn in_a_sync<T>(change: impl FnOnce(&mut Progress) -> T) -> Option<T> {
-    PROGRESS.try_with(|progress| change(&mut progress.borrow_mut())).ok()
+    SYNC.try_with(|sync| change(&mut sync.progress.borrow_mut())).ok()
 }
 
 /// The server answers a request of this task: the sync, or another one.
-pub(crate) fn answer_comes(is_sync: bool) {
-    in_a_sync(|progress| match progress {
-        Progress::Elsewhere if is_sync => *progress = Progress::Opening(Vec::new()),
-        // There was nothing new, and the SDK has gone on.
-        Progress::Opening(sessions) if !is_sync && sessions.is_empty() => *progress = Progress::Elsewhere,
-        _ => {}
+/// Returns whether the SDK comes here with what the answer brings, before it
+/// changes anything.
+pub(crate) fn answer_comes(is_sync: bool) -> bool {
+    let is_opening = in_a_sync(|progress| {
+        match progress {
+            Progress::Elsewhere if is_sync => *progress = Progress::Opening(Vec::new()),
+            // There was nothing new, and the SDK has gone on.
+            Progress::Opening(sessions) if !is_sync && sessions.is_empty() => *progress = Progress::Elsewhere,
+            _ => {}
+        }
+        matches!(progress, Progress::Opening(_))
+    });
+    is_opening.unwrap_or(false)
+}
+
+/// The SDK goes to the crypto store. After the answer to a sync that is the
+/// first thing it does with it.
+fn takes_in() {
+    let _ = SYNC.try_with(|sync| {
+        if matches!(*sync.progress.borrow(), Progress::Opening(_)) {
+            sync.waiting.is_at(Stage::TakenIn);
+        }
     });
 }
 
 /// Runs `call`, something that the SDK wants of the crypto store. After a
 /// failure while it opens the messages of a sync, it fails like that one.
 pub(crate) async fn step<T>(call: impl Future<Output = Result<T>>) -> Result<T> {
+    takes_in();
     let before = in_a_sync(|progress| match progress {
         Progress::Failed(failure) => Some(failure.clone()),
         _ => None,
@@ -251,6 +303,23 @@ where
     Ok(())
 }
 
+/// Stores `changes` for the SDK in the state store with `save`.
+pub(crate) async fn store_rooms(
+    changes: &StateChanges,
+    save: impl Future<Output = std::result::Result<(), StoreError>>,
+) -> std::result::Result<(), StoreError> {
+    let saved = save.await;
+    if in_a_sync(|progress| matches!(progress, Progress::Over)) == Some(true) {
+        // The names of the rooms.
+        return Ok(());
+    }
+    // How far the syncs have come.
+    if saved.is_ok() && changes.sync_token.is_some() {
+        in_a_sync(|progress| *progress = Progress::Over);
+    }
+    saved
+}
+
 /// Has the SDK read the Olm sessions from the store again.
 ///
 /// It forgets them when it stores the device that it runs on, whose keys each
@@ -267,6 +336,8 @@ pub(crate) async fn forget_sessions(machine: &OlmMachine) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use matrix_sdk::ruma::{device_id, user_id};
     use matrix_sdk_base::crypto::olm::Account;
     use matrix_sdk_base::crypto::vodozemac::olm::{Account as Theirs, SessionConfig};
@@ -311,26 +382,40 @@ mod tests {
                 next_batch_token: Some("s1".to_owned()),
                 ..begins()
             };
-            as_a_whole(async {
+            let sync = async {
                 store(begins()).await;
                 answer_comes(true);
                 store(begins()).await;
                 store(begins()).await;
                 store(ends()).await;
                 store(begins()).await;
-            })
-            .await;
+            };
+            take_in(Arc::default(), sync, true).await;
             assert_eq!(stored.take(), [1, 0, 0, 3, 1]);
 
-            as_a_whole(async {
+            let sync = async {
                 answer_comes(false);
                 store(begins()).await;
                 answer_comes(true);
                 answer_comes(false);
                 store(begins()).await;
-            })
-            .await;
+            };
+            take_in(Arc::default(), sync, true).await;
             assert_eq!(stored.take(), [1, 1]);
+        });
+    }
+
+    /// Until the SDK comes here for its answer a sync may still be given up.
+    /// When it is left to itself it does not say that it has come so far.
+    #[test]
+    fn who_is_left_alone_does_not_say_how_far_it_is() {
+        usir_testkit::block_on(async {
+            for as_a_whole in [true, false] {
+                let says_so = take_in(Arc::default(), async { answer_comes(true) }, as_a_whole);
+                assert_eq!(says_so.await, as_a_whole);
+            }
+            // Nobody asks for a sync here.
+            assert!(!answer_comes(true));
         });
     }
 
@@ -342,18 +427,49 @@ mod tests {
         usir_testkit::block_on(async {
             let full = || rusqlite::Error::SqliteFailure(SqliteError::new(SQLITE_FULL), None);
             let call = || step(async { Err::<(), _>(CryptoStoreError::backend(full())) });
-            let sync = as_a_whole(async {
+            let sync = async {
                 call().await.unwrap_err();
                 answer_comes(true);
                 call().await.unwrap_err();
                 store(begins(), async |_| panic!("it is over")).await
-            });
-            let failure = OlmError::Store(sync.await.unwrap_err());
+            };
+            let failure = OlmError::Store(take_in(Arc::default(), sync, true).await.unwrap_err());
             let mut before = NotOpened::default();
             for _ in 0..=TRIES {
                 before.add(&failure);
             }
             assert!(before.may_fail());
+        });
+    }
+
+    /// Once the SDK has noted how far the syncs have come, a failure would
+    /// only lose what this one brought.
+    #[test]
+    fn nothing_fails_after_the_rooms_are_stored() {
+        usir_testkit::block_on(async {
+            let save = async |token: Option<&str>, is_full: bool| {
+                let changes = StateChanges {
+                    sync_token: token.map(str::to_owned),
+                    ..StateChanges::default()
+                };
+                let full = || StoreError::backend(io::Error::from(io::ErrorKind::StorageFull));
+                let saved = store_rooms(&changes, async { if is_full { Err(full()) } else { Ok(()) } });
+                saved.await.is_ok()
+            };
+            for as_a_whole in [true, false] {
+                let sync = async {
+                    assert!(!save(None, true).await);
+                    assert!(!save(Some("s1"), true).await);
+                    assert!(save(None, false).await);
+                    assert!(!save(Some("s1"), true).await);
+                    assert!(save(Some("s1"), false).await);
+                    assert!(save(None, true).await);
+                };
+                take_in(Arc::default(), sync, as_a_whole).await;
+            }
+            // Nobody asks for a sync here.
+            assert!(save(Some("s1"), false).await);
+            assert!(!save(None, true).await);
         });
     }
 }

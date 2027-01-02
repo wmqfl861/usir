@@ -566,15 +566,16 @@ jobs:
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
-      # As above each release has its turn, and until there is one it is version 19, which may
-      # give way to a later one: afterwards the newest app and the newest server have to get on
-      # with every release. The script empties the environment and prints its logs itself.
+      # As above each release has its turn, and until there is one it is version 26, which may
+      # give way to a later one when the walk comes to something that version cannot do yet:
+      # afterwards the newest app and the newest server have to get on with every release. The
+      # script empties the environment and prints its logs itself.
       - name: a server that is behind (WP0)
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         timeout-minutes: 25
         run: |
           mapfile -t older < <(git ls-remote --refs --tags origin 'server-v*' | cut -f1)
-          [ ${#older[@]} -gt 0 ] || older=(28ac7a08be3ee4e33d0cfcc237b1ad0f28d69c27)
+          [ ${#older[@]} -gt 0 ] || older=(55a21ae45580096611c686b2e3a67c0efae285a9)
           commit=${older[GITHUB_RUN_NUMBER / 2 % ${#older[@]}]}
           git fetch --quiet --depth 1 origin "$commit"
           tests/e2e/wp0/older_server.sh "$commit" "hs$((1 + GITHUB_RUN_NUMBER % 2))"

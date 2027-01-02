@@ -3,6 +3,7 @@
 //! [`MatrixClient`]: one device on a Matrix homeserver, built on matrix-sdk.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -10,7 +11,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::channel::mpsc;
-use futures::future::BoxFuture;
+use futures::future::{self, BoxFuture};
 use futures::lock::Mutex as AsyncMutex;
 use futures::stream::BoxStream;
 use matrix_sdk::authentication::matrix::MatrixSession;
@@ -48,7 +49,7 @@ use matrix_sdk::ruma::{
 use matrix_sdk::sync::SyncResponse;
 use matrix_sdk::{
     Client, EncryptionState, HttpError, Room, RoomState, SessionMeta, SessionTokens, SqliteCryptoStore,
-    SqliteEventCacheStore, SqliteMediaStore, SqliteStateStore, SqliteStoreConfig,
+    SqliteMediaStore, SqliteStateStore, SqliteStoreConfig,
 };
 use matrix_sdk_base::cross_process_lock::CrossProcessLockConfig;
 use matrix_sdk_base::crypto::olm::SenderDataType;
@@ -83,12 +84,16 @@ use usir_types::{
 
 use crate::convert::{self, Senders};
 use crate::error::{http_error, join_error, never_connected, not_sent, sdk, stores_error};
+use crate::given_keys::{self, GivenKeys};
 use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Attempt, Waiting};
 use crate::key_rooms::KeyRooms;
-use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for};
+use crate::key_rules::{
+    KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for, went_to,
+};
 use crate::lists::{Lists, Told, Who, is_brought};
+use crate::missing_keys::{self, Ask, MissingKeys, Request, Requests};
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery, store_error};
 use crate::request::{address, unreadable};
@@ -231,6 +236,10 @@ pub struct MatrixClient {
     handed_out: Arc<HandedOut>,
     arrivals: Arc<Arrivals>,
     key_rooms: Arc<KeyRooms>,
+    /// The room keys that this device lacks, and those that others ask it
+    /// for.
+    missing_keys: MissingKeys,
+    key_requests: Requests,
     history: Arc<History>,
     /// One history invite at a time, each with its own cutoff. A restore
     /// from the key backup holds it around each room's download: the SDK
@@ -245,7 +254,7 @@ pub struct MatrixClient {
     /// Held during a sync: one at a time.
     last_sync: AsyncMutex<LastSync>,
     /// Up to where the syncs are taken.
-    syncs: Syncs,
+    syncs: Arc<Syncs>,
     subscribers: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
     /// The key rule alerts reported so far, each reported once.
     alerted: Mutex<HashSet<KeyRuleAlert>>,
@@ -340,6 +349,7 @@ impl MatrixClient {
         // that it is given (hidden from its documentation, so to be checked
         // with every upgrade).
         let syncs = Syncs::resume(stores.crypto.as_ref(), stores.state.as_ref()).await?;
+        let syncs = Arc::new(syncs);
         let mut base = BaseClient::new(stores.config, ThreadingSupport::Disabled, DmRoomDefinition::MatrixSpec);
         base.room_key_recipient_strategy = config.key_recipients.strategy();
         let held = Arc::<HeldIdentities>::default();
@@ -355,6 +365,9 @@ impl MatrixClient {
             // through the SDK's invite, `invite` sends the bare request; a
             // device that joins after an invite takes the inviter's bundle.
             .with_enable_share_history_on_invite(true)
+            // It would keep a second copy of every message, and a sync whose
+            // copy it cannot store would be lost.
+            .with_event_cache(false)
             // Failures come back at once; the caller retries with its own
             // clock (MatrixGateway).
             .request_config(RequestConfig::new().disable_retry().timeout(REQUEST_TIMEOUT))
@@ -373,6 +386,7 @@ impl MatrixClient {
             state: verification::State::default(),
         };
         let lists = Lists::new(Arc::clone(&stores.state), stores.told, config.clock.clone());
+        syncs.follow(&client, &stores.crypto);
         Ok(Self {
             client,
             base,
@@ -382,6 +396,8 @@ impl MatrixClient {
             handed_out: stores.handed_out,
             arrivals: stores.arrivals,
             key_rooms: stores.key_rooms,
+            missing_keys: MissingKeys::default(),
+            key_requests: Requests::default(),
             history,
             history_lock: AsyncMutex::new(()),
             rule_lock: AsyncMutex::new(()),
@@ -678,6 +694,180 @@ impl MatrixClient {
         Ok(())
     }
 
+    /// Notes the room keys that these messages need and this device lacks.
+    async fn note_missing_keys(&self, timelines: &[Timeline<'_>]) -> Result<()> {
+        let noted = self
+            .missing_keys
+            .note(self.crypto_store.as_ref(), timelines, self.now());
+        noted.await.map_err(|e| stores_error("note the missing room keys", &e))
+    }
+
+    /// Gives others the room keys of channels that they ask for, and asks for
+    /// those that this device lacks ([`crate::missing_keys`]). What fails is
+    /// done beside a later sync.
+    async fn exchange_room_keys(&self) {
+        while let Some(request) = self.key_requests.next().filter(|_| !self.pause.is_paused()) {
+            if self.give_once_more(&request).await.is_err() {
+                self.key_requests.failed();
+                return;
+            }
+            self.key_requests.done();
+        }
+        let _ = self.ask_for_missing_keys().await;
+    }
+
+    /// Gives the device that sent `request` those of the room keys that were
+    /// for its account, with the identity that vouches for the device.
+    async fn give_once_more(&self, request: &Request) -> Result<()> {
+        let Request {
+            user,
+            device,
+            room,
+            sessions,
+        } = request;
+        let store = self.crypto_store.as_ref();
+        let readers = self.rules.readers(room, self.state_store.as_ref()).await;
+        let readers = readers.map_err(|e| stores_error("read who is in a channel", &e))?;
+        let identity = stored_identity(store, user).await?;
+        let master_key = identity.as_ref().and_then(master_key_of);
+        let Some(master_key) = master_key.filter(|_| readers.contains(user)) else {
+            return Ok(());
+        };
+        let current = store.get_outbound_group_session(room).await;
+        let current = current.map_err(|e| stores_error("read the current room key", &e))?;
+        let current = current.filter(|current| !current.invalidated());
+        for session in sessions {
+            if !self.key_requests.may_give(request, session) {
+                continue;
+            }
+            let key = given_keys::once_more(store, room, session, user, &master_key).await;
+            let Some(key) = key.map_err(|e| stores_error("read whom a room key was for", &e))? else {
+                continue;
+            };
+            // Nothing new is written with it, unless the SDK gave it to this
+            // device as well: it does not know of the others that have it, and
+            // would go on with it once those are gone.
+            let current = current.as_ref().filter(|current| current.session_id() == session);
+            if let Some(current) = current
+                && !went_to(&current.pickle().await, user, device)
+                && let Some(channel) = self.client.get_room(room)
+            {
+                let ended = channel.discard_room_key().await;
+                ended.map_err(|e| sdk("end the use of a room key", e))?;
+            }
+            let target = DeviceTarget {
+                user_id: UserId::new(user.as_str()),
+                device_id: device.clone(),
+            };
+            self.send_to_all(given_keys::ROOM_KEY, &[target], &master_key, key)
+                .await?;
+            self.key_requests.note_given(request, session);
+        }
+        Ok(())
+    }
+
+    /// Asks those who wrote what this device cannot read for the room keys.
+    async fn ask_for_missing_keys(&self) -> Result<()> {
+        let (own_user, store) = (self.own_user()?, self.crypto_store.as_ref());
+        let asks = self.missing_keys.due(store, self.now()).await;
+        let asks = asks.map_err(|e| stores_error("read the missing room keys", &e))?;
+        // Until the identity of the account vouches for this device, nobody
+        // gives it any.
+        if asks.is_empty() || self.pause.is_paused() || !self.is_vouched_for(&own_user).await? {
+            return Ok(());
+        }
+        for ask in asks {
+            let is_channel = match self.rules.rule(&ask.room) {
+                Some(rule) => matches!(rule, KeyRule::Community { .. }),
+                // Nobody has said yet what it is.
+                None => continue,
+            };
+            let asked = match ask.sender != own_user && is_channel && !self.is_from_before(&ask, &own_user).await? {
+                true => {
+                    self.ask_for(&ask).await?;
+                    self.missing_keys.note_asked(store, &ask, self.now()).await
+                }
+                false => self.missing_keys.forget(store, &ask).await,
+            };
+            asked.map_err(|e| stores_error("note what this device asked for", &e))?;
+        }
+        Ok(())
+    }
+
+    /// Whether all that `ask` is about was written before the account came into
+    /// the room, as far as its server says: nobody gave it the keys.
+    async fn is_from_before(&self, ask: &Ask, own_user: &OwnedUserId) -> Result<bool> {
+        let member = self
+            .state_store
+            .get_state_event(&ask.room, StateEventType::RoomMember, own_user.as_str());
+        let member = member
+            .await
+            .map_err(|e| stores_error("read the own member event", &e))?;
+        let came_in = member.and_then(|member| {
+            let RawAnySyncOrStrippedState::Sync(member) = member else {
+                return None;
+            };
+            missing_keys::came_in(&member.deserialize_as_unchecked().ok()?)
+        });
+        Ok(came_in.is_some_and(|came_in| ask.written_at < came_in))
+    }
+
+    /// Asks the devices of whoever wrote it for what is in `ask`. Nobody is
+    /// left to ask when the identity of that account vouches for none.
+    async fn ask_for(&self, ask: &Ask) -> Result<()> {
+        let store = self.crypto_store.as_ref();
+        let mut identity = stored_identity(store, &ask.sender).await?;
+        if identity.is_none() {
+            self.fetch_identity(&ask.sender).await?;
+            identity = stored_identity(store, &ask.sender).await?;
+        }
+        let Some(identity) = identity else {
+            return Ok(());
+        };
+        let devices = store.get_user_devices(&ask.sender).await;
+        let devices = devices.map_err(|e| stores_error("read devices", &e))?;
+        let vouched_for = devices
+            .values()
+            .filter(|device| signer(Some(&identity), device).is_some());
+        let targets: Vec<DeviceTarget> = vouched_for
+            .map(|device| DeviceTarget {
+                user_id: UserId::new(ask.sender.as_str()),
+                device_id: DeviceId::new(device.device_id().as_str()),
+            })
+            .collect();
+        match master_key_of(&identity).filter(|_| !targets.is_empty()) {
+            Some(master_key) => {
+                self.send_to_all(missing_keys::REQUEST, &targets, &master_key, ask.content())
+                    .await
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Sends this to all the devices, or fails.
+    async fn send_to_all(
+        &self,
+        event_type: &str,
+        targets: &[DeviceTarget],
+        signed_by: &MasterKey,
+        content: Value,
+    ) -> Result<()> {
+        let report = self.send_to_device(event_type, targets, signed_by, content).await?;
+        match report.failed.is_empty() {
+            true => Ok(()),
+            false => Err(UsirError::network("some devices did not get a message")),
+        }
+    }
+
+    /// Whether the identity of the account vouches for this device.
+    async fn is_vouched_for(&self, own_user: &OwnedUserId) -> Result<bool> {
+        let store = self.crypto_store.as_ref();
+        let identity = stored_identity(store, own_user).await?;
+        let device = store.get_own_device().await;
+        let device = device.map_err(|e| stores_error("read the own device", &e))?;
+        Ok(signer(identity.as_ref(), &device).is_some())
+    }
+
     /// The token the next sync starts from, as the SDK stored it; `None`
     /// before the first sync.
     async fn sync_token(&self) -> Result<Option<String>> {
@@ -724,7 +914,13 @@ impl MatrixClient {
                 let limit = self.timeline_limit;
                 let limit = if *has_failed { limit.min(FEW_EVENTS) } else { limit };
                 let compares = room_list.is_due(self.now());
-                let answer = self.ask(attempt, timeout, compares, limit, not_opened).await;
+                let answer = self.ask(attempt, timeout, compares, limit, not_opened);
+                // First what is new: it may be all that the network is good
+                // for.
+                let answer = match *has_begun {
+                    true => beside(answer, self.exchange_room_keys()).await,
+                    false => answer.await,
+                };
                 // One that was given up says nothing about the network.
                 if answer.as_ref().err().is_none_or(|e| e.code != codes::CANCELLED) {
                     *has_failed = answer.is_err();
@@ -771,10 +967,12 @@ impl MatrixClient {
             self.syncs.lost_one();
         }
         let as_a_whole = before.may_fail();
+        // An earlier one that did not come to its end.
+        let opened = self.syncs.opened();
         let answered = attempt.run(async {
             self.verifier.send_what_waits().await;
             let unlisted = if compares { self.unlisted_rooms().await } else { None };
-            let has_news = unlisted.as_ref().is_some_and(|rooms| !rooms.is_empty()) || self.syncs.has_waiting();
+            let has_news = unlisted.as_ref().is_some_and(|rooms| !rooms.is_empty()) || self.syncs.has_some();
             let (timeout, limit) = match since {
                 // The server does not wait before it answers a first sync,
                 // and the SDK does for as long as is said here.
@@ -786,13 +984,9 @@ impl MatrixClient {
                 // Without a word about it this would say that the user is there.
                 let settings = SyncSettings::default().set_presence(PresenceState::Offline);
                 let settings = settings.timeout(timeout).filter(what_syncs_bring(limit));
-                let sync = self.client.sync_once(settings);
                 // Its type is too deep for the compiler.
-                if as_a_whole {
-                    Box::pin(taking_in::as_a_whole(sync))
-                } else {
-                    Box::pin(sync)
-                }
+                let sync = self.client.sync_once(settings);
+                Box::pin(taking_in::take_in(Arc::clone(&self.waiting), sync, as_a_whole))
             };
             // A list that has come, or comes meanwhile, is news as well.
             let response = match self.waiting.run_until(self.lists.news(), sync(timeout)).await {
@@ -816,11 +1010,22 @@ impl MatrixClient {
             }
             Err(_) => {}
         }
+        let mut response = response.map_err(|e| sdk("sync", e))?;
+        response.to_device.splice(0..0, opened);
         Ok(Answer {
-            response: response.map_err(|e| sdk("sync", e))?,
+            response,
             since,
             unlisted,
         })
+    }
+
+    /// Gives up the sync that waits, and what belongs to it; `with_a_part`:
+    /// also when a part of the answer is there ([`crate::http::Waiting`]).
+    fn give_up_sync(&self, with_a_part: bool) {
+        self.waiting.give_up(with_a_part);
+        self.lists.give_up();
+        // The phone may have another network now, or was away.
+        self.files.leave();
     }
 
     /// Has the SDK go on from the Olm sessions as they are stored
@@ -848,6 +1053,7 @@ impl MatrixClient {
             .map(|(room, timeline)| (&**room, &*timeline.events))
             .collect();
         self.note_sessions_used(&timelines).await?;
+        self.note_missing_keys(&timelines).await?;
         self.note_gaps(response, since.clone()).await?;
         let senders = Senders::of(self.crypto_store.as_ref(), &timelines, &response.to_device).await?;
         let before = self.syncs.last();
@@ -859,6 +1065,10 @@ impl MatrixClient {
         self.renew_room_keys(&items).await;
         items.retain(|item| match item {
             SyncItem::Timeline(event) | SyncItem::State(event) => self.shows(event, own_user),
+            SyncItem::ToDevice(message) if message.event_type == missing_keys::REQUEST => {
+                self.key_requests.add(message);
+                false
+            }
             _ => true,
         });
 
@@ -1539,19 +1749,19 @@ struct Stores {
     told: Arc<Told>,
 }
 
-/// The SDK's four SQLite stores in `dir`, encrypted with `key`; the state
-/// store and the crypto store are wrapped for the key rules and the pause of
-/// a key rotation.
+/// The SDK's SQLite stores in `dir`, encrypted with `key`, all but its copy of
+/// the messages; the state store and the crypto store are wrapped for the key
+/// rules and the pause of a key rotation.
 async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Result<Stores> {
     let config = SqliteStoreConfig::new(dir).key(Some(key));
-    let (state, crypto, event_cache, media) = futures::try_join!(
+    let (state, crypto, media) = futures::try_join!(
         SqliteStateStore::open_with_config(&config),
         SqliteCryptoStore::open_with_config(&config),
-        SqliteEventCacheStore::open_with_config(&config),
         SqliteMediaStore::open_with_config(&config),
     )
     .map_err(|e| stores_error("open the matrix stores", &e))?;
     store_version::note(dir);
+    crate::mend::remove_copies(dir);
     let state = state.into_state_store();
     let crypto = crypto.into_crypto_store();
     let pause = Arc::new(RotationPause::load(crypto.as_ref()).await?);
@@ -1578,8 +1788,8 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
             secret_requests: Arc::clone(&secret_requests),
             arrivals: Arc::clone(&arrivals),
             key_rooms: Arc::clone(&key_rooms),
+            given_keys: GivenKeys::default(),
         })
-        .event_cache_store(event_cache)
         .media_store(media);
     Ok(Stores {
         config,
@@ -1751,10 +1961,11 @@ impl MatrixGateway for MatrixClient {
     }
 
     fn interrupt_sync(&self) {
-        self.waiting.give_up();
-        self.lists.give_up();
-        // The phone may have another network now, or was away.
-        self.files.leave();
+        self.give_up_sync(false);
+    }
+
+    fn break_off_sync(&self) {
+        self.give_up_sync(true);
     }
 
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
@@ -2112,6 +2323,7 @@ impl MatrixGateway for MatrixClient {
             })?;
         let timeline = [(sdk_room.room_id(), page.chunk.as_slice())];
         self.note_sessions_used(&timeline).await?;
+        self.note_missing_keys(&timeline).await?;
         let senders = Senders::of(self.crypto_store.as_ref(), &timeline, &[]).await?;
         let room_id = sdk_room.room_id().to_owned();
         let is_known = |event: &TimelineEvent| known.iter().any(|known| event.event_id() == Some(known));
@@ -2997,8 +3209,22 @@ impl PushRules for MatrixClient {
     }
 }
 
+/// The answer of `wanted`, while `other` goes on beside it for as long as that
+/// takes.
+async fn beside<T>(wanted: impl Future<Output = T>, other: impl Future<Output = ()>) -> T {
+    let other = async {
+        other.await;
+        future::pending::<Infallible>().await
+    };
+    tokio::select! {
+        biased;
+        answer = wanted => answer,
+        never = other => match never {},
+    }
+}
+
 /// The Megolm session and message index of the encrypted event `json`.
-fn megolm_position(json: &Value) -> Result<(String, u32)> {
+pub(crate) fn megolm_position(json: &Value) -> Result<(String, u32)> {
     let content = &json["content"];
     let megolm = json["type"] == "m.room.encrypted" && content["algorithm"] == "m.megolm.v1.aes-sha2";
     let (true, Some(session_id), Some(ciphertext)) =

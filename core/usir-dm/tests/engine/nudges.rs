@@ -379,40 +379,72 @@ fn a_nudge_goes_while_the_disk_is_full() {
 fn the_server_wakes_the_phone_for_nudges_while_the_user_wants_it() {
     let mut world = World::new();
     let mut bob = world.phone("bob");
+    world.sync(&bob);
     assert!(wakes(&world, &bob), "until the user says otherwise");
     let calls = [Call::ReadPushRule, Call::WritePushRule];
     assert_eq!(bob.network.take_push_rule_calls(), calls);
-
-    world.set_default(&bob, ACCEPT_NUDGES, false);
-    assert!(!wakes(&world, &bob));
-    assert_eq!(bob.network.take_push_rule_calls(), [Call::RemovePushRule]);
-    world.restart(&mut bob);
-    assert!(!wakes(&world, &bob));
-    world.set_default(&bob, ACCEPT_NUDGES, true);
-    assert!(wakes(&world, &bob));
-    bob.network.take_push_rule_calls();
+    for (wanted, calls) in [(false, &[Call::RemovePushRule][..]), (true, &calls)] {
+        world.set_default(&bob, ACCEPT_NUDGES, wanted);
+        assert_eq!(wakes(&world, &bob), wanted);
+        assert_eq!(bob.network.take_push_rule_calls(), calls);
+        // The syncs say how it is, so that nobody has to ask for it whenever
+        // the app opens.
+        world.sync(&bob);
+        world.restart(&mut bob);
+        world.sync(&bob);
+        assert_eq!(wakes(&world, &bob), wanted);
+        assert_eq!(bob.network.take_push_rule_calls(), []);
+    }
     // Other settings have nothing to do with it.
     world.set_default(&bob, NEVER_SERVER, true);
     assert_eq!(bob.network.take_push_rule_calls(), []);
+}
 
-    // Whatever another phone or another app of the account did since.
+/// Another phone, another app of the account or a backup can leave the rule
+/// otherwise than the user wants it here.
+#[test]
+fn the_first_sync_shows_what_others_did_to_the_rule() {
+    let mut world = World::new();
+    let mut bob = world.phone("bob");
+    world.sync_all(&[&bob]);
+    let rule = expected_rule();
+    let switch_off = |world: &World, bob: &Phone| {
+        assert!(world.server.switch_push_rule_off(&bob.user, rule.kind, &rule.id));
+        assert!(!wakes(world, bob));
+    };
+    switch_off(&world, &bob);
     world.restart(&mut bob);
-    assert_eq!(bob.network.take_push_rule_calls(), [Call::ReadPushRule]);
-    let mut rule = expected_rule();
-    assert!(world.server.switch_push_rule_off(&bob.user, rule.kind, &rule.id));
-    world.restart(&mut bob);
+    assert!(!wakes(&world, &bob), "what the phone has of the last sync is old");
+    world.sync(&bob);
     assert!(wakes(&world, &bob));
-    rule.conditions.pop();
-    let network = bob.network.clone();
+
+    let (network, mut other) = (bob.network.clone(), rule.clone());
+    other.conditions.pop();
+    world.call(async move { network.set_push_rule(&other).await }).unwrap();
+    world.restart(&mut bob);
+    world.sync(&bob);
+    assert!(wakes(&world, &bob));
+
+    // Two apps that want it otherwise do not write it in turns.
+    world.sync_all(&[&bob]);
+    bob.network.take_push_rule_calls();
+    switch_off(&world, &bob);
+    world.sync_all(&[&bob]);
+    assert_eq!(bob.network.take_push_rule_calls(), []);
+
+    world.restart(&mut bob);
+    world.set_default(&bob, ACCEPT_NUDGES, false);
+    let (network, rule) = (bob.network.clone(), rule.clone());
     world.call(async move { network.set_push_rule(&rule).await }).unwrap();
-    world.restart(&mut bob);
-    assert!(wakes(&world, &bob));
+    world.sync(&bob);
+    assert!(!wakes(&world, &bob));
 }
 
 #[test]
 fn the_server_hears_of_the_setting_as_soon_as_it_can() {
     let mut world = World::new();
     let mut bob = world.phone("bob");
+    world.sync(&bob);
     world.set_online(&bob, false);
     world.set_default(&bob, ACCEPT_NUDGES, false);
     world.pass(HOUR);
@@ -425,6 +457,7 @@ fn the_server_hears_of_the_setting_as_soon_as_it_can() {
     world.set_default(&bob, ACCEPT_NUDGES, true);
     world.restart(&mut bob);
     world.set_online(&bob, true);
+    world.sync(&bob);
     assert!(wakes(&world, &bob));
 
     // The user changes it back before the server hears of it.
