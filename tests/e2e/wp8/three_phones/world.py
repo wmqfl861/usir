@@ -41,6 +41,11 @@ class Place:
     def is_chat(self) -> bool:
         return self.community is None
 
+    @property
+    def is_for_admins(self) -> bool:
+        """Whether only those who run the community may write there."""
+        return not self.is_chat and self.writers == ("ada",)
+
 
 class World:
     """Ada and Cleo have their accounts on the same server, Ben on the other one.
