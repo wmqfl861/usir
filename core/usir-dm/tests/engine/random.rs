@@ -2425,12 +2425,16 @@ impl Run {
         for i in 0..PEOPLE.len() {
             for chat in self.phones[i].chats() {
                 if chat.state == ChatState::Incoming && self.accepted.contains(&chat.id) {
+                    // The user may be in already, when only the answer to
+                    // that got lost.
+                    let [mine, _] = memberships(&mut self.world, &self.phones[i], &room_of(&chat.id), None);
+                    let is_in = mine == Some(Membership::Join);
                     let accepted = self.world.accept(&self.phones[i], &chat.id);
                     // The account that asked lets nobody in any more.
                     let asker = self.place(peer_of(&chat));
                     let [there, _] = memberships(&mut self.world, &self.phones[asker], &room_of(&chat.id), None);
                     let is_gone = self.lacks_room(asker, &chat.id) || there != Some(Membership::Join);
-                    assert_eq!(accepted.is_err(), is_gone, "{}: {accepted:?}", chat.id);
+                    assert_eq!(accepted.is_err(), is_gone && !is_in, "{}: {accepted:?}", chat.id);
                 }
             }
         }
