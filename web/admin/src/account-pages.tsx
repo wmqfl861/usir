@@ -31,19 +31,11 @@ export interface AccountsPageProps {
   onSessionEnded: () => void;
   /** The ID of an account to look up at once. */
   about?: string | undefined;
-  /** The time the appeal periods are compared with; Date.now outside tests. */
-  now?: () => number;
 }
 
 type ListState = "suspended" | "deactivated";
 
-export function AccountsPage({
-  api,
-  onNavigate,
-  onSessionEnded,
-  about,
-  now = Date.now,
-}: AccountsPageProps) {
+export function AccountsPage({ api, onNavigate, onSessionEnded, about }: AccountsPageProps) {
   const [draft, setDraft] = useState(about ?? "");
   const [problem, setProblem] = useState<string | null>(null);
   const [found, setFound] = useState<Account | null>(null);
@@ -106,7 +98,6 @@ export function AccountsPage({
       onNavigate={onNavigate}
       onSessionEnded={onSessionEnded}
       onChanged={changed}
-      now={now}
     />
   );
 
@@ -172,7 +163,6 @@ function AccountEntry({
   onNavigate,
   onSessionEnded,
   onChanged,
-  now,
 }: {
   account: Account;
   /** Whether to begin with its communities and what became of it before. */
@@ -181,7 +171,6 @@ function AccountEntry({
   onNavigate: Go;
   onSessionEnded: () => void;
   onChanged: (account: Account) => void;
-  now: () => number;
 }) {
   const [action, setAction] = useState<Action | null>(null);
   const [guardRemoved, setGuardRemoved] = useState(false);
@@ -236,7 +225,7 @@ function AccountEntry({
     </button>
   );
 
-  const inAppeal = account.appeal_until_ts !== undefined && now() < account.appeal_until_ts;
+  const inAppeal = account.appeal_until_ts !== undefined && api.now() < account.appeal_until_ts;
   return (
     <article class="entry">
       <h3>{account.user_id}</h3>

@@ -186,15 +186,13 @@ interface Assertion {
 export class DirectoryApi {
   readonly #admin: AdminApi;
   readonly #fetch: Fetch;
-  readonly #now: () => number;
   #assertion: Assertion | null = null;
   #absent = false;
   #renewing: Promise<Assertion | null> | null = null;
 
-  constructor(admin: AdminApi, fetcher: Fetch, now: () => number = Date.now) {
+  constructor(admin: AdminApi, fetcher: Fetch) {
     this.#admin = admin;
     this.#fetch = fetcher;
-    this.#now = now;
   }
 
   /**
@@ -243,7 +241,7 @@ export class DirectoryApi {
 
   async #valid(renew: boolean): Promise<Assertion | null> {
     const held = this.#assertion;
-    if (!renew && held !== null && held.expiresTs - this.#now() > RENEW_BEFORE_MS) {
+    if (!renew && held !== null && held.expiresTs - this.#admin.now() > RENEW_BEFORE_MS) {
       return held;
     }
     if (this.#renewing === null) {

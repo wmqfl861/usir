@@ -1054,6 +1054,9 @@ describe("categories", () => {
     server.answer("PUT", LIST, 200, { v: 1, version: 5, categories: saved });
     show("directory/categories", server);
     await shows(D.categoriesVersion(4));
+    // A header without a word says nothing to whoever has the page read out.
+    const headers = [...root.querySelectorAll("th")].map((header) => header.textContent);
+    expect(headers).toEqual([D.categoryKey, D.categoryZh, D.categoryEn]);
 
     type(root.querySelectorAll(`input[aria-label="${D.categoryZh}"]`)[0], " 电子游戏 ");
     click(button(D.delete, root.querySelectorAll("tbody tr")[1] as Element));

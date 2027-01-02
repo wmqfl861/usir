@@ -205,6 +205,8 @@ describe("the list of reports", () => {
     expect(second).toContain(R.noEvidence);
     expect(articles()).toHaveLength(2);
     expect(buttons()).not.toContain(C.more);
+    // They are about nothing in particular.
+    expect(buttons()).not.toContain(C.showAll);
   });
 
   it("are filtered by state and origin", async () => {
@@ -384,6 +386,7 @@ describe("looking a report up by its number", () => {
   it("asks the server for nothing that is no number", async () => {
     const server = new FakeServer();
     server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    server.answer("GET", REPORT, 200, { v: 1, report: report() });
     show(server);
     await shows(R.details);
     for (const wrong of [
@@ -400,6 +403,9 @@ describe("looking a report up by its number", () => {
     expect(server.calls.filter((call) => call.url.includes("r_"))).toHaveLength(0);
     // The list stays there.
     expect(articles()).toHaveLength(1);
+    lookUp(ID);
+    await shows(R.id(ID));
+    expect(root.textContent).not.toContain(R.badId);
   });
 
   it("says when this server has no such report", async () => {

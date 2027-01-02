@@ -300,6 +300,8 @@ usir-admin config set governance.backup_days=0
 usir-admin config set governance.condition_emails=false
 ```
 
+No server can tell by itself that its clock is wrong; that takes another clock. When you open the page Overview, it compares the server's with that of your computer. If they are more than 5 minutes apart, the page says so, and how to have the server set its clock by itself.
+
 ### When no codes go out {#codes}
 
 To sign in with an email address on a new phone, people need a code. When none go out, they cannot sign in and nobody new can sign up, while everything else on the server goes on as usual. So while nobody asks for a code, the server tries once an hour whether it can sign in to the mail server; it sends nothing. After three failures in a row the console's page Overview says so at the top, and so does the log; how it is at any other time is on that page under Codes. The server cannot write to you about this, so open the console every few days.
