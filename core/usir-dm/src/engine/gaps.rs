@@ -62,12 +62,17 @@ impl Core {
     /// Whether messages of a chat are on their way that a receipt would not
     /// name yet.
     pub fn is_filling(&self, id: &ConversationId) -> bool {
-        // The phone that wrote these is known by now.
-        let mut placed = self.later_of(id).filter(|later| later.look == Look::Over);
-        let gap = self.next_gap(id).cloned();
-        gap.is_some_and(|gap| self.tasks.goes_well(&Task::FillGap(id.clone(), gap)))
-            || placed.any(|later| self.tasks.goes_well(&later.task()))
-            || self.will_go_over(id)
+        let Some(chat) = self.chats.get(id) else {
+            return false;
+        };
+        let gap = self.next_gap(id).map(|gap| Task::FillGap(id.clone(), gap.clone()));
+        let later = self.later_of(id).filter_map(|later| match later.look {
+            Look::NotYet => None,
+            // They come once the phone that wrote them is known.
+            Look::Begun => Some(Task::FindPhones(chat.peer.clone())),
+            Look::Over => Some(later.task()),
+        });
+        gap.into_iter().chain(later).any(|task| self.tasks.goes_well(&task)) || self.will_go_over(id)
     }
 
     /// Takes in a page of what was missing. When this phone cannot open all
