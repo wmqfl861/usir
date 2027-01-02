@@ -118,6 +118,28 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+/* What to do before anything else, on the pages that links lead to. */
+.first {
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--accent);
+  font-weight: 600;
+}
+
+/* A link to copy by hand: one touch takes all of it. */
+#link {
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+/* The field that a page copies from. Smaller letters would make an iPhone zoom in. */
+.unseen {
+  position: fixed;
+  top: 0;
+  opacity: 0;
+  font-size: 1rem;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

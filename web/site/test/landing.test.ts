@@ -5,9 +5,13 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { renderLanding, startLanding } from "../src/landing.ts";
+import { WEBSITE_DOMAIN } from "../../shared/constants.ts";
+import { type Browser, OPENS_WITHIN_MS, renderLanding, startLanding } from "../src/landing.ts";
+import { LANDING } from "../src/strings.ts";
+import type { Device } from "../src/where.ts";
 import { DEFAULT_CONFIG } from "../tools/config.ts";
-import { sitePages } from "../tools/pages.ts";
+import { readText, sitePages } from "../tools/pages.ts";
+import { CHROME, QQ, SAFARI, WECHAT, WEIBO, WINDOWS } from "./agents.ts";
 import { type Watch, watch } from "./guard.ts";
 
 const USER = "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test";
@@ -30,6 +34,8 @@ function show(kind: "u" | "c"): void {
   Object.assign(document.body.dataset, page.data);
 }
 
+const on = (device: Device, ...languages: string[]): Browser => ({ ...device, languages });
+
 const byId = (id: string) => document.getElementById(id) as HTMLElement;
 const link = (id: string) => document.getElementById(id) as HTMLAnchorElement;
 
@@ -48,7 +54,7 @@ describe("a user link", () => {
   it("shows whose it is and opens it in the app", () => {
     show("u");
     const hash = `#${USER}/${KEY}/${CURRENT}`;
-    const parsed = renderLanding(document, { search: "", hash }, ["zh-CN", "en"]);
+    const parsed = renderLanding(document, { search: "", hash }, on(CHROME, "zh-CN", "en"));
     expect(parsed).toEqual({
       result: "valid",
       kind: "user",
@@ -71,7 +77,7 @@ describe("a user link", () => {
     const parsed = renderLanding(
       document,
       { search: "?from=chat", hash: `#${USER}/${KEY}/${CURRENT}` },
-      ["zh"],
+      on(CHROME, "zh"),
     );
     expect(parsed.result).toBe("valid");
   });
@@ -81,7 +87,7 @@ describe("a community link", () => {
   it("shows the server, in English for an English browser", () => {
     show("c");
     const hash = `#hs1.usir.test/${SPACE}`;
-    renderLanding(document, { search: "", hash }, ["en-GB", "zh-CN"]);
+    renderLanding(document, { search: "", hash }, on(CHROME, "en-GB", "zh-CN"));
     expect(document.documentElement.lang).toBe("en");
     expect(byId("title").textContent).toBe("U社 community link");
     expect(byId("subject").textContent).toBe("hs1.usir.test");
@@ -93,11 +99,13 @@ describe("a community link", () => {
   it("is read on /c only: the page says which kind it expects", () => {
     show("c");
     expect(
-      renderLanding(document, { search: "", hash: `#${USER}/${KEY}/${CURRENT}` }, ["zh"]).result,
+      renderLanding(document, { search: "", hash: `#${USER}/${KEY}/${CURRENT}` }, on(CHROME, "zh"))
+        .result,
     ).toBe("malformed");
     show("u");
     expect(
-      renderLanding(document, { search: "", hash: `#hs1.usir.test/${SPACE}` }, ["zh"]).result,
+      renderLanding(document, { search: "", hash: `#hs1.usir.test/${SPACE}` }, on(CHROME, "zh"))
+        .result,
     ).toBe("malformed");
   });
 });
@@ -112,7 +120,9 @@ describe("a link that does not read", () => {
     ["an upper-case server name", `#${USER.replace("hs1", "HS1")}/${KEY}/${CURRENT}`],
   ])("%s: offers only the download", (_name, hash) => {
     show("u");
-    expect(renderLanding(document, { search: "", hash }, ["zh-CN"]).result).toBe("malformed");
+    expect(renderLanding(document, { search: "", hash }, on(CHROME, "zh-CN")).result).toBe(
+      "malformed",
+    );
     expect(byId("title").textContent).toBe("链接不完整");
     expect(byId("subject").hidden).toBe(true);
     expect(byId("subject").textContent).toBe("");
@@ -125,9 +135,10 @@ describe("a link that does not read", () => {
   it("hides what an earlier valid link showed", () => {
     show("u");
     expect(
-      renderLanding(document, { search: "", hash: `#${USER}/${KEY}/${CURRENT}` }, ["zh"]).result,
+      renderLanding(document, { search: "", hash: `#${USER}/${KEY}/${CURRENT}` }, on(CHROME, "zh"))
+        .result,
     ).toBe("valid");
-    renderLanding(document, { search: "", hash: "#nothing" }, ["zh"]);
+    renderLanding(document, { search: "", hash: "#nothing" }, on(CHROME, "zh"));
     expect(link("open").hidden).toBe(true);
     expect(byId("subject").hidden).toBe(true);
   });
@@ -153,7 +164,7 @@ describe("every web vector of links.json", () => {
     // What the browser hands the script for this address.
     const address = new URL(v.link);
     show(address.pathname === "/c" ? "c" : "u");
-    renderLanding(document, { search: address.search, hash: address.hash }, ["zh-CN"]);
+    renderLanding(document, { search: address.search, hash: address.hash }, on(CHROME, "zh-CN"));
     expect(document.body.dataset.result).toBe(v.result);
     const shown = v.fields?.user_id ?? v.fields?.server_name ?? "";
     expect(byId("subject").textContent).toBe(shown);
@@ -173,5 +184,222 @@ describe("startLanding", () => {
     await changed;
     expect(document.body.dataset.result).toBe("malformed");
     expect(link("open").hidden).toBe(true);
+  });
+});
+
+describe.each(["zh", "en"] as const)("where the page is (%s)", (language) => {
+  const words = LANDING[language];
+  const hash = `#hs1.usir.test/${SPACE}`;
+  const at = (device: Device, fragment = hash) => {
+    show("c");
+    renderLanding(document, { search: "", hash: fragment }, on(device, language));
+  };
+  const buttons = () =>
+    ["open", "download", "copy"].filter((id) => !byId(id).hidden && byId(id).textContent !== "");
+
+  it("a browser on a phone: the app, the download and the link", () => {
+    at(SAFARI);
+    expect(byId("first").hidden).toBe(true);
+    expect(buttons()).toEqual(["open", "download", "copy"]);
+    expect(byId("note").textContent).toBe(words.noApp);
+  });
+
+  it("WeChat, which opens no other app: the way to the browser, and no button that does nothing", () => {
+    at(WECHAT);
+    expect(byId("first").hidden).toBe(false);
+    expect(byId("first").textContent).toBe(words.first.wechat);
+    expect(buttons()).toEqual(["download", "copy"]);
+    // There the link does not open in the app straight away.
+    expect(byId("note").textContent).toBe("");
+  });
+
+  it.each([
+    ["qq", QQ],
+    ["app", WEIBO],
+  ] as const)(
+    "another app (%s): the way to the browser, and the button, which may work",
+    (name, device) => {
+      at(device);
+      expect(byId("first").hidden).toBe(false);
+      expect(byId("first").textContent).toBe(words.first[name]);
+      expect(buttons()).toEqual(["open", "download", "copy"]);
+      expect(byId("note").textContent).toBe("");
+    },
+  );
+
+  it("a computer: that the app is for phones, and no button for it", () => {
+    at(WINDOWS);
+    expect(byId("first").hidden).toBe(false);
+    expect(byId("first").textContent).toBe(words.first.computer);
+    expect(buttons()).toEqual(["download", "copy"]);
+    expect(byId("note").textContent).toBe(words.noApp);
+  });
+
+  it.each([
+    ["Chrome", CHROME],
+    ["WeChat", WECHAT],
+    ["a computer", WINDOWS],
+  ])("a link that does not read, in %s: how to get all of it", (_name, device) => {
+    at(device, hash.slice(0, -1));
+    expect(byId("text").textContent).toBe(words.invalidText);
+    expect(byId("first").hidden).toBe(true);
+    expect(buttons()).toEqual(["download"]);
+    expect(byId("note").textContent).toBe("");
+    expect(byId("link").textContent).toBe("");
+  });
+});
+
+it.each(["zh", "en"] as const)(
+  "the words name the buttons and the title that are there (%s)",
+  (language) => {
+    const { copy, download, invalidTitle, stuck } = LANDING[language];
+    expect(stuck).toContain(`“${copy}”`);
+    expect(stuck).toContain(`“${download}”`);
+    expect(readText(language, "help").body.text).toContain(`“${invalidTitle}”`);
+  },
+);
+
+/** Opens a page in this browser and starts its script, as the page itself does. */
+async function start(kind: "u" | "c", address: string, device: Device): Promise<void> {
+  show(kind);
+  history.replaceState(null, "", address);
+  // happy-dom tells of the new fragment in a moment, which no browser does here.
+  await new Promise((done) => setTimeout(done));
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(device.userAgent);
+  vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(device.maxTouchPoints);
+  vi.spyOn(navigator, "languages", "get").mockReturnValue(["zh-CN"]);
+  // No link leads anywhere here.
+  document.body.addEventListener("click", (event) => event.preventDefault(), { once: true });
+  startLanding(window);
+}
+
+describe("the button that opens the app", () => {
+  const words = LANDING.zh;
+  const hide = (hidden: boolean) => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  beforeEach(async () => {
+    await start("u", `/u#${USER}/${KEY}/${CURRENT}`, SAFARI);
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("says what to do next when the page is still there after a while", () => {
+    link("open").click();
+    vi.advanceTimersByTime(OPENS_WITHIN_MS - 1);
+    expect(byId("note").textContent).toBe(words.noApp);
+    vi.advanceTimersByTime(1);
+    expect(byId("note").textContent).toBe(words.stuck);
+  });
+
+  it("says nothing when the app takes the page's place", () => {
+    link("open").click();
+    vi.advanceTimersByTime(500);
+    hide(true);
+    vi.advanceTimersByTime(60_000);
+    hide(false);
+    vi.advanceTimersByTime(60_000);
+    expect(byId("note").textContent).toBe(words.noApp);
+  });
+
+  it("counts from the last tap", () => {
+    link("open").click();
+    vi.advanceTimersByTime(OPENS_WITHIN_MS - 1);
+    link("open").click();
+    vi.advanceTimersByTime(OPENS_WITHIN_MS - 1);
+    expect(byId("note").textContent).toBe(words.noApp);
+    vi.advanceTimersByTime(1);
+    expect(byId("note").textContent).toBe(words.stuck);
+  });
+
+  it("does not talk over what copying the link says", async () => {
+    vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    link("open").click();
+    byId("copy").click();
+    await vi.advanceTimersByTimeAsync(OPENS_WITHIN_MS);
+    expect(byId("note").textContent).toBe(words.copied);
+  });
+
+  it("starts afresh with another link", async () => {
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+    document.execCommand = () => false;
+    byId("copy").click();
+    await vi.advanceTimersByTimeAsync(0);
+    // As easy to see as what to do first.
+    expect(byId("note").className).toBe("first");
+    expect(byId("link").hidden).toBe(false);
+    link("open").click();
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await vi.advanceTimersByTimeAsync(OPENS_WITHIN_MS);
+    expect(byId("note").textContent).toBe(words.noApp);
+    expect(byId("note").className).toBe("note");
+    expect(byId("link").hidden).toBe(true);
+  });
+});
+
+describe("the button that copies the link", () => {
+  const words = LANDING.zh;
+  const address = `/c?from=chat#hs1.usir.test/${SPACE}`;
+  /** Without what a chat put into the query: the link as the app gives it out. */
+  const whole = `https://${WEBSITE_DOMAIN}/c#hs1.usir.test/${SPACE}`;
+  const press = async () => {
+    byId("copy").click();
+    await vi.waitFor(() => expect(byId("note").textContent).toMatch(/复制/));
+  };
+  /** What the old way of copying finds selected; it answers whether it worked. */
+  const oldWay = (works: boolean | Error) => {
+    const taken: string[] = [];
+    document.execCommand = (command: string) => {
+      const field = document.activeElement as HTMLTextAreaElement;
+      taken.push(
+        `${command} ${field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)}`,
+      );
+      if (works instanceof Error) {
+        throw works;
+      }
+      return works;
+    };
+    return taken;
+  };
+
+  it.each([
+    ["a phone", CHROME, words.copied],
+    ["a computer", WINDOWS, words.copiedOnComputer],
+  ])("copies all of it on %s, and says where it goes", async (_name, device, next) => {
+    await start("c", address, device);
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await press();
+    expect(write.mock.calls).toEqual([[whole]]);
+    expect(byId("note").textContent).toBe(next);
+    expect(byId("link").hidden).toBe(true);
+    expect(document.activeElement).toBe(byId("copy"));
+  });
+
+  it("copies the old way where the browser has no clipboard or refuses it", async () => {
+    await start("c", address, WECHAT);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+    const taken = oldWay(true);
+    await press();
+    expect(taken).toEqual([`copy ${whole}`]);
+    expect(byId("note").textContent).toBe(words.copied);
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(document.activeElement).toBe(byId("copy"));
+  });
+
+  it.each([
+    ["refuses", false],
+    ["breaks", new Error("not here")],
+  ])("shows the link when that %s too", async (_name, works) => {
+    await start("c", address, WECHAT);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+    oldWay(works);
+    await press();
+    expect(byId("note").textContent).toBe(words.copyByHand);
+    expect(byId("link").hidden).toBe(false);
+    expect(byId("link").textContent).toBe(whole);
+    expect(document.querySelector("textarea")).toBeNull();
   });
 });

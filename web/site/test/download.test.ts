@@ -56,6 +56,11 @@ describe.each(LANGUAGES)("%s", (language) => {
     expect(text).toContain(`<p class="subject">${"ab".repeat(32)}</p>`);
     expect(text).toContain("<p>修好了几个问题</p>");
     expect(text).toContain("NEXT");
+    // What stands in the way most often: the browser inside a chat app, and the phone.
+    expect(text).toContain(language === "zh" ? "在微信这样的 App 里" : "such as WeChat");
+    expect(text).toContain(language === "zh" ? "华为" : "Huawei");
+    // Whoever came from somebody's link has to go back to it.
+    expect(text).toContain(language === "zh" ? "再点一次那个链接" : "tap it once more");
     expect(text).not.toMatch(/undefined|null|\[object/);
   });
 

@@ -40,6 +40,14 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
     expect(LANDING[language].userText).toContain(start);
   });
 
+  it("are those of the way to paste a link, where the page cannot open the app", () => {
+    const { copied, invalidText } = LANDING[language];
+    for (const text of [copied, invalidText]) {
+      expect(text).toContain(`“${inApp("scan", "scanTitle")}”`);
+      expect(text).toContain(`“${inApp("scan", "scanPaste")}”`);
+    }
+  });
+
   it("are those of the ways to report what harms a child", () => {
     const { text } = readText(language, "child-safety").body;
     for (const key of ["reportsReport", "reportsCommunityRow", "reportsMinors"]) {
@@ -90,6 +98,8 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
         ["moving", "movingServer"],
         ["moving", "movingNone"],
         ["reports", "reportsOperators"],
+        ["scan", "scanTitle"],
+        ["scan", "scanPaste"],
         ["security", "securityAccount"],
         ["security", "securityAppLock"],
         ["security", "securityDelete"],
