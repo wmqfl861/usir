@@ -21,6 +21,7 @@ use usir_types::matrix::codes::STORES_DAMAGED;
 use usir_types::{ErrorKind, Result, UsirError};
 
 use crate::error::stores_error;
+use crate::store_version;
 
 /// The file of the crypto store. The SDK does not tell its name.
 const CRYPTO: &str = "matrix-sdk-crypto.sqlite3";
@@ -47,6 +48,7 @@ const CLOSES: Duration = Duration::from_secs(5);
 /// [`usir_types::matrix::Devices::mend`].
 pub fn mend(dir: &Path) -> Result<()> {
     check(&dir.join(CRYPTO))?;
+    store_version::forget(dir);
     for store in OTHERS {
         wait_until_closed(&dir.join(store));
         for end in BESIDE {
@@ -108,6 +110,7 @@ mod tests {
         };
         drop(opens(CRYPTO));
         for store in OTHERS {
+            store_version::note(dir.path());
             let had = opens(store);
             let closes = AtomicBool::new(false);
             thread::scope(|scope| {
@@ -121,6 +124,8 @@ mod tests {
                 assert!(closes.load(Ordering::SeqCst), "{store}");
             });
             assert!(!dir.path().join(store).exists());
+            // Whoever reads a pushed message leaves it to the app to open them.
+            assert!(!store_version::is_ours(dir.path()));
         }
     }
 }
