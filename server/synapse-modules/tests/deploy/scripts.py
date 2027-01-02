@@ -98,6 +98,8 @@ CONSTANTS = {
         "DIRECTORY_BUILD_MB",
         "UNITS",
         "BACKUP_CRON",
+        "SYSCTL",
+        "CONGESTION",
         "DEFAULT_HOME",
         "RELEASE_KEYS",
         "RELEASE_CTX",
