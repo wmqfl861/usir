@@ -1,39 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Whom this device gave its room keys in the channels of communities, to give
-//! them once more to the next phone of the same people
+//! Whom this device's room keys in the channels of communities were for, to
+//! give them to the next phone of the same people
 //! (`docs/adr/0041-room-keys-that-a-phone-asks-for.md`).
 //!
 //! Whoever writes gives the room key to the devices that the others have at
 //! that moment. Nobody can open any more what waits on the server for a phone
 //! that got lost, and the next phone of its account gets the room keys only of
-//! what is written after the others have heard of it. So it asks for those in
-//! between ([`crate::missing_keys`]), and here the device that made them looks
-//! up whether it may have them.
+//! what is written after the others have heard of it and after the account has
+//! vouched for it. So it asks for those in between ([`crate::missing_keys`]),
+//! and here the device that made them looks up whether it may have them.
 //!
-//! A room key goes only to an account that got it when it was in use, with
-//! the identity that the account had then, and from the message on that it
-//! was given then. So a server that makes up a device gets nothing, and
-//! neither does whoever logs in without the recovery secret and sets up a new
-//! identity.
+//! A room key goes only to an account that was to get it when it was in use
+//! ([`KeyRules::readers`](crate::key_rules::KeyRules::readers)), whether it
+//! had a device to send it to or not, with the identity that the account had
+//! then, and from the message on that was the next one then. So a server that
+//! makes up a device gets nothing, and neither does whoever logs in without
+//! the recovery secret and sets up a new identity. An account whose identity
+//! this device did not know is not in the record.
 //!
 //! Each record is a value in the SDK's crypto store, which encrypts it and has
 //! the same room keys anyway. The accounts in it are digests: in a community
 //! of thousands they take 16 bytes each instead of a hundred.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use futures::lock::Mutex as AsyncMutex;
 use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
 use matrix_sdk::ruma::{OwnedRoomId, RoomId, UserId};
+use matrix_sdk_base::crypto::olm::{OutboundGroupSession, PickledOutboundGroupSession};
 use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use usir_types::{MasterKey, Timestamp};
 
-use crate::key_rules::{OnItsWay, master_key_of};
+use crate::key_rules::{ChannelKey, master_key_of};
 
 /// The message that gives a room key to a device.
 pub(crate) const ROOM_KEY: &str = "m.room_key";
@@ -54,22 +57,24 @@ const MOST_ACCOUNTS: usize = 250_000;
 /// An account with its identity.
 type Account = [u8; 16];
 
-/// The records. The lock is for changing them.
+/// The records. The lock is for changing them. It has for each channel the
+/// room key that was noted last since the app was opened, and the list
+/// ([`ChannelKey::list`]) that it was for.
 #[derive(Debug, Default)]
-pub(crate) struct GivenKeys(AsyncMutex<()>);
+pub(crate) struct GivenKeys(AsyncMutex<HashMap<OwnedRoomId, (String, Option<u64>)>>);
 
 /// One of the records, in the list.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Entry {
     room: OwnedRoomId,
     session: String,
-    /// When somebody got it for the last time.
+    /// When an account was added for the last time.
     at: Timestamp,
-    /// How many accounts did.
+    /// How many accounts there are.
     accounts: usize,
 }
 
-/// Who got a room key.
+/// Whom a room key was for.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Record {
     /// Whether it may go to people who are invited later (MSC3061).
@@ -77,7 +82,7 @@ struct Record {
     parts: Vec<Part>,
 }
 
-/// Who got it at the same time, from the same message on.
+/// Those whom it was for from the same message on.
 #[derive(Debug, Serialize, Deserialize)]
 struct Part {
     /// The room key as it was then. It opens nothing from before.
@@ -87,16 +92,28 @@ struct Part {
 }
 
 impl GivenKeys {
-    /// Notes to whom a room key is `on_its_way` at `now`. To be called before
-    /// it is stored: the app may end in between, and a record of one that nobody
+    /// Whether everybody is noted whom `key` is for now.
+    pub(crate) async fn knows_all(&self, key: &ChannelKey) -> bool {
+        let noted = self.0.lock().await;
+        let noted = noted.get(key.session.room_id());
+        noted.is_some_and(|(session, list)| session == key.session.session_id() && *list == key.list)
+    }
+
+    /// Notes at `now` that `key` is for its users. To be called before it is
+    /// stored: the app may end in between, and a record of one that nobody
     /// got does no harm.
     pub(crate) async fn note(
         &self,
         store: &DynCryptoStore,
-        on_its_way: &OnItsWay,
+        key: &ChannelKey,
         now: Timestamp,
     ) -> Result<(), CryptoStoreError> {
-        let OnItsWay { session, pickle, users } = on_its_way;
+        let ChannelKey {
+            session,
+            pickle,
+            users,
+            list,
+        } = key;
         let mut accounts = BTreeSet::new();
         for user in users {
             let identity = store.get_user_identity(user).await?;
@@ -104,38 +121,55 @@ impl GivenKeys {
                 accounts.insert(account(user, &master_key));
             }
         }
-        let _one_at_a_time = self.0.lock().await;
-        let name = name(session.room_id(), session.session_id());
-        let mut record = load(store, &name).await?.unwrap_or_default();
-        // What they got before begins earlier.
-        accounts.retain(|account| !record.parts.iter().any(|part| part.accounts.contains(account)));
-        if accounts.is_empty() {
-            return Ok(());
+        let mut noted = self.0.lock().await;
+        if !accounts.is_empty() {
+            add(store, session, pickle, accounts, now).await?;
         }
-        let key = session.session_key().await.to_base64();
-        record.shared_history = matches!(
-            pickle.settings.history_visibility,
-            HistoryVisibility::Shared | HistoryVisibility::WorldReadable
-        );
-        match record.parts.iter_mut().find(|part| part.key == key) {
-            Some(part) => part.accounts.extend(accounts),
-            None => record.parts.push(Part { key, accounts }),
-        }
-        // First the list: what is not in there stays for good.
-        let entry = Entry {
-            room: session.room_id().to_owned(),
-            session: session.session_id().to_owned(),
-            at: now,
-            accounts: record.parts.iter().map(|part| part.accounts.len()).sum(),
-        };
-        list(store, entry).await?;
-        store.set_custom_value(&name, serde_json::to_vec(&record)?).await
+        let as_noted = (session.session_id().to_owned(), *list);
+        noted.insert(session.room_id().to_owned(), as_noted);
+        Ok(())
     }
 }
 
+/// Adds `accounts` to the record of `session`, from the next message on.
+async fn add(
+    store: &DynCryptoStore,
+    session: &OutboundGroupSession,
+    pickle: &PickledOutboundGroupSession,
+    mut accounts: BTreeSet<Account>,
+    now: Timestamp,
+) -> Result<(), CryptoStoreError> {
+    let name = name(session.room_id(), session.session_id());
+    let mut record = load(store, &name).await?.unwrap_or_default();
+    // What they have begins earlier.
+    accounts.retain(|account| !record.parts.iter().any(|part| part.accounts.contains(account)));
+    if accounts.is_empty() {
+        return Ok(());
+    }
+    let key = session.session_key().await.to_base64();
+    record.shared_history = matches!(
+        pickle.settings.history_visibility,
+        HistoryVisibility::Shared | HistoryVisibility::WorldReadable
+    );
+    match record.parts.iter_mut().find(|part| part.key == key) {
+        Some(part) => part.accounts.extend(accounts),
+        None => record.parts.push(Part { key, accounts }),
+    }
+    // First the list: what is not in there stays for good.
+    let entry = Entry {
+        room: session.room_id().to_owned(),
+        session: session.session_id().to_owned(),
+        at: now,
+        accounts: record.parts.iter().map(|part| part.accounts.len()).sum(),
+    };
+    list(store, entry).await?;
+    store.set_custom_value(&name, serde_json::to_vec(&record)?).await
+}
+
 /// The content of the `m.room_key` that gives `user` the room key `session` of
-/// `room` once more, as it got it before; `None` when it did not, or had
-/// another identity than the one with `master_key`.
+/// `room` from the message on that it was for that account; `None` when it
+/// never was, or when the account had another identity than the one with
+/// `master_key`.
 pub(crate) async fn once_more(
     store: &DynCryptoStore,
     room: &RoomId,
@@ -234,7 +268,7 @@ mod tests {
 
     use matrix_sdk::ruma::events::AnyMessageLikeEventContent;
     use matrix_sdk::ruma::{device_id, room_id, user_id};
-    use matrix_sdk_base::crypto::olm::{Account as Device, OutboundGroupSession};
+    use matrix_sdk_base::crypto::olm::Account as Device;
     use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
     use matrix_sdk_base::crypto::vodozemac::megolm::{InboundGroupSession, SessionConfig, SessionKey};
     use matrix_sdk_base::crypto::{EncryptionSettings, OlmMachineBuilder};
@@ -277,11 +311,12 @@ mod tests {
         OutboundGroupSession::new(device_id!("ALICE").into(), keys, room(), EncryptionSettings::default()).unwrap()
     }
 
-    async fn on_its_way(session: &OutboundGroupSession, users: &[&UserId]) -> OnItsWay {
-        OnItsWay {
+    async fn for_users(session: &OutboundGroupSession, users: &[&UserId]) -> ChannelKey {
+        ChannelKey {
             session: session.clone(),
             pickle: session.pickle().await,
             users: users.iter().map(|user| (*user).to_owned()).collect(),
+            list: None,
         }
     }
 
@@ -301,21 +336,19 @@ mod tests {
     }
 
     #[test]
-    fn whoever_got_a_key_gets_it_once_more_from_the_same_message_on() {
+    fn whomever_a_key_was_for_gets_it_from_the_same_message_on() {
         block_on(async {
             let (bob, carol, dave) = (user_id!("@bob:s"), user_id!("@carol:s"), user_id!("@dave:s"));
             let (store, master_keys) = store_that_knows(&[bob, carol, dave]).await;
             let session = session();
             let given = GivenKeys::default();
-            given
-                .note(&*store, &on_its_way(&session, &[bob]).await, at(DAY))
-                .await
-                .unwrap();
+            let for_bob = for_users(&session, &[bob]).await;
+            given.note(&*store, &for_bob, at(DAY)).await.unwrap();
             let hi = raw::<AnyMessageLikeEventContent>(&json!({ "body": "Hi" }));
             session.encrypt("m.room.message", &hi).await;
             // Bob has another phone by then, and the messages to it wait as
             // well.
-            let later = on_its_way(&session, &[bob, carol]).await;
+            let later = for_users(&session, &[bob, carol]).await;
             given.note(&*store, &later, at(DAY)).await.unwrap();
             given.note(&*store, &later, at(DAY)).await.unwrap();
 
@@ -328,7 +361,7 @@ mod tests {
             assert_eq!(
                 once_more(room(), &session, dave, &master_keys[2]).await,
                 None,
-                "never got it"
+                "it was never for dave"
             );
             assert_eq!(
                 once_more(room(), &session, bob, &master_keys[1]).await,
@@ -347,6 +380,30 @@ mod tests {
     }
 
     #[test]
+    fn it_is_known_for_whom_the_key_in_use_has_been_noted() {
+        block_on(async {
+            let bob = user_id!("@bob:s");
+            let (store, _) = store_that_knows(&[bob]).await;
+            let given = GivenKeys::default();
+            let now = ChannelKey {
+                list: Some(1),
+                ..for_users(&session(), &[bob]).await
+            };
+            assert!(!given.knows_all(&now).await);
+            given.note(&*store, &now, at(DAY)).await.unwrap();
+            assert!(given.knows_all(&now).await);
+
+            let others = ChannelKey { list: Some(2), ..now };
+            assert!(!given.knows_all(&others).await, "somebody came or went");
+            // Also when nobody can be noted.
+            let next = for_users(&session(), &[]).await;
+            assert!(!given.knows_all(&next).await);
+            given.note(&*store, &next, at(DAY)).await.unwrap();
+            assert!(given.knows_all(&next).await && !given.knows_all(&others).await);
+        });
+    }
+
+    #[test]
     fn records_are_kept_for_a_month_and_only_so_many() {
         block_on(async {
             let bob = user_id!("@bob:s");
@@ -355,7 +412,7 @@ mod tests {
             let mut sessions = Vec::new();
             for _ in 0..MOST + 2 {
                 sessions.push(session());
-                let key = on_its_way(sessions.last().unwrap(), &[bob]).await;
+                let key = for_users(sessions.last().unwrap(), &[bob]).await;
                 given.note(&*store, &key, at(DAY)).await.unwrap();
             }
             let are_there = async || {
@@ -369,10 +426,10 @@ mod tests {
             let expected: Vec<bool> = (0..MOST + 2).map(|at| at >= 2).collect();
             assert_eq!(are_there().await, expected);
 
-            let last = on_its_way(&session(), &[bob]).await;
+            let last = for_users(&session(), &[bob]).await;
             given.note(&*store, &last, at(DAY + KEEPS)).await.unwrap();
             assert_eq!(are_there().await.iter().filter(|is_there| **is_there).count(), MOST - 1);
-            let last = on_its_way(&session(), &[bob]).await;
+            let last = for_users(&session(), &[bob]).await;
             let later = at(DAY + KEEPS + Duration::from_millis(1));
             given.note(&*store, &last, later).await.unwrap();
             assert!(are_there().await.iter().all(|is_there| !is_there));
@@ -398,8 +455,8 @@ mod tests {
                         .unwrap()
                 };
                 assert_eq!(key().await, None);
-                let on_its_way = on_its_way(&session, &[bob]).await;
-                GivenKeys::default().note(&*store, &on_its_way, at(DAY)).await.unwrap();
+                let for_bob = for_users(&session, &[bob]).await;
+                GivenKeys::default().note(&*store, &for_bob, at(DAY)).await.unwrap();
                 assert_eq!(opens_from(key().await, &session), Some(0));
             }
         });

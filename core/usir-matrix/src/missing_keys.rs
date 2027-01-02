@@ -5,9 +5,9 @@
 //! (`docs/adr/0041-room-keys-that-a-phone-asks-for.md`).
 //!
 //! A phone that comes in the place of one that got lost cannot read what was
-//! written in between: the room keys went to the other one. So it asks the
-//! phones of those who wrote that ([`REQUEST`]), and they give it the same room
-//! keys once more if the account got them before ([`crate::given_keys`]).
+//! written in between: the room keys went to the other one, or to none. So it
+//! asks the phones of those who wrote that ([`REQUEST`]), and they give it
+//! these room keys if they were for its account ([`crate::given_keys`]).
 //!
 //! What is missing is a value in the SDK's crypto store, which encrypts it. It
 //! has the keys that this device has asked for as well, until it would not ask
@@ -52,9 +52,10 @@ const MOST: usize = 500;
 /// How many of them one message asks for at most.
 const MOST_AT_ONCE: usize = 50;
 
-/// How many messages that ask this device for some wait at most, and how many
-/// keys one account gets until the app ends.
-const MOST_WAITING: usize = 100;
+/// How many messages that ask this device for some wait at most, how many of
+/// them from one account, and how many keys that gets until the app ends.
+const MOST_WAITING: usize = 200;
+const MOST_WAITING_OF_ONE: usize = 50;
 const MOST_GIVEN: usize = 500;
 
 /// How often this device tries to answer one of them.
@@ -291,8 +292,12 @@ impl Requests {
 
     /// Has `message` wait for an answer if it asks for keys.
     pub(crate) fn add(&self, message: &ToDeviceEvent) {
+        let Some(request) = Request::of(message) else {
+            return;
+        };
         let mut waiting = self.lock();
-        if let Some(request) = Request::of(message).filter(|_| waiting.requests.len() < MOST_WAITING) {
+        let of_this_one = waiting.requests.iter().filter(|(other, _)| other.user == request.user);
+        if of_this_one.count() < MOST_WAITING_OF_ONE && waiting.requests.len() < MOST_WAITING {
             waiting.requests.push_back((request, 0));
         }
     }
@@ -594,10 +599,22 @@ mod tests {
         }
         assert_eq!(requests.next(), None);
 
-        for _ in 0..=MOST_WAITING {
-            requests.add(&message(json!({ "room_id": "!room:s", "session_ids": ["one"] })));
-        }
-        assert_eq!(requests.lock().requests.len(), MOST_WAITING);
+        let ask = |user: &str| {
+            requests.add(&ToDeviceEvent {
+                sender: UserId::new(user),
+                ..message(json!({ "room_id": "!room:s", "session_ids": ["one"] }))
+            });
+            requests.lock().requests.len()
+        };
+        let of_bob = (0..=MOST_WAITING_OF_ONE).map(|_| ask("@bob:s")).last();
+        assert_eq!(of_bob, Some(MOST_WAITING_OF_ONE));
+        assert_eq!(
+            ask("@carol:s"),
+            MOST_WAITING_OF_ONE + 1,
+            "nobody takes the place of all"
+        );
+        let of_many = (0..MOST_WAITING).map(|at| ask(&format!("@many{at}:s"))).last();
+        assert_eq!(of_many, Some(MOST_WAITING));
     }
 
     #[test]

@@ -707,12 +707,11 @@ impl MatrixClient {
             sessions,
         } = request;
         let store = self.crypto_store.as_ref();
-        let may_read = self.rules.gives_keys_to(room, user, self.state_store.as_ref());
-        let may_read = may_read
-            .await
-            .map_err(|e| stores_error("read who is in a channel", &e))?;
+        let readers = self.rules.readers(room, self.state_store.as_ref()).await;
+        let readers = readers.map_err(|e| stores_error("read who is in a channel", &e))?;
         let identity = stored_identity(store, user).await?;
-        let Some(master_key) = identity.as_ref().and_then(master_key_of).filter(|_| may_read) else {
+        let master_key = identity.as_ref().and_then(master_key_of);
+        let Some(master_key) = master_key.filter(|_| readers.contains(user)) else {
             return Ok(());
         };
         let current = store.get_outbound_group_session(room).await;

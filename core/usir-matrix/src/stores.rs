@@ -580,12 +580,12 @@ impl KeyRuleCryptoStore {
     /// messages that carry it, and hands those messages out for sending only
     /// after this save; a refused save therefore sends nothing, and the SDK
     /// discards that room key. Sessions from a key bundle and the room keys
-    /// this device sends with count as used now, and it notes who gets these in
-    /// channels. Backup keys that other devices sent are left out while none
+    /// this device sends with count as used now, and it notes whom these are
+    /// for in channels. Backup keys that other devices sent are left out while none
     /// may be taken. Whoever wants to hear of room keys hears of the new ones
     /// and of those whose sender this device knows better now.
     async fn save(&self, mut changes: Changes) -> Result<(), CryptoStoreError> {
-        let on_their_way = self
+        let of_channels = self
             .rules
             .check_outbound(
                 &changes.outbound_group_sessions,
@@ -594,8 +594,12 @@ impl KeyRuleCryptoStore {
             )
             .await?;
         if let Some(now) = self.history.now() {
-            for key in &on_their_way {
-                self.given_keys.note(self.inner.as_ref(), key, now).await?;
+            for mut key in of_channels {
+                if !self.given_keys.knows_all(&key).await {
+                    let readers = self.rules.readers(key.session.room_id(), self.state.as_ref()).await;
+                    key.users.extend(readers.map_err(CryptoStoreError::backend)?);
+                }
+                self.given_keys.note(self.inner.as_ref(), &key, now).await?;
             }
         }
         let mut used_now = bundled(&changes.inbound_group_sessions);
