@@ -2,12 +2,15 @@
 
 package org.usir.app
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.os.Bundle
+import android.util.Log
 import org.usir.app.push.Arrival
 import org.usir.app.push.ConnectionService
 import org.usir.app.push.NoticeWay
@@ -89,16 +92,29 @@ class PushStandIn : BroadcastReceiver() {
  * finds the phone.
  */
 class DistributorStandIn : BroadcastReceiver() {
+    /** What a distributor opens for a moment when an app asks for it. */
+    class Page : Activity() {
+        override fun onCreate(savedInstanceState: Bundle?) {
+            super.onCreate(savedInstanceState)
+            hasHadTheScreen = true
+            setResult(RESULT_OK)
+            finish()
+        }
+    }
+
     /** The app registers. */
     override fun onReceive(
         context: Context,
         intent: Intent,
     ) {
+        Log.i("usir-distributor", "the app registers, and has opened the page: $hasHadTheScreen")
         kept(context).edit().putString("token", intent.getStringExtra("token")).apply()
         answer(context)
     }
 
     internal companion object {
+        private var hasHadTheScreen = false
+
         /** Tells the app of [address]. The first time, the user chooses UnifiedPush before that. */
         fun findsPhoneAt(
             context: Context,

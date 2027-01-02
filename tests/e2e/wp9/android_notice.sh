@@ -11,9 +11,11 @@
 #      (PushStandIn.kt, in debug builds). It starts the app's process anew,
 #      without its window and without Flutter: the core library reads the push
 #      and then the message, and a notification comes up, which opens the app.
-#   2. The phone tells a homeserver on this computer (homeserver.py) where
-#      pushes find it, and that they find it elsewhere, while the app is
-#      closed. Once a day it sees to it that the homeserver still knows.
+#   2. The app registers with another app for pushes, a distributor of
+#      UnifiedPush, and lets it have the screen for a moment before. While the
+#      app is closed, the phone tells a homeserver on this computer
+#      (homeserver.py) where pushes find it, and that they find it elsewhere.
+#      Once a day it sees to it that the homeserver still knows.
 #   3. The app keeps a connection of its own to that homeserver, also after one
 #      that was over before it had begun. Messages come while the phone is
 #      awake and while it sleeps, while it saves its battery or mobile data,
@@ -61,10 +63,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-wake_up() {
-  shell 'dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP' >/dev/null
-  stay_awake_no_more
-}
 save_nothing() {
   shell 'settings put global low_power 0; cmd netpolicy set restrict-background false' >/dev/null
 }
@@ -75,39 +73,8 @@ has_outcome() { [ -n "$(outcome)" ]; }
 is_running() { [ -n "$(shell "pidof $package")" ]; }
 # Ends the app like a system that is short of memory.
 has_ended() { shell "am kill --user 0 $package" && ! is_running; }
-# notices <private|public>: what the notifications of messages say, one line for each: the
-# conversation, its community, what came and for how many messages it stands, with | in between.
-# The public version is for a lock screen that hides what is private.
-notices() {
-  shell 'dumpsys notification --noredact' | python3 -c '
-import re, sys
-
-# For each notification what it says, then what its public version says.
-notices, versions, number = {}, [], ""
-for line in sys.stdin:
-    if "NotificationRecord(" in line:
-        notice = re.search(rf"pkg={re.escape(sys.argv[2])} .*\bid=([13] tag=\S+)", line)
-        versions = notices.setdefault(notice[1], []) if notice else []
-    elif found := re.fullmatch(r"\s*number=(\d+)\s*", line):
-        number = found[1]
-    elif line.strip().startswith("extras="):
-        versions.append({"number": number})
-        number = ""
-    elif versions and (text := re.fullmatch(r"\s*android\.(\w+)=\w+ \((.*)\)\s*", line)):
-        versions[-1][text[1]] = text[2]
-for versions in notices.values():
-    for version in versions[1:] if sys.argv[1] == "public" else versions[:1]:
-        print("|".join(version.get(name, "") for name in ["title", "subText", "text", "number"]))
-' "$1" "$package" | LC_ALL=C sort
-}
-# number <number>: how `notices` has it. Android 9 and older do not tell.
-number() { [ "$api" -lt 29 ] || echo "$1"; }
-# say <private|public> <line>...: whether they say just this.
-say() { [ "$(notices "$1")" = "$(printf '%s\n' "${@:2}" | LC_ALL=C sort)" ]; }
-leave() {
-  shell 'input keyevent HOME'
-  until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
-}
+# stand_in <extras>: PushStandIn.kt says what it does with which.
+stand_in() { shell "am broadcast -n $package/org.usir.app.PushStandIn $1" >/dev/null; }
 
 (cd "$root/app" && flutter build apk --debug --target-platform "$platform")
 # With every permission that a user could give it: to show notifications.
@@ -142,6 +109,15 @@ until_true 30 in_front "$package/" || fail 'the notification does not open the a
 until_true 20 has_no_notice || fail 'the notification is still there'
 echo 'the notification opened the app'
 
+echo '== the app registers with a distributor of UnifiedPush'
+# From Android 12 on the distributor can begin to stay connected in the background only if it has
+# just had the screen.
+registers() { shell 'logcat -d -v raw -s usir-distributor:I' | grep '^the app registers'; }
+stand_in '--es address https://ntfy.sh/front'
+until_true 30 registers || fail 'the app does not register'
+[[ "$(registers)" = *' true' ]] || fail 'the distributor has not had the screen'
+stand_in '--ez withdraw true'
+
 its_network() { grep -m 1 'Active default network' <<<"$(shell 'dumpsys connectivity')"; }
 has_network() { [[ "$(its_network)" =~ [0-9] ]]; }
 to_homeserver() { curl -sSf --noproxy '*' --max-time 10 "$@"; }
@@ -156,8 +132,6 @@ connection_fails() {
   } >&2 || true
   fail "$1"
 }
-# stand_in <extras>: PushStandIn.kt says what it does with which.
-stand_in() { shell "am broadcast -n $package/org.usir.app.PushStandIn $1" >/dev/null; }
 # log_in <whether the notifications may say who wrote what> [<a login that the homeserver has ended>]
 log_in() { stand_in "--es server http://10.0.2.2:$port --es token ${2:-a-token} --ez shows_all $1"; }
 
@@ -281,11 +255,7 @@ push '!channel:a.usir.test' mention-1
 until_true 20 say private "Garden|Birds|New message|$(number 1)" "Garden|Birds|Somebody mentioned you|$(number 1)" ||
   connection_fails 'no notification of its own for the mention'
 
-falls_asleep() { grep -q 'orced in to deep idle' <<<"$(shell 'dumpsys deviceidle force-idle')"; }
-stay_awake
-# Android without Google's part does not fall asleep like that by itself.
-shell 'dumpsys deviceidle enable deep; dumpsys battery unplug; input keyevent SLEEP' >/dev/null
-until_true 30 falls_asleep || fail 'the phone does not fall asleep'
+fall_asleep
 sleep 10
 message 'while the phone sleeps'
 wake_up
@@ -409,13 +379,6 @@ stand_in '--ez connect true'
 until_true 20 asks_twice || connection_fails 'the phone does not go on asking'
 
 process() { shell "pidof $package"; }
-# The number of the task's stack, which on newer Androids is that of the task.
-task() {
-  shell 'am stack list' | awk -v app=" $package/" '
-    match($0, /[Ii]d=[0-9]+ bounds/) && !/taskId/ { id = substr($0, RSTART + 3) + 0 }
-    index($0, app) { print id; exit }'
-}
-has_no_page() { [ -z "$(task)" ]; }
 # The chat with Bob, out of the messages that the phone keeps.
 shows_messages() { grep -q 'Bob' <<<"$(screen_text)"; }
 before="$(process)"
@@ -434,16 +397,12 @@ asks_for_picture() { [ "$(pictures)" -gt "$asked_before" ]; }
 # closes [<command...>]: the app, while it waits for the picture of the community, which never
 # comes. The command runs just before.
 closes() {
-  local page
   tap 社群
   # The login is not a member of it any more, by what this homeserver says.
   tap 以前的社群
   until_true 20 asks_for_picture || fail "the app does not ask for a picture: $(screen_text)"
   "$@"
-  page="$(task)"
-  [ -n "$page" ] || fail "the app has no task: $(shell 'am stack list')"
-  shell "am stack remove $page"
-  until_true 20 has_no_page || fail 'the app is not closed'
+  close_app
   sleep 2
   [ "$(process)" = "$before" ] || fail "the process has ended with the page: $before, $(process)"
 }

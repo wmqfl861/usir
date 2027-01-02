@@ -113,8 +113,8 @@ pub(crate) const DECLARATION_FIELD: &str = "org.usir.identity";
 pub(crate) const MODULE: &str = "identity";
 /// The record of the declaration this device signed last, as canonical JSON.
 const DECLARATION_RECORD: &str = "declaration";
-/// The record of the latest `ts` of a declaration of this device's key
-/// identity that came with a backup.
+/// The record of the latest declaration of the current chain that this device
+/// has had, when that is not the one that it signed last. Only its `ts` counts.
 const DECLARED_TS_RECORD: &str = "declared_ts";
 
 /// The [`IdentityProvider`] of one device.
@@ -452,7 +452,7 @@ impl DeviceIdentity {
 
     /// The declaration this device signed last.
     async fn last_signed(&self) -> Result<Option<Value>> {
-        last_signed(&*self.archive).await
+        kept_declaration(&*self.archive, DECLARATION_RECORD).await
     }
 
     /// The declaration this device signed last, when it still fits: it is of
@@ -519,26 +519,33 @@ impl DeviceIdentity {
 
     /// The `ts` of a new declaration: the start of the day (UTC), so that it
     /// does not tell when the key was rotated, but later than every
-    /// declaration this key identity made before, so that contacts can tell
-    /// an old one shown again. Those are the one this device signed last, one
-    /// that came with a backup, and one of the current chain in the profile,
-    /// which only the current key signs: nobody else can move it.
+    /// declaration of the current chain that this key identity made before,
+    /// so that contacts can tell an old one shown again. Those are the one in
+    /// the profile and all that this device has had, a backup's too. Only the
+    /// current key signs them: nobody else can move it, nor whoever had the
+    /// key before.
     async fn next_ts(&self, own: &Own) -> Result<Timestamp> {
-        let user = own.user_id.as_str();
-        let last = self.last_signed().await?;
-        let last = last.and_then(|last| declaration::signed_ts(&last, user).ok());
         let published = self.published(&own.user_id).await?;
-        let published = published
-            .and_then(|json| Value::from_json(&json))
-            .and_then(|value| declaration::signed_ts(&value, user).ok())
-            .filter(|(keys, _)| keys == own.chain.keys());
+        let published = published.and_then(|json| Value::from_json(&json));
+        let published = published.and_then(|published| ts_of(own, &published));
+        let known = latest_declaration(&*self.archive, own).await?;
+        let previous = published.max(known.map(|(ts, _)| ts));
         let now = self.clock.now().as_millis();
         let today = now - now.rem_euclid(DAY_MS);
-        let previous = last.into_iter().chain(published).map(|(_, ts)| ts);
-        let previous = previous.chain(self.stored(DECLARED_TS_RECORD).await?).max();
         Ok(Timestamp::from_millis(
             previous.map_or(today, |previous| today.max(previous.saturating_add(1))),
         ))
+    }
+
+    /// Lets the next declaration be later than `declaration`, when that is one
+    /// of the chain of `own`, also once this device and the server have
+    /// another one.
+    async fn be_later_than(&self, own: &Own, declaration: &Value) -> Result<()> {
+        let kept = kept_declaration(&*self.archive, DECLARED_TS_RECORD).await?;
+        if ts_of(own, declaration) > kept.and_then(|kept| ts_of(own, &kept)) {
+            self.keep_declaration(DECLARED_TS_RECORD, declaration).await?;
+        }
+        Ok(())
     }
 
     /// Signs a new declaration of the current chain that binds `master_key`,
@@ -577,17 +584,15 @@ impl DeviceIdentity {
             ts,
         )
         .map_err(|error| UsirError::internal(format!("the identity declaration was not signed: {error}")))?;
-        self.keep_declaration(&declaration).await?;
+        self.keep_declaration(DECLARATION_RECORD, &declaration).await?;
         Ok(declaration)
     }
 
-    /// Keeps `declaration` as the one that was signed last.
-    async fn keep_declaration(&self, declaration: &Value) -> Result<()> {
+    async fn keep_declaration(&self, record: &str, declaration: &Value) -> Result<()> {
         let text = declaration
             .to_canonical()
             .map_err(|_| UsirError::internal("the identity declaration is not canonical JSON"))?;
-        self.write_record(DECLARATION_RECORD.to_owned(), Some(text.into_bytes()))
-            .await
+        self.write_record(record.to_owned(), Some(text.into_bytes())).await
     }
 
     /// The declaration in the own profile when it checks out, whatever master
@@ -646,8 +651,13 @@ impl DeviceIdentity {
             if fitting.is_none() {
                 // Another phone has signed it. From now on this one knows for
                 // itself that the identity goes with the key: what the server
-                // hides later does not have it make another.
-                self.keep_declaration(&shown.value).await?;
+                // hides later does not have it make another. It may be an
+                // earlier one than this phone had: the server is back at that
+                // identity.
+                if let Some(last) = self.last_signed().await? {
+                    self.be_later_than(own, &last).await?;
+                }
+                self.keep_declaration(DECLARATION_RECORD, &shown.value).await?;
             }
             return Ok(OwnDeclaration::Published);
         }
@@ -979,6 +989,10 @@ impl IdentityProvider for DeviceIdentity {
         self.read_record_key(recovery).await
     }
 
+    async fn record_key_id(&self) -> Result<Option<String>> {
+        self.kept_key_id().await
+    }
+
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Json) -> Result<Json> {
         let invalid = |error: SealError| UsirError::invalid_input(error.to_string());
         let record = Value::from_json(record).ok_or_else(|| invalid(SealError::NotARecord))?;
@@ -1023,12 +1037,29 @@ impl IdentityProvider for DeviceIdentity {
 // ---------------------------------------------------------------------------
 // Records of the archive
 
-/// The declaration that the device of `archive` signed last.
-async fn last_signed(archive: &dyn Archive) -> Result<Option<Value>> {
-    let text = archive.record(MODULE, DECLARATION_RECORD).await?;
+/// The own declaration that is kept as `record`.
+async fn kept_declaration(archive: &dyn Archive, record: &str) -> Result<Option<Value>> {
+    let text = archive.record(MODULE, record).await?;
     Ok(text
         .and_then(|text| String::from_utf8(text).ok())
         .and_then(|text| crate::canonical_json::parse(&text).ok()))
+}
+
+/// The latest declaration of the current chain of `own` that this device has
+/// had, with its `ts`.
+async fn latest_declaration(archive: &dyn Archive, own: &Own) -> Result<Option<(i64, Value)>> {
+    let last = kept_declaration(archive, DECLARATION_RECORD).await?;
+    let latest = kept_declaration(archive, DECLARED_TS_RECORD).await?;
+    let kept = [last, latest].into_iter().flatten();
+    let of_the_chain = kept.filter_map(|kept| Some((ts_of(own, &kept)?, kept)));
+    Ok(of_the_chain.max_by_key(|(ts, _)| *ts))
+}
+
+/// The `ts` of `declaration`, when it is one of the current chain of `own`.
+/// Contacts compare it among the declarations of one chain only.
+fn ts_of(own: &Own, declaration: &Value) -> Option<i64> {
+    let (keys, ts) = declaration::signed_ts(declaration, own.user_id.as_str()).ok()?;
+    (keys == own.chain.keys()).then_some(ts)
 }
 
 /// Reads what [`put_changed`] wrote. What cannot be read is never taken for

@@ -18,7 +18,8 @@ use super::super::keys::numbered;
 use super::files::bytes;
 use super::*;
 
-/// How many lives there are, and how much happens in each.
+/// How many lives there are, and how much happens in each. `WALK_FROM` and
+/// `WALKS` take others, and more of them.
 const LIVES: u64 = 40;
 const EVENTS: usize = 40;
 
@@ -989,7 +990,9 @@ fn why_not(phone: &Phone, message: &MessageRecord) -> Option<UsirError> {
 
 #[tokio::test]
 async fn whatever_happens_each_message_goes_once() {
-    for seed in 0..LIVES {
+    let number = |name: &str, or: u64| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(or);
+    let from = number("WALK_FROM", 0);
+    for seed in from..from + number("WALKS", LIVES) {
         let mut life = Life::new(seed).await;
         for _ in 0..EVENTS {
             life.goes_on().await;

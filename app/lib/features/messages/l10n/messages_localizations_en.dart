@@ -433,7 +433,21 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesBlockText =>
-      'Their messages and requests no longer reach you, and neither does what they write in communities. They are not told.';
+      'Their messages and requests no longer reach you. In communities that you are both in, you do not see their messages, announcements and files either. They are not told, but the operator of your server can see whom you blocked.';
+
+  @override
+  String messagesBlockManaged(String name) {
+    return 'They are also in “$name”, which you run. Once they are blocked, you cannot see what they say there, so you cannot act on it.';
+  }
+
+  @override
+  String messagesBlockManagedMany(int count) {
+    return 'They are also in $count communities that you run. Once they are blocked, you cannot see what they say there, so you cannot act on it.';
+  }
+
+  @override
+  String get messagesBlockManagedPerhaps =>
+      'If they are also in a community that you run, you cannot see what they say there once they are blocked, so you cannot act on it.';
 
   @override
   String get messagesBlockRequestText =>
@@ -933,6 +947,14 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesBlockedEmpty => 'Nobody is blocked';
+
+  @override
+  String get messagesBlockedAfter =>
+      'After you unblock somebody, the messages that you missed in your private chat still come, as far as the server has kept them. Those in communities do not.';
+
+  @override
+  String get messagesBlockedNoneText =>
+      'Once you block somebody, their messages and requests no longer reach you, and you do not see what they write in communities. You can block somebody in the details of a private chat or on the page of a member.';
 
   @override
   String get messagesBlockedFromMembers =>

@@ -98,8 +98,9 @@ Even with end-to-end encryption, the operators of the servers can still see:
 
 There are no read receipts and no “typing” notices in the first version, so servers cannot see those either.
 
-The app's settings are only on your phone. Just these are kept unencrypted on the server of your account, the first two because it has to act on them, the last so that it comes with you to a new phone:
+The app's settings are only on your phone. Just these are kept unencrypted on the server of your account, where its operator can see them, because the server has to act on them or because they come with you to a new phone:
 
+- whom you blocked. The server goes by this list and no longer sends their messages and invitations to your phone. They cannot see the list, and neither can their servers;
 - which chats and communities you muted, and whether you turned off the reminders of “Ask them to come online”;
 - which phone gets your notifications;
 - in which communities you go by another name and picture.
@@ -211,7 +212,8 @@ Before you send a report, the app says who gets it and what they can see.
 - The app cannot check who wrote the messages that come back from the server, and says so in the chat, for your own as well. The operator of the server could technically leave some out or make some up. If it matters, ask the other person, or look at the old phone. What comes straight from the old phone, or from a backup file, does not depend on the server.
 - A new phone that is restored from the server alone, with neither the old phone nor a backup file, knows the other person of each earlier private chat, and their identity, from an encrypted record on the server that only your keys open. If the server holds the record back or damages it, the app asks you to confirm who the other person is and sends nothing until you do. Only the server can say who it is then, so it is best to verify them in person again. The server could also bring up an old record, but that would fool you only once an earlier identity key of the other person is in somebody else’s hands.
 - The members of communities are not in these records. If somebody has swapped the identity of a member whom you had verified in person, that member only shows as not verified; there is no other warning.
-- Whom you blocked, “Never through the server” and “Hide IP” are not on the server. After restoring from the server alone, you have to set them again.
+- “Never through the server” and “Hide IP” are not on the server. After restoring from the server alone, you have to set them again.
+- Whom you blocked, a new phone learns from the list on your server. The list is not encrypted, and the operator of the server could technically leave somebody out or put somebody in. After restoring from the server alone, look through the blocked accounts in the app; they have only their account IDs there, no names.
 
 ## How long messages are kept {#retention}
 

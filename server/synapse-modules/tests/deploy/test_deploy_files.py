@@ -320,6 +320,27 @@ def test_an_account_gets_into_three_full_communities_in_a_row(tmp_path: Path) ->
     assert limit.burst_count >= 3 * (Limits().max_channels + 1) > 40
 
 
+def test_a_server_that_was_away_is_tried_again_soon() -> None:
+    from synapse.federation.sender.per_destination_queue import CATCHUP_RETRY_INTERVAL
+
+    assert "federation" not in load("dev/synapse/baseline.yaml")
+    federation, default = HomeServerConfig().federation, HomeServerConfig().federation
+    federation.read_config({"federation": load("synapse/production.yaml")["federation"]})
+    default.read_config({})
+    assert federation.destination_min_retry_interval_ms == 60_000
+    # Once it waits for longer than this, it stops to keep in memory what is to be sent there.
+    assert CATCHUP_RETRY_INTERVAL == 3_600_000
+    assert CATCHUP_RETRY_INTERVAL < federation.destination_max_retry_interval_ms <= 7_200_000
+    assert federation.max_long_retry_delay_ms == 10_000
+    assert tries_for_ms(federation) == pytest.approx(tries_for_ms(default), rel=0.05)
+
+
+def tries_for_ms(config: Any) -> int:
+    """How long it goes on with what it is just sending (``MatrixFederationHttpClient``)."""
+    pauses = [4**n * 1000 for n in range(1, config.max_long_retries + 1)]
+    return sum(min(pause, config.max_long_retry_delay_ms) for pause in pauses)
+
+
 def test_synapse_logs_no_requests() -> None:
     config = load("synapse/log.config")
     assert config["loggers"]["synapse.access"]["level"] == "ERROR"

@@ -169,6 +169,8 @@ export interface DeletionWords {
   send: string;
   providerText: (provider: string) => string;
   providerGo: (provider: string) => string;
+  /** Inside another app, where Google lets nobody sign in. */
+  googleInApp: string;
   keyText: readonly string[];
   codeLabel: string;
   verify: string;
@@ -276,6 +278,8 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     providerText: (provider) =>
       `接下来会打开 ${provider} 的登录页面。用注册 U社 时的 ${provider} 账号登录，然后会回到这一页。`,
     providerGo: (provider) => `用 ${provider} 验证`,
+    googleInApp:
+      "这个网页是在别的 App 里打开的，Google 不让在那里登录。先点屏幕角上的 ⋯（更多），选在浏览器里打开。",
     keyText: [
       "用密钥身份（12 个助记词或者密钥文件）注册的账号只能在 App 里注销：打开 U社，在“我的”里选“注销账号”，用这台手机上的密钥确认。",
       "这个网页不会让你输入助记词或者密钥文件。任何网页要你输入它们，都不要输入。",
@@ -381,6 +385,8 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     providerText: (provider) =>
       `This opens ${provider} sign-in. Sign in with the ${provider} account you registered U社 with, and you come back to this page.`,
     providerGo: (provider) => `Verify with ${provider}`,
+    googleInApp:
+      "This page is open inside another app, where Google does not let people sign in. First tap ⋯ (More) in a corner of the screen and choose to open this page in your browser.",
     keyText: [
       "An account registered with a key identity (12 words or a key file) can only be deleted in the app: open U社, go to Me, choose Delete account and confirm with the key on your phone.",
       "This website never asks for your 12 words or your key file. Never enter them on any website.",

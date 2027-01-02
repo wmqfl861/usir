@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/conversation/scroll_test/scroll_test_page.dart';
 import 'package:usir_app/features/measure/archive_page.dart';
 import 'package:usir_app/features/measure/connection_page.dart';
+import 'package:usir_app/features/measure/direct_page.dart';
 import 'package:usir_app/features/measure/measure_page.dart';
 import 'package:usir_app/features/measure/notices_page.dart';
 import 'package:usir_app/features/measure/result_page.dart';
@@ -31,7 +32,7 @@ void main() {
   pageGolden(
     'measure',
     page: () {
-      final kit = newKit()..push = FakePush();
+      final kit = newKit()..startPush = FakePush.new;
       written(kit, '移动-5G-广州', connectionRound(1));
       written(kit, 'Example One-1000000', filledArchive());
       return MeasurePage(kit: kit);
@@ -49,7 +50,12 @@ void main() {
   );
 
   testWidgets('leads to every measurement', (tester) async {
-    final kit = newKit()..push = FakePush();
+    var asksAboutNotices = false;
+    final kit = newKit()
+      ..startPush = () {
+        asksAboutNotices = true;
+        return FakePush();
+      };
     final core = MockUsirApp();
     await pumpPage(tester, core, MeasurePage(kit: kit));
     expect(kit.startedIn, const Duration(milliseconds: 640));
@@ -57,11 +63,16 @@ void main() {
     await tapOn(tester, key('measure.connection'));
     expect(find.byType(ConnectionPage), findsOneWidget);
     await goBack(tester);
+    await tapOn(tester, key('measure.direct'));
+    expect(find.byType(DirectPage), findsOneWidget);
+    await goBack(tester);
     await tapOn(tester, key('measure.archive'));
     expect(find.byType(ArchivePage), findsOneWidget);
     await goBack(tester);
+    expect(asksAboutNotices, isFalse);
     await tapOn(tester, key('measure.notices'));
     expect(find.byType(NoticesPage), findsOneWidget);
+    expect(asksAboutNotices, isTrue);
     await goBack(tester);
     await tapOn(tester, key('measure.scrolling'));
     final scrolling = tester.element(find.byType(ScrollTestPage));

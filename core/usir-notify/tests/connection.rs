@@ -398,6 +398,28 @@ fn a_busy_room_does_not_keep_the_phone_awake() {
     assert_eq!(world.happens().last().unwrap(), "asks for 270 s");
 }
 
+/// The user has written to somebody, closes the app and waits for an answer.
+#[test]
+fn it_does_not_rest_once_the_user_has_left_the_app() {
+    let mut world = World::new();
+    for _ in 0..12 {
+        world.happens();
+        world.answers(Ok(()));
+        world.happens();
+        world.clock.advance_to_next();
+    }
+    world.happens();
+    world.answers(Ok(()));
+    assert_eq!(world.happens().last().unwrap(), "rests");
+    world.system(|told| told.leaves += 1);
+    assert_eq!(world.happens(), ["wakes", "asks for 270 s"]);
+    // And from there on as in the beginning.
+    for _ in 0..5 {
+        world.answers(Ok(()));
+        assert_eq!(world.happens(), ["looks after $1", "asks for 270 s"]);
+    }
+}
+
 #[test]
 fn it_ends_with_the_login_or_when_it_is_told() {
     let mut world = World::new();

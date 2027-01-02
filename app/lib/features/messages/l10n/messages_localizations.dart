@@ -786,8 +786,26 @@ abstract class MessagesLocalizations {
   /// Explains messagesBlockTitle.
   ///
   /// In zh, this message translates to:
-  /// **'对方的消息和请求都不再送到你这里，包括对方在社群里发的消息。对方不会知道。'**
+  /// **'对方的消息和请求都不再送到你这里。你们都在的社群里，对方发的消息、公告和文件你也看不到。对方不会知道，但是你的服务器的运营者看得到你拉黑了谁。'**
   String get messagesBlockText;
+
+  /// Follows messagesBlockText when the user is the owner or an admin of one community that the other person is in.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方也在你管理的“{name}”里。拉黑以后你看不到对方在那里说了什么，也就管不了。'**
+  String messagesBlockManaged(String name);
+
+  /// Follows messagesBlockText like messagesBlockManaged, when there is more than one such community.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方也在你管理的 {count} 个社群里。拉黑以后你看不到对方在那里说了什么，也就管不了。'**
+  String messagesBlockManagedMany(int count);
+
+  /// Follows messagesBlockText instead of messagesBlockManaged when the user runs a community and the app does not know whether the other person is in it, such as for an ordinary member of another community, whose account it does not know.
+  ///
+  /// In zh, this message translates to:
+  /// **'要是对方也在你管理的社群里，拉黑以后你看不到对方在那里说了什么，也就管不了。'**
+  String get messagesBlockManagedPerhaps;
 
   /// Follows messagesBlockText in the question before the user blocks somebody whose request for a private chat they have not answered. The way to report is on the same page.
   ///
@@ -1616,6 +1634,18 @@ abstract class MessagesLocalizations {
   /// In zh, this message translates to:
   /// **'没有拉黑任何人'**
   String get messagesBlockedEmpty;
+
+  /// Above the list of those whom the user has blocked, each with a button that unblocks them.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消拉黑以后，私聊里漏掉的消息，服务器还留着的会补上；社群里漏掉的不会。'**
+  String get messagesBlockedAfter;
+
+  /// Below the title of the empty list of blocked accounts.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉黑一个人以后，对方的消息和请求都不再送到你这里，在社群里也看不到对方说的话。在私聊信息和成员资料里可以拉黑。'**
+  String get messagesBlockedNoneText;
 
   /// Stands for the account ID of a blocked account that the user knows only from a member list.
   ///

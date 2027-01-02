@@ -482,8 +482,9 @@ function deletionPage(language: Language, config: SiteConfig): Page {
     (method) =>
       html`<button type="button" class="button secondary" id="method-${method}" aria-pressed="false">${words.method[method]}</button>`,
   );
+  const inApp = html`<p class="first" id="google-in-app" hidden>${words.googleInApp}</p>\n`;
   const providerPanel = (provider: Provider) => html`<section id="${provider}" hidden>
-<p>${words.providerText(providerName(provider))}</p>
+${provider === "google" ? inApp : ""}<p>${words.providerText(providerName(provider))}</p>
 <p class="actions"><button type="button" class="button" id="${provider}-go">${words.providerGo(providerName(provider))}</button></p>
 </section>
 `;

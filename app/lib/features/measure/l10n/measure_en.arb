@@ -38,7 +38,7 @@
   "measureDelete": "Delete",
   "measureDeleteAsk": "Delete these results?",
   "measureDeleteText": "You cannot get them back unless you have shared them.",
-  "measureArchiveHow": "The app writes made-up messages, then opens and scrolls them as you would. In between you close the app and open it again. It neither reads nor changes your own messages.",
+  "measureArchiveHow": "The app writes made-up messages, then opens and scrolls them as you would. In between you restart your phone. It neither reads nor changes your own messages.",
   "measureArchiveSize": "How many messages",
   "measureArchiveMillion": "One million",
   "measureArchiveMillionAbout": "Needs 1.4 GB of space, and 5 to 10 minutes to write",

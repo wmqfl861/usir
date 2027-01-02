@@ -403,6 +403,8 @@ async fn operators_remove_restore_and_approve_communities() {
     );
     assert_eq!(dir.submit(HS2, &listed.id).await.0, 202);
     assert_eq!(dir.status(HS2, &listed.id).await.as_deref(), Some("review"));
+    let (_, queue) = dir.admin("GET", "/admin/v1/review_queue", None).await;
+    assert_eq!(queue["items"][0]["approved"], json!(false));
 
     // Unknown communities and malformed requests.
     let unknown = format!("/admin/v1/listings/{HS2}/{}", space(HS2, 9).id);
@@ -999,8 +1001,9 @@ async fn a_community_is_found_by_its_name_its_server_and_its_id() {
     dir.finish().await;
 }
 
-/// The backend session of another operator.
-const OTHER_SESSION: &str = "T3RoZXItc2Vzc2lvbi1fLQ";
+/// The backend session of another operator, with both of the characters that base64url has
+/// besides letters and digits.
+const OTHER_SESSION: &str = "T3RoZXIt_2Vzc2lvbi1f-A";
 
 /// What a session did, and what was done to a community and to a report before.
 #[tokio::test]
@@ -1594,6 +1597,23 @@ async fn lists_come_in_pages() {
     seen.sort_by_key(|e| e["space_id"].as_str().map(str::to_owned));
     seen.dedup();
     assert_eq!(seen.len(), 55);
+
+    // So does the queue, once a keyword holds all of them.
+    let keywords = json!({"v": 1, "items": ["桌游"]});
+    let (status, _) = dir.admin("PUT", "/admin/v1/keywords", Some(keywords)).await;
+    assert_eq!(status, 200);
+    let (_, first) = dir.admin("GET", "/admin/v1/review_queue", None).await;
+    assert_eq!(first["items"].as_array().map(Vec::len), Some(50));
+    let cursor = first["next_cursor"].as_str().expect("more").to_owned();
+    let (_, second) = dir
+        .admin(
+            "GET",
+            &format!("/admin/v1/review_queue?cursor={cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(second["items"].as_array().map(Vec::len), Some(5));
+    assert!(second.get("next_cursor").is_none());
     for bad in [
         "/admin/v1/listings?status=bogus",
         "/admin/v1/listings?cursor=nope",

@@ -30,9 +30,14 @@ class MeasureKit {
   /// How long the app took to start, until its first page was there.
   Duration? startedIn;
 
-  /// What has pushes come to this phone, from when the core library is open;
-  /// null on a phone where none can come yet.
-  PhonePush? push;
+  /// Starts [push], from when the core library is open; null on a phone where
+  /// no pushes can come yet.
+  PhonePush Function()? startPush;
+
+  /// What has pushes come to this phone. It starts when the page about them
+  /// opens the first time: the phone then asks the tester whether the app may
+  /// show notices, and no other test needs any.
+  late final PhonePush push = startPush!();
 
   File get _settings => File('${directory.path}/settings.json');
 
