@@ -58,7 +58,11 @@
 //!   is a warning.
 //! - An account that the user blocked gets no answer and its requests do not
 //!   show. Nothing it writes shows, and it gets no receipt. A block is per
-//!   account and outlives the chats.
+//!   account and outlives the chats. The server of this account knows whom it
+//!   blocks as well, as its ignore list: it lets through nothing that they
+//!   write, and the account's next phone blocks them from its first sync on.
+//!   Once the user unblocks a peer and the server knows, this phone gets from
+//!   there what the peer wrote meanwhile.
 //! - What a message is numbered and when it goes again is up to the
 //!   [`Delivery`](crate::delivery::Delivery) of its chat. Messages go
 //!   through the server only while both sides allow it: one side that says
@@ -181,8 +185,6 @@
 //!   clears it. What came only through the server waits for the user, but for
 //!   the small versions of images; what was on its way from the peer's phone
 //!   goes on from the server by itself.
-//!
-//! Still to come: the block list on the server (C2 has no call for it yet).
 
 mod calls;
 mod channels;
@@ -192,6 +194,7 @@ mod files;
 mod found;
 mod gaps;
 mod giving;
+mod ignoring;
 mod import;
 mod incoming;
 mod jobs;
@@ -846,7 +849,8 @@ impl Engine {
 
     /// Blocks an account; does nothing when it is blocked. `name` and
     /// `shown` are for [`Block`]. Fails with `USIR_CLIENT_INVALID_INPUT` for
-    /// this account itself, and for what is not an account ID.
+    /// this account itself, and for what is not an account ID. The server of
+    /// this account hears of it as soon as it can be reached.
     pub async fn block(&self, user: UserId, name: Option<String>, shown: bool) -> Result<()> {
         self.call(|reply| Command::Block {
             user,

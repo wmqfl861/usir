@@ -214,6 +214,7 @@ impl Core {
     /// until the archive has it.
     pub async fn on_synced(&mut self, saved: oneshot::Sender<()>) {
         self.on_server();
+        self.take_in_ignore_list().await;
         self.place_rooms().await;
         self.place_found().await;
         self.write_lost_records();

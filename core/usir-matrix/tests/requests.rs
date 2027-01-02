@@ -10,12 +10,13 @@
 //! fetch the same again and again, rooms that the server's list no longer has
 //! are gone, a sync brings no more than this device needs, what it leaves out
 //! of a new room can be had in full, members whom only the whole list of a
-//! room names are known, and a list that comes late or not at all does no
-//! harm.
+//! room names are known, a list that comes late or not at all does no harm,
+//! and the client goes on when the phone's storage has lost a part of what
+//! the server has told it.
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::pin::pin;
@@ -29,7 +30,7 @@ use matrix_sdk::reqwest::Url;
 use serde_json::{Value, json};
 use tokio::net::TcpSocket;
 use usir_matrix::selfcheck::ask_versions;
-use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
+use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig, mend};
 use usir_testkit::clock::ManualClock;
 use usir_types::archive::codes::STORAGE_FULL;
 use usir_types::error::codes::{CANCELLED, CERTIFICATE_DATE, M_FORBIDDEN, M_LIMIT_EXCEEDED};
@@ -183,14 +184,18 @@ async fn open(config: MatrixConfig) -> MatrixClient {
 
 async fn client_with(config: MatrixConfig) -> MatrixClient {
     let client = open(config).await;
-    let session = Session {
+    let restored = client.restore_session(alices_session()).await;
+    restored.expect("restore the session");
+    client
+}
+
+fn alices_session() -> Session {
+    Session {
         user_id: UserId::new("@alice:example.org"),
         device_id: DeviceId::new("ALICEDEVICE"),
         access_token: "token".to_owned(),
         refresh_token: None,
-    };
-    client.restore_session(session).await.expect("restore the session");
-    client
+    }
 }
 
 async fn join_answered_with(status: u16, body: &'static str) -> (UsirError, usize) {
@@ -993,6 +998,110 @@ fn a_sync_that_ran_out_of_space_waits_for_more() {
         store.execute_batch("DROP TRIGGER broken").expect("mend it");
         sync().await.expect("that had nothing to do with the space");
         assert_eq!(server.requests(), 7);
+    });
+}
+
+/// The phone's storage loses what it has of a page of the file `store`: of the
+/// last one of `table`, or of the first of all.
+fn damage(dir: &tempfile::TempDir, store: &str, table: Option<&str>) {
+    let path = dir.path().join(store);
+    let page: u64 = {
+        let store = rusqlite::Connection::open(&path).expect("open the store");
+        // All of it goes from the log to the file.
+        let written = store.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i64>(0));
+        assert_eq!(written, Ok(0), "somebody has the store open");
+        table.map_or(1, |table| {
+            let last = "SELECT pageno FROM dbstat WHERE name = ?1 ORDER BY path DESC LIMIT 1";
+            store
+                .query_row(last, [table], |row| row.get(0))
+                .expect("there is such a table")
+        })
+    };
+    let mut file = fs::OpenOptions::new().write(true).open(path).expect("open the file");
+    file.seek(SeekFrom::Start((page - 1) * 4096)).expect("go to the page");
+    file.write_all(&[0; 4096]).expect("write the page");
+}
+
+/// What the server can give once more a device can do without, whether a start
+/// finds out that it is damaged or a sync. It has the same keys as before, and
+/// the next sync brings everything.
+#[test]
+fn a_device_goes_on_without_its_damaged_stores() {
+    usir_testkit::block_on(async {
+        let syncs = Arc::new(Mutex::new(Vec::new()));
+        let syncs_of_server = Arc::clone(&syncs);
+        let answers = move |request: &str, stream: &mut TcpStream| {
+            if !request.contains("/sync?") {
+                return stream.write_all(written(404, NOT_FOUND).as_bytes());
+            }
+            let is_first = !request.contains("since=");
+            syncs_of_server.lock().expect("the syncs").push(is_first);
+            // So many that the store needs several pages for them.
+            let others = (0..20).map(|n| member(&format!("@{n}:example.org"), &format!("$join-{n}"), "join"));
+            let mut here = vec![member(ALICE, "$alice", "join")];
+            here.extend(others);
+            let news = match is_first {
+                true => sync_with("s1", changes(21, &here)),
+                false => sync_with("s2", changes(22, &[member(BOB, "$bob", "join")])),
+            };
+            stream.write_all(written(200, &news).as_bytes())
+        };
+        let server = TestServer::writing(Arc::new(answers), "/sync?");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let starts = async || {
+            let client = MatrixClient::new(MatrixConfig::new(&server.url, dir.path()), &[7; 32]).await?;
+            client.restore_session(alices_session()).await?;
+            Ok::<_, UsirError>(client)
+        };
+        // Whether the device is who it was, and its sync was a first one.
+        let phone = starts().await.expect("a new device");
+        phone.sync_once(Duration::ZERO).await.expect("the first sync");
+        let signed = phone.sign_with_device_key("it is me").await.expect("sign");
+        drop(phone);
+        let goes_on = async || {
+            mend(dir.path()).expect("its keys are there");
+            let phone = starts().await.expect("it opens again");
+            phone.sync_once(Duration::ZERO).await.expect("sync");
+            assert_eq!(phone.sign_with_device_key("it is me").await, Ok(signed));
+            assert_eq!(syncs.lock().expect("the syncs").last(), Some(&true));
+            phone.sync_once(Duration::ZERO).await.expect("the next one");
+            assert_eq!(syncs.lock().expect("the syncs").last(), Some(&false));
+        };
+        goes_on().await;
+
+        // A start reads the tables that have grown a lot since the one before.
+        drop(starts().await.expect("open again"));
+        damage(&dir, "matrix-sdk-state.sqlite3", Some("member"));
+        let phone = starts().await.expect("a start does not read that");
+        for _ in 0..2 {
+            let refused = phone.sync_once(Duration::ZERO).await.unwrap_err();
+            assert_eq!(refused.code, codes::STORES_DAMAGED, "{refused}");
+        }
+        drop(phone);
+        goes_on().await;
+        for store in ["state", "event-cache", "media"] {
+            damage(&dir, &format!("matrix-sdk-{store}.sqlite3"), None);
+            let refused = starts().await.err().expect("it cannot be read");
+            assert_eq!(refused.code, codes::STORES_DAMAGED, "{store}: {refused}");
+            goes_on().await;
+        }
+
+        // Nobody can give it its keys once more, and nothing is thrown away.
+        let stores = || {
+            let files = fs::read_dir(dir.path()).expect("the stores");
+            let names = files.map(|file| file.expect("a file").file_name());
+            names
+                .filter(|name| name.to_string_lossy().ends_with(".sqlite3"))
+                .count()
+        };
+        for table in [Some("session"), None] {
+            damage(&dir, "matrix-sdk-crypto.sqlite3", table);
+            assert_eq!(mend(dir.path()).unwrap_err().code, codes::STORES_DAMAGED);
+            assert_eq!(stores(), 4);
+        }
+        fs::remove_file(dir.path().join("matrix-sdk-crypto.sqlite3")).expect("remove it");
+        assert!(mend(dir.path()).is_err());
+        assert_eq!(stores(), 3);
     });
 }
 

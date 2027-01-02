@@ -38,6 +38,9 @@ export interface LandingWords {
   invalidText: string;
   /** What to do first, by what shows the page; nothing in a browser on a phone. */
   first: Readonly<Record<Exclude<Where, "browser">, string>>;
+  /** On a computer, above the QR code of the link, and what that is for whoever does not see it. */
+  scan: string;
+  code: string;
   open: string;
   download: string;
   copy: string;
@@ -78,6 +81,8 @@ export const LANDING: Readonly<Record<Language, LandingWords>> = {
       app: "这个网页是在别的 App 里打开的，那里多半打不开 U社。点屏幕角上的 ⋯（更多），选在浏览器里打开。",
       computer: "U社 是手机上的 App，iPhone 和安卓手机都能用。把这个链接发到手机上，在手机上打开。",
     },
+    scan: "U社 是手机上的 App，iPhone 和安卓手机都能用。用手机的相机，或者用 U社 的“扫一扫”，扫下面的二维码。",
+    code: "这个链接的二维码",
     open: "在 U社 里打开",
     download: "下载 U社",
     copy: "复制链接",
@@ -108,6 +113,8 @@ export const LANDING: Readonly<Record<Language, LandingWords>> = {
       computer:
         "U社 is an app for phones, both iPhone and Android. Send this link to your phone and open it there.",
     },
+    scan: "U社 is an app for phones, both iPhone and Android. Scan the code below with your phone's camera, or with “Scan a QR code” in U社.",
+    code: "The QR code of this link",
     open: "Open in U社",
     download: "Get U社",
     copy: "Copy the link",

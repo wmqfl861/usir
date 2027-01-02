@@ -123,6 +123,10 @@ pub mod codes {
     /// this device ([`super::MatrixGateway::send_message`]; `Network`). After
     /// any other failure of the network the server may have the message.
     pub const NOT_SENT: &str = "USIR_MATRIX_NOT_SENT";
+    /// Something in the stores of this device cannot be read: the phone's
+    /// storage has gone bad there (`Internal`). That does not pass. Once the
+    /// device is closed, [`super::Devices::mend`] may help.
+    pub const STORES_DAMAGED: &str = "USIR_MATRIX_STORES_DAMAGED";
 
     /// This device knows the Megolm session of an event only from a later
     /// message index than the event's, so it cannot give the key of
@@ -1188,6 +1192,18 @@ pub trait Devices: Send + Sync {
     /// [`MatrixGateway::restore_session`] comes next. One device per
     /// directory and one at a time.
     async fn open(&self, homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> Result<Device>;
+
+    /// Has the device in `store_dir` go on although a part of its stores is
+    /// damaged ([`codes::STORES_DAMAGED`]). Nobody may have it open, and
+    /// [`Self::open`] comes next.
+    ///
+    /// It keeps its keys, and is the same device as before. What the server
+    /// can give once more is gone: the next sync brings everything, as the
+    /// first one of a new device does.
+    ///
+    /// Fails, and changes nothing, when what only this device has is damaged
+    /// as well. Then the user has to log in again.
+    async fn mend(&self, store_dir: &Path) -> Result<()>;
 }
 
 /// A device: all of its interfaces.
@@ -1304,6 +1320,9 @@ pub trait MatrixGateway: Send + Sync {
     /// [`STORAGE_FULL`](crate::archive::codes::STORAGE_FULL). Once a sync has
     /// failed with that for want of more, the phone has to have so much more
     /// than then, or some minutes have to pass.
+    ///
+    /// When the stores of this device are damaged where a sync reads or
+    /// writes, each one fails with [`codes::STORES_DAMAGED`].
     ///
     /// Whoever starts a sync waits for its end: when its future is dropped
     /// while it is at the server's answer, what that has is missing until the
@@ -1919,6 +1938,29 @@ pub trait MatrixGateway: Send + Sync {
 
     /// Sets room account data of the logged-in account.
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()>;
+
+    /// Whom the homeserver of the logged-in account keeps away from it: the
+    /// account's ignore list ([`Self::set_ignore_list`]), as the last sync of
+    /// this device has it. `None` before a sync has told of one. Asks nobody,
+    /// and what was written since the last sync is not in there yet.
+    async fn ignore_list(&self) -> Result<Option<BTreeSet<UserId>>> {
+        Err(UsirError::unsupported("ignore_list"))
+    }
+
+    /// Writes the ignore list of the logged-in account
+    /// (`m.ignored_user_list`) over the one that it has. It holds for all
+    /// devices of the account, and its homeserver can read it.
+    ///
+    /// From then on the server gives the account nothing of what these
+    /// accounts write in any room, in a sync or when it is asked
+    /// ([`Self::event`], [`Self::fill_gap`]), and no invitation of theirs. It
+    /// does not say that it leaves something out, and nothing of that comes by
+    /// itself once an account is off the list. State events and messages to
+    /// devices come as before.
+    async fn set_ignore_list(&self, users: &BTreeSet<UserId>) -> Result<()> {
+        let _ = users;
+        Err(UsirError::unsupported("set_ignore_list"))
+    }
 
     /// Shows the logged-in account in `room` as `profile` says: writes its
     /// member event there anew, for which the server fills in what `profile`

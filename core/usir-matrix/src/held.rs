@@ -22,6 +22,8 @@ use matrix_sdk_base::crypto::store::DynCryptoStore;
 use serde_json::{Value, json};
 use usir_types::{MasterKey, Result, UsirError};
 
+use crate::error::stores_error;
+
 /// The custom value of the crypto store that keeps the list.
 const STORE_KEY: &str = "org.usir.held_master_keys";
 
@@ -41,7 +43,7 @@ impl HeldIdentities {
         store
             .set_custom_value(STORE_KEY, to_bytes(&keys))
             .await
-            .map_err(|e| UsirError::internal(format!("note the identity of the account: {e}")))
+            .map_err(|e| stores_error("note the identity of the account", &e))
     }
 }
 
@@ -51,7 +53,7 @@ pub(crate) async fn load(store: &DynCryptoStore) -> Result<Vec<MasterKey>> {
     let stored = store
         .get_custom_value(STORE_KEY)
         .await
-        .map_err(|e| UsirError::internal(format!("read the identities of the account: {e}")))?;
+        .map_err(|e| stores_error("read the identities of the account", &e))?;
     match stored {
         None => Ok(Vec::new()),
         Some(bytes) => {

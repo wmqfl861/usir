@@ -59,6 +59,8 @@ pub const NOTICED: Duration = Duration::from_secs(15);
 /// How many rows of a backup the app takes in at once: so few that the parts
 /// of a chat come one after the other.
 const ROWS_AT_ONCE: usize = 5;
+/// The account data of whom the server keeps away from an account.
+const IGNORE_LIST: &str = "m.ignored_user_list";
 
 /// The server and everything outside the phones.
 pub struct World {
@@ -1018,6 +1020,27 @@ impl World {
         self.call(async move { view::read_blocks(&*disk).await.unwrap() })
     }
 
+    /// Whom it blocks.
+    pub fn blocked(&mut self, phone: &Phone) -> BTreeSet<UserId> {
+        self.blocks(phone).into_iter().map(|block| block.user).collect()
+    }
+
+    /// Whom the server keeps away from the user of `phone`; `None` when
+    /// nobody ever told it.
+    pub fn ignore_list(&self, phone: &Phone) -> Option<BTreeSet<UserId>> {
+        let content = self.server.account_data(&phone.user, IGNORE_LIST)?;
+        let users = content["ignored_users"].as_object().unwrap().keys();
+        Some(users.map(|user| UserId::new(user.as_str())).collect())
+    }
+
+    /// Another app of the user of `phone` writes that list.
+    pub fn write_ignore_list(&self, phone: &Phone, users: &[&UserId]) {
+        let users = users.iter().map(|user| (user.to_string(), json!({})));
+        let content = json!({ "ignored_users": users.collect::<Map<_, _>>() });
+        let written = self.server.set_account_data(&phone.user, IGNORE_LIST, Some(content));
+        written.unwrap();
+    }
+
     /// The user confirms the identity that the last check of `user` found.
     pub fn confirm(&mut self, phone: &Phone, user: &UserId) {
         let (identity, user) = (phone.identity.clone(), user.clone());
@@ -1323,7 +1346,8 @@ impl World {
 
     /// Whether the phone has had the first sync of its login.
     pub fn has_synced(&mut self, phone: &Phone) -> bool {
-        self.record(phone, "device") == json!({ "device": phone.session.device_id, "has_synced": true })
+        let record = self.record(phone, "device");
+        record["device"] == phone.session.device_id.as_str() && record["has_synced"] == true
     }
 }
 
