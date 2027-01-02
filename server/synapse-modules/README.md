@@ -339,7 +339,7 @@ relay:
 ## 数据表和升级脚本
 
 - 每个子包的脚本放在 `usir_synapse/<子包>/migrations/`，文件名是 `NNN_说明.sql`，从 001 起连续编号。合并之后的脚本不再修改，改动写成新脚本。
-- 脚本里出现的表和索引都以 `usir_<子包>_` 开头。模块不读写 Synapse 自己的表，需要时经 Synapse 的管理接口完成。两处例外，都只删除，因为 Synapse 没有设置也没有接口能做：`common/visits.py` 的来访记录，`common/deletion.py` 的房间状态变化记录。
+- 脚本里出现的表和索引都以 `usir_<子包>_` 开头。模块不写 Synapse 自己的表，需要时经 Synapse 的管理接口完成。三处例外，因为 Synapse 没有设置也没有接口能做：`common/visits.py` 删来访记录，`common/deletion.py` 删房间状态变化的记录，`retention/gaps.py` 在 Synapse 清除一个房间的旧消息以后，把“还缺哪些消息”写回原来的样子。
 - 只允许 `CREATE TABLE`、`CREATE [UNIQUE] INDEX`、`ALTER TABLE`、`DROP TABLE`、`DROP INDEX`、`INSERT`、`UPDATE`、`DELETE`。SQL 要同时能在 PostgreSQL（部署）和 SQLite（单元测试）上运行，参数用 `?`。
 - 语句以行末的 `;` 分隔，`;` 不出现在别处；`--` 开始注释。
 - 启动时在主进程上把所有待执行的脚本放在一个事务里执行，各子包的版本记在 `usir_common_schema_versions`。数据库比代码新时停止启动，不支持降级。
