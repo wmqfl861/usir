@@ -203,10 +203,11 @@ impl Work<'_> {
         };
 
         // Where the archive has the first of the latest in the room, it has what
-        // was before that, or there is a gap.
+        // was before that, or there is a gap. So it is when the same comes
+        // again: some of what was missing can have come since.
         let first = events.iter().position(|event| is_message(event));
-        let mut up_to_first = known[..first.map_or(known.len(), |at| at + 1)].iter().flatten();
-        let has_first = is_in_order && up_to_first.any(is_proven);
+        let up_to_first = first.map_or(known.len(), |at| at + 1);
+        let has_first = up_to_first <= again && known[..up_to_first].iter().flatten().any(is_proven);
         let gap = stretch.gap.filter(|_| cut.is_none() && !has_first);
         let mut gap = gap.map(|gap| (self.id_of(gap), gap.clone()));
 

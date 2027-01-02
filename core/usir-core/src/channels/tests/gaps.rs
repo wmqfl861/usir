@@ -572,17 +572,13 @@ async fn a_sync_can_come_again_with_more() {
         }
         let alice = community.reopen(alice).await;
         alice.sync().await;
-        let latest = [&LATEST[4..], &["16", "17", "18", "19"]].concat();
-        let shown = [&["…", "0", "…"], &LATEST[..4], &["…"], &latest[..]].concat();
+        // It begins with "10", and nothing is missing before that.
+        let latest = [&LATEST[..], &["16", "17", "18", "19"]].concat();
+        let shown = [&["…", "0", "…"], &latest[..]].concat();
         assert_eq!(alice.stands().await, stand(&shown, 15, None));
 
-        // The latter one stands for all since "0".
-        alice.fills(&alice.gap_after("9").await).await;
-        let all = [&["1", "2", "3", "4", "5"], &LATEST[..4], &latest[..]].concat();
-        let shown = [&["…", "0", "…"], &all[..]].concat();
-        assert_eq!(alice.stands().await, stand(&shown, 20, None));
         alice.fills(&alice.gap_after("0").await).await;
-        let shown = [&["…", "0"], &all[..]].concat();
+        let shown = [&["…", "0", "1", "2", "3", "4", "5"], &latest[..]].concat();
         assert_eq!(alice.stands().await, stand(&shown, 20, None));
     }
 }
@@ -869,7 +865,7 @@ async fn a_sync_can_come_again_without_its_last_message() {
     let alice = community.reopen(alice).await;
     alice.sync().await;
     // It begins with another one, for it says that one was deleted.
-    let shown = [&["…", "0", "…", "6", "…"], &LATEST[1..9], &["recalled by Sender"]].concat();
+    let shown = [&["…", "0", "…"], &LATEST[..9], &["recalled by Sender"]].concat();
     assert_eq!(alice.stands().await, stand(&shown, 10, None));
 }
 
@@ -1061,6 +1057,32 @@ async fn what_came_before_another_sync_is_known_again() {
     assert_eq!(there.0[..4], ["…", "0", "…", "6"]);
     let topic = community.event("topic", "bob", "m.room.topic", json!({ "topic": "Tea" }));
     alice.hear(&[SyncItem::State(topic)]).await;
+    alice.hear(&items).await;
+    assert_eq!(alice.stands().await, there);
+}
+
+/// The app ended before it had noted how far it was, and the user had looked
+/// at what was missing by then.
+#[tokio::test]
+async fn what_comes_again_is_not_missing_again() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    bob.says("0").await;
+    alice.sync().await;
+    for body in 1..=15 {
+        bob.says(&body.to_string()).await;
+    }
+    let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    alice.hear(&items).await;
+    alice.fills_page(&alice.gap_after("0").await, 3).await;
+    let there = alice.stands().await;
+    assert_eq!(there.0[..4], ["…", "0", "…", "3"]);
+    alice.hear(&items).await;
+    assert_eq!(alice.stands().await, there);
+
+    alice.fills(&alice.gap_after("0").await).await;
+    let there = alice.stands().await;
+    assert_eq!(there.0[..4], ["…", "0", "1", "2"]);
     alice.hear(&items).await;
     assert_eq!(alice.stands().await, there);
 }
