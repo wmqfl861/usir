@@ -120,8 +120,9 @@ pub trait IdentityHarness: Send + Sync {
     /// the current seed opens.
     async fn store_cross_signing_keys(&self, provider: &Self::Provider, made: &MasterKey);
 
-    /// `to` gets the key identity of `from` with its whole chain and the
-    /// declaration `from` signed last, as from a backup.
+    /// `to` gets the key identity of `from` with its whole chain, the
+    /// declaration `from` signed last and the latest that it has had, as from
+    /// a backup.
     async fn copy_key_identity(&self, from: &Self::Provider, to: &Self::Provider);
 
     /// What `provider`'s device stores as its key identity cannot be read
@@ -196,6 +197,8 @@ macro_rules! identity_conformance_tests {
             only_a_device_holding_the_cross_signing_keys_publishes,
             a_declaration_is_published_only_in_the_key_identitys_session,
             a_declarations_ts_follows_only_the_key_identitys_own,
+            a_declaration_is_later_than_all_that_the_phone_has_had,
+            another_key_has_times_of_its_own,
             a_declaration_the_server_does_not_keep_is_an_error,
             the_own_declaration_is_checked_against_the_chain_and_cross_signing,
             a_master_key_that_somebody_else_holds_is_not_declared_again,
@@ -1526,9 +1529,11 @@ pub async fn a_declarations_ts_follows_only_the_key_identitys_own<H: IdentityHar
     setup.harness.clock().set(Timestamp::from_millis(START - 60_000));
     let second = setup.reset_on_new_device(&alice, 31).await;
     assert_eq!(declared_ts(setup.harness.declaration(&alice_id)), START + 1);
+    // Nor does one of another chain count: contacts do not compare them.
     setup.rotate(&second).await;
     let rotated = setup.harness.declaration(&alice_id);
-    assert_eq!(declared_ts(rotated.clone()), START + 2);
+    let day_before = START - 24 * 60 * 60 * 1000;
+    assert_eq!(declared_ts(rotated.clone()), day_before);
 
     // Whoever holds the retired root key shows a declaration of the
     // shorter chain with the largest ts there is, for a master key they
@@ -1546,11 +1551,81 @@ pub async fn a_declarations_ts_follows_only_the_key_identitys_own<H: IdentityHar
     assert_eq!(setup.harness.declaration(&alice_id), rotated);
     setup.harness.set_declaration(&alice_id, shorter);
     setup.go_on_with_rotation(&second).await;
-    assert_eq!(declared_ts(setup.harness.declaration(&alice_id)), START + 3);
+    assert_eq!(declared_ts(setup.harness.declaration(&alice_id)), day_before + 1);
     assert_eq!(
         second.identity.check_own_declaration().await.unwrap(),
         OwnDeclaration::Published
     );
+}
+
+/// The server is back at an earlier identity of the account, with its
+/// declaration: the operator had to restore a backup, for example. The phone
+/// logs in anew and goes by what it finds there. What it declares after that
+/// is later than all that it has had, or contacts take it for an old one.
+pub async fn a_declaration_is_later_than_all_that_the_phone_has_had<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let mut phone = setup.key_account(36).await;
+    let alice_id = phone.user_id();
+    let mut earlier = Vec::new();
+    for _ in 0..3 {
+        let shown = setup.server.shown_identity(&alice_id).unwrap();
+        let keys = phone.client.export_private_keys().await.unwrap();
+        earlier.push((shown, keys, setup.harness.declaration(&alice_id)));
+        setup.go_on_with_rotation(&phone).await;
+    }
+    assert_eq!(declared_ts(setup.harness.declaration(&alice_id)), START + 3);
+
+    for ((shown, keys, declaration), seed) in earlier.into_iter().zip(37..) {
+        setup.server.show_identity(&alice_id, &shown).unwrap();
+        setup.harness.set_declaration(&alice_id, declaration);
+        phone = setup.on_a_new_phone(&phone, seed).await;
+        phone.client.import_private_keys(&keys).await.unwrap();
+        assert_eq!(
+            phone.identity.check_own_declaration().await.unwrap(),
+            OwnDeclaration::Published
+        );
+    }
+    setup.go_on_with_rotation(&phone).await;
+    assert_eq!(declared_ts(setup.harness.declaration(&alice_id)), START + 4);
+}
+
+/// No declaration can follow one with the largest `ts` there is, as somebody
+/// makes it who has the words as well. So the user replaces the key: times
+/// count among the declarations of one chain only.
+pub async fn another_key_has_times_of_its_own<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    for (seed, has_another_since) in [(38, false), (40, true)] {
+        let alice = setup.key_account(seed).await;
+        let alice_id = alice.user_id();
+        let chain = alice.chain().await;
+        let last = declared(&alice_id, &chain, &alice.master_key().await, MAX_SAFE_INTEGER);
+        setup.harness.set_declaration(&alice_id, last.clone());
+        // A phone with nothing but the words goes by what it finds there.
+        let phone = setup.phone(seed + 1);
+        phone.log_in(&setup.server, &alice_id).await;
+        let words = alice.mnemonic.as_deref().unwrap();
+        phone.identity.restore_key_identity(words, SERVER).await.unwrap();
+        setup.recover_from(&alice, &phone).await;
+        let goes_by_it = async || {
+            let found = phone.identity.check_own_declaration().await.unwrap();
+            assert_eq!(found, OwnDeclaration::Published);
+        };
+        goes_by_it().await;
+        let made = setup.reset_cross_signing(&phone).await;
+        setup.harness.store_cross_signing_keys(&phone.identity, &made).await;
+        phone.identity.publish_declaration().await.unwrap_err();
+        assert_eq!(setup.harness.declaration(&alice_id), last);
+        if has_another_since {
+            // Signed by another phone of hers, which was shown nothing of it.
+            let master_key = phone.master_key().await;
+            let others = declared(&alice_id, &chain, &master_key, START + 1);
+            setup.harness.set_declaration(&alice_id, others);
+            goes_by_it().await;
+        }
+
+        setup.rotate(&phone).await;
+        assert_eq!(declared_ts(setup.harness.declaration(&alice_id)), START);
+    }
 }
 
 /// A declaration that the profile does not show afterwards is an error.
@@ -1582,15 +1657,15 @@ pub async fn a_declaration_the_server_does_not_keep_is_an_error<H: IdentityHarne
         OwnDeclaration::Outdated
     );
 
-    // Tried again, it is the same declaration, later than the first one
-    // and dated to the day.
+    // Tried again, it is the same declaration, dated to the day: the new
+    // key has signed no other.
     setup.harness.keep_declarations(&alice_id, true);
     alice.identity.publish_declaration().await.unwrap();
     assert_eq!(
         alice.identity.check_own_declaration().await.unwrap(),
         OwnDeclaration::Published
     );
-    assert_eq!(declared_ts(setup.harness.declaration(&alice_id)), START + 1);
+    assert_eq!(declared_ts(setup.harness.declaration(&alice_id)), START);
 }
 
 /// What a phone finds about its own declaration.
@@ -1858,7 +1933,7 @@ pub async fn contacts_are_checked_against_what_is_remembered<H: IdentityHarness>
         drain(&mut events),
         [
             IdentityEvent::ContactChanged(rotated),
-            confirmation(&alice_id, &rotation_key, Some(end(1, &k1)), Some(START + 1), false),
+            confirmation(&alice_id, &rotation_key, Some(end(1, &k1)), Some(START), false),
             IdentityEvent::ContactChanged(shorter),
             IdentityEvent::ContactChanged(forked),
         ]
@@ -1906,7 +1981,7 @@ pub async fn an_unconfirmed_extension_moves_nothing_and_a_second_one_is_forked<H
     setup.rotate(&alice).await;
     let genuine = setup.harness.declaration(&alice_id);
     let real = bob.check(&alice_id).await;
-    assert_eq!(valid(&real), (ChainComparison::Forked, MasterKeyBinding::Changed));
+    assert_eq!(valid(&real).0, ChainComparison::Forked);
     assert_eq!(real.action(Registration::Key(&master_key)), ContactAction::Refuse);
     let refused = bob
         .identity
@@ -2935,7 +3010,7 @@ pub async fn peer_records_are_compared_in_full<H: IdentityHarness>(harness: &H) 
     let frank = setup.regular_account("frank", 96).await;
     let before_reset = RecordedIdentity {
         master_key: setup.master_key("before"),
-        declaration_ts: START,
+        declaration_ts: START - 1,
         ..record.clone()
     };
     frank

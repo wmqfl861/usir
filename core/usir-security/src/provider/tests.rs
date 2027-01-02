@@ -215,9 +215,10 @@ impl IdentityHarness for RealIdentityHarness {
     async fn copy_key_identity(&self, from: &DeviceIdentity, to: &DeviceIdentity) {
         let key = from.own_key().await.unwrap();
         to.keep_own_key(&mut *to.own.lock().await, &key).await.unwrap();
-        let declaration = from.archive.record(MODULE, DECLARATION_RECORD).await.unwrap();
-        let kept = to.write_record(DECLARATION_RECORD.to_owned(), declaration);
-        kept.await.unwrap();
+        for record in [DECLARATION_RECORD, DECLARED_TS_RECORD] {
+            let declaration = from.archive.record(MODULE, record).await.unwrap();
+            to.write_record(record.to_owned(), declaration).await.unwrap();
+        }
     }
 
     async fn make_key_identity_unreadable(&self, provider: &DeviceIdentity, newer: bool) {

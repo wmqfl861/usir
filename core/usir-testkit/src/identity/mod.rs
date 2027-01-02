@@ -214,6 +214,20 @@ impl FakeDeclaration {
         fault.is_none().then(|| (chain.clone(), master_key.clone()))
     }
 
+    /// Its `ts`, when the current key of `chain` signed it for `user`,
+    /// whatever master key it names.
+    fn ts_in(&self, user: &UserId, chain: &[IdentityPublicKey]) -> Option<i64> {
+        match self {
+            Self::Signed {
+                user_id,
+                chain: declared,
+                ts,
+                ..
+            } if user_id == user && declared == chain => Some(*ts),
+            _ => None,
+        }
+    }
+
     /// The content of the notice with which `user` tells a contact that this
     /// is its declaration now ([`ROTATION_NOTICE`]), as a fake reads it.
     pub fn to_notice(&self, user: &UserId) -> Value {
@@ -608,6 +622,9 @@ struct Own {
     /// The last declaration this device signed, written again as it is while
     /// it still fits.
     last_signed: Option<FakeDeclaration>,
+    /// The latest `ts` of the declarations that it has had as that, and of how
+    /// many keys their chain is.
+    latest_ts: Option<(usize, i64)>,
     /// This device made the last rotation and has not put new cross-signing
     /// keys in place since ([`FakeIdentity::store_cross_signing_keys`]):
     /// those it holds are the old ones, which whoever holds the old seed has
@@ -623,6 +640,8 @@ struct OwnSession {
     user_id: UserId,
     chain: Vec<IdentityPublicKey>,
     last_signed: Option<FakeDeclaration>,
+    /// Of its chain.
+    latest_ts: Option<i64>,
 }
 
 impl OwnSession {
@@ -711,12 +730,27 @@ impl Own {
             chain,
             seed,
             last_signed: None,
+            latest_ts: None,
             old_cross_signing: false,
         }
     }
 
     fn current_key(&self) -> &IdentityPublicKey {
         self.chain.last().expect("a chain starts with its root key")
+    }
+
+    /// Keeps `declaration` as the one that this device signed last.
+    fn keep(&mut self, declaration: Option<FakeDeclaration>) {
+        let ts = declaration.as_ref();
+        let ts = ts.and_then(|new| new.ts_in(&self.user_id, &self.chain));
+        self.latest_ts = self.latest_ts().max(ts).map(|ts| (self.chain.len(), ts));
+        self.last_signed = declaration;
+    }
+
+    /// A chain only grows, so its length says which one it is.
+    fn latest_ts(&self) -> Option<i64> {
+        let latest = self.latest_ts.filter(|(keys, _)| *keys == self.chain.len());
+        latest.map(|(_, ts)| ts)
     }
 
     fn identity(&self) -> OwnKeyIdentity {
@@ -1307,6 +1341,7 @@ impl FakeIdentity {
                 user_id: own.user_id.clone(),
                 chain: own.chain.clone(),
                 last_signed: own.last_signed.clone(),
+                latest_ts: own.latest_ts(),
             }
         };
         if self.session_user()? != own.user_id {
@@ -1465,12 +1500,14 @@ impl FakeIdentity {
     }
 
     /// Test control: this device gets the key identity of `other` with its
-    /// whole chain and the declaration it signed last, as restoring it from
-    /// a backup will. Replaces any key identity this device holds. It is not
-    /// one that makes a rotation, whatever `other` is.
+    /// whole chain, the declaration it signed last and the time of the latest
+    /// that it has had, as restoring it from a backup will. Replaces any key
+    /// identity this device holds. It is not one that makes a rotation,
+    /// whatever `other` is.
     pub fn copy_key_identity_from(&self, other: &FakeIdentity) {
         let own = other.lock().own.as_ref().map(|own| Own {
             last_signed: own.last_signed.clone(),
+            latest_ts: own.latest_ts,
             ..Own::new(own.user_id.clone(), own.chain.clone(), own.seed)
         });
         self.lock().store(own);
@@ -1843,7 +1880,7 @@ impl FakeIdentity {
                 && let Some(kept) = self.lock().own.as_mut()
             {
                 // Another phone has signed it.
-                kept.last_signed = self.network.fetch(user_id)?;
+                kept.keep(self.network.fetch(user_id)?);
             }
             return Ok(OwnDeclaration::Published);
         }
@@ -1947,25 +1984,15 @@ impl FakeIdentity {
         Ok((checked.fetched.clone(), device.reread(user, &checked.fetched)))
     }
 
-    /// The `ts` of the newest declaration this key identity made: the later
-    /// of this device's memory and the declaration in the profile when it is
-    /// one of this device's current chain (the real provider verifies its
-    /// signatures). Only the current key signs a declaration of the chain, so
-    /// whoever holds a retired key cannot move it.
+    /// The `ts` of the newest declaration of its current chain that this key
+    /// identity made: the later of this device's memory and the declaration in
+    /// the profile (the real provider verifies its signatures). Only the
+    /// current key signs a declaration of the chain, so whoever holds a
+    /// retired key cannot move it.
     fn previous_ts(&self, own: &OwnSession) -> Result<Option<i64>> {
-        let published = match self.network.fetch(&own.user_id)? {
-            Some(FakeDeclaration::Signed { user_id, chain, ts, .. })
-                if user_id == own.user_id && chain == own.chain =>
-            {
-                Some(ts)
-            }
-            _ => None,
-        };
-        let last = match own.last_signed {
-            Some(FakeDeclaration::Signed { ts, .. }) => Some(ts),
-            _ => None,
-        };
-        Ok(last.max(published))
+        let published = self.network.fetch(&own.user_id)?;
+        let published = published.and_then(|published| published.ts_in(&own.user_id, &own.chain));
+        Ok(own.latest_ts.max(published))
     }
 
     /// Signs a new declaration of the current chain that binds `master_key`,
@@ -2013,7 +2040,7 @@ impl FakeIdentity {
             ts,
         };
         if let Some(own) = self.lock().own.as_mut() {
-            own.last_signed = Some(declaration.clone());
+            own.keep(Some(declaration.clone()));
         }
         Ok(declaration)
     }
