@@ -777,8 +777,8 @@ jobs:
   random:
     name: random tests of the core library
     runs-on: ubuntu-24.04
-    # About ten minutes to compile and fifty to run.
-    timeout-minutes: 90
+    # About six minutes to compile and fifty to run, more where something fails.
+    timeout-minutes: 120
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -787,6 +787,10 @@ jobs:
       PROPTEST_CASES: "30000"
       # Four times the cases by default, which would be hours.
       PROPTEST_MAX_SHRINK_ITERS: "4000"
+      # `cargo random` is all of them, and each step says by --test, --lib and the name what it
+      # runs. For one crate alone cargo chooses other features of the third-party crates, and
+      # compiles the Matrix SDK again.
+      CARGO_ALIAS_RANDOM: test --locked -p usir-dm -p usir-community -p usir-store -p usir-security -p usir-core
     steps:
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
@@ -807,31 +811,31 @@ jobs:
       - id: build
         name: build
         working-directory: core
-        run: cargo test --locked -p usir-dm -p usir-community -p usir-store -p usir-security -p usir-core --no-run
+        run: cargo random --lib --test delivery --test engine --test like_memory --no-run
       - name: how messages are delivered (WP5)
         working-directory: core
-        run: cargo test --locked -p usir-dm --test delivery
+        run: cargo random --test delivery
       - name: private chats (WP5)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: core
         run: |
-          cargo test --locked -p usir-dm --test engine random::
+          cargo random --test engine random::
       - name: communities (WP6)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: core
         run: |
-          cargo test --locked -p usir-community --lib random::
+          cargo random --lib engine::tests::random::
       - name: the archive (WP3)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: core
         env:
           # Each opens an encrypted database twice.
           PROPTEST_CASES: "5000"
-        run: cargo test --locked -p usir-store --test like_memory
+        run: cargo random --test like_memory
       - name: accounts over the years (WP4)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: core
-        run: WALK_FROM=$((GITHUB_RUN_NUMBER * 100000)) WALKS=8000 cargo test --locked -p usir-security --lib whatever_happens
+        run: WALK_FROM=$((GITHUB_RUN_NUMBER * 100000)) WALKS=8000 cargo random --lib provider::tests::walking
       - name: two people who change their phones (WP4)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: core
@@ -839,7 +843,7 @@ jobs:
         run: |
           walks() {
             WALK_FROM=$((GITHUB_RUN_NUMBER * 100000 + $1 * 1000)) WALKS=40 STEPS=18 \
-              cargo test --locked -p usir-core --lib whatever_happens_the_two_can_talk > "$RUNNER_TEMP/walks.$1" 2>&1
+              cargo random --lib whatever_happens_the_two_can_talk > "$RUNNER_TEMP/walks.$1" 2>&1
           }
           all=()
           for n in {0..11}; do walks "$n" & all+=("$!"); done

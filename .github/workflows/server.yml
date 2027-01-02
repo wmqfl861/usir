@@ -132,6 +132,11 @@ jobs:
           bash "$RUNNER_TEMP/releases/installed/install.sh" --from "$RUNNER_TEMP/releases/installed"
           --domain usir-install.test --tls internal --home /tmp/usir-install
           --invites 1
+      # What the kernel makes of it; the rest is in tests/deploy/test_full_speed.py.
+      - name: it sends with BBR
+        run: |
+          test "$(sudo nsenter --net=/run/netns/usir sysctl -n net.ipv4.tcp_congestion_control)" = bbr
+          cat /etc/sysctl.d/60-usir.conf
       # About a minute.
       - name: upgrade it, to a signed release and to no other
         run: >-
