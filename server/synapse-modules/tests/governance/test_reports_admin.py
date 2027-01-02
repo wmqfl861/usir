@@ -248,8 +248,8 @@ def test_bad_resolutions_are_refused(world: World, body: dict[str, Any]) -> None
 def test_the_list_is_newest_first_in_pages(world: World) -> None:
     world.allow_many()
     ids = []
-    for _ in range(PAGE_SIZE + 3):
-        ids.append(submit(world, report_body(community())))
+    for n in range(PAGE_SIZE + 3):
+        ids.append(submit(world, report_body(community(), comment=str(n))))
         world.api.clock.advance(1)
     status, first = world.admin("GET", "/reports")
     assert status == 200
@@ -276,7 +276,8 @@ def test_the_list_is_newest_first_in_pages(world: World) -> None:
 
 def test_reports_of_one_millisecond_are_paged_by_id(world: World) -> None:
     world.allow_many()
-    ids = [submit(world, report_body(community())) for _ in range(PAGE_SIZE + 1)]
+    bodies = [report_body(community(), comment=str(n)) for n in range(PAGE_SIZE + 1)]
+    ids = [submit(world, body) for body in bodies]
     _, first = world.admin("GET", "/reports")
     _, second = world.admin("GET", "/reports", query={"cursor": first["next_cursor"]})
     listed = [r["report_id"] for r in first["items"] + second["items"]]
@@ -306,7 +307,7 @@ def test_the_list_of_one_reason(world: World) -> None:
     """Such as those about harm to minors, which the operator looks at first."""
     ids = []
     for reason in ("minors", "spam", "a_word_of_tomorrow", "minors"):
-        ids.append(submit(world, report_body(community(), reason=reason)))
+        ids.append(submit(world, report_body(community(), reason=reason, comment=str(len(ids)))))
         world.api.clock.advance(1)
     first, _, of_tomorrow, last = ids
     resolve_report(world, first, "action_taken")
@@ -382,7 +383,7 @@ def test_another_account_with_nearly_the_same_name_is_not_meant(
 ) -> None:
     others = ("@axb:hs2.usir.test", "@A_B:hs2.usir.test", "@a_b:hs2.usir.test.example")
     for user_id in (*others, 'x","sender":"@a_b:hs2.usir.test'):
-        report_id = submit(world, report_body(community()))
+        report_id = submit(world, report_body(community(), comment=user_id))
         named = (
             {**stored, "user_id": user_id}
             if column == "target"
@@ -398,8 +399,8 @@ def test_another_account_with_nearly_the_same_name_is_not_meant(
 def test_the_list_about_one_community_is_paged(world: World) -> None:
     world.allow_many()
     ids = []
-    for _ in range(PAGE_SIZE + 2):
-        ids.append(submit(world, report_body(community())))
+    for n in range(PAGE_SIZE + 2):
+        ids.append(submit(world, report_body(community(), comment=str(n))))
         submit(world, report_body(community(LOCAL_SPACE, HERE)))
         world.api.clock.advance(1)
     _, first = world.admin("GET", "/reports", query={"about": SPACE})

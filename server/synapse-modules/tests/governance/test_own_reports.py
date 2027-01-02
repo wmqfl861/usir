@@ -100,7 +100,7 @@ def test_whoever_reported_sees_what_the_operator_decided(world: World) -> None:
 
 
 def test_the_app_hears_of_the_latest_decision(world: World) -> None:
-    first, second = (submit(world, report_body(community())) for _ in range(2))
+    first, second = (submit(world, report_body(community(), comment=c)) for c in "ab")
     assert decided_ts(world) is None
     heard = []
     for report_id in (second, first, first):  # the last time, the operator has changed their mind
@@ -130,7 +130,7 @@ def test_the_recipients_are_those_the_app_was_told(world: World) -> None:
 
 
 def test_a_report_taken_for_false_reads_as_nothing_found(world: World) -> None:
-    ids = [submit(world, report_body(community())) for _ in range(2)]
+    ids = [submit(world, report_body(community(), comment=c)) for c in "ab"]
     for report_id, outcome in zip(ids, ("invalid", "no_action"), strict=True):
         decide(world, report_id, outcome, "滥用举报")
     assert [r["resolution"]["outcome"] for r in own(world)] == ["no_action"] * 2
@@ -185,12 +185,13 @@ def test_a_report_leaves_the_list_when_who_reported_is_forgotten(world: World) -
 def test_the_newest_first_in_pages(world: World) -> None:
     world.allow_many()
     # Half of them in the same millisecond, where the number decides.
-    together = sorted(submit(world, report_body(community())) for _ in range(PAGE_SIZE // 2))
+    bodies = [report_body(community(), comment=str(n)) for n in range(PAGE_SIZE + PAGE_SIZE // 2)]
+    together = sorted(submit(world, body) for body in bodies[PAGE_SIZE:])
     later = []
-    for _ in range(PAGE_SIZE):
+    for body in bodies[:PAGE_SIZE]:
         world.api.clock.advance(1)
-        later.append(submit(world, report_body(community())))
-        submit(world, report_body(community()), BOB)
+        later.append(submit(world, body))
+        submit(world, body, BOB)
     expected = (together + later)[::-1]
     status, first = ask(world)
     assert status == 200
