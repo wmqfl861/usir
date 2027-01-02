@@ -24,7 +24,6 @@ from usir_synapse.common.reconnect import (
     PAUSE_S,
     START_MS,
     TASK,
-    servers_that_answer,
 )
 from usir_synapse.common.testing import (
     FakeAdminApi,
@@ -114,7 +113,10 @@ class World:
             get_federation_client=lambda: self.federation,
             get_federation_http_client=lambda: self.client,
             get_federation_sender=lambda: self.sender,
-            get_room_member_handler=SimpleNamespace,  # of ``common.withdrawals``
+            # Of ``common.withdrawals``.
+            get_room_member_handler=lambda: SimpleNamespace(
+                _can_leave_with_room_event=None, _get_out_of_band_invite=None
+            ),
         )
         self.api._hs = hs  # type: ignore[attr-defined]
         #: Whom it asked for a join, and the like, in turn.
@@ -160,7 +162,9 @@ class World:
 
     def _note(self, room_id: str, user_id: str, membership: str) -> None:
         order = len(self.store.invitations) + 1
-        self.store.invitations[f"${order}"] = SimpleNamespace(sender=user_id, unsigned={})
+        self.store.invitations[f"${order}"] = SimpleNamespace(
+            sender=user_id, membership=membership, unsigned={}
+        )
         row = (room_id, user_id, membership, f"${order}", order)
         self.api.db.query("INSERT INTO local_current_membership VALUES (?, ?, ?, ?, ?)", row)
 
@@ -169,7 +173,9 @@ class World:
         self._note("!w", f"@ann:{HS1}", membership)
         create = {"type": "m.room.create", "state_key": "", "sender": creator}
         about = [{"type": "m.room.name", "state_key": "", "sender": f"@x:{HS6}"}, "?", create]
-        event = SimpleNamespace(sender=by, unsigned={f"{membership}_room_state": about})
+        event = SimpleNamespace(
+            sender=by, membership=membership, unsigned={f"{membership}_room_state": about}
+        )
         self.store.invitations[f"${len(self.store.invitations)}"] = event
 
     def sends(self, server: str, *events: tuple[str, str, int]) -> None:
@@ -247,26 +253,21 @@ def test_only_who_is_in_a_room_with_somebody_of_this_server_or_may_come_in() -> 
     assert world.client.since() == [HS2, HS3]
 
 
-@pytest.mark.parametrize("creator", [None, f"@usir-service:{HS3}", "usir-service", ["@a:b"]])
-def test_who_may_have_an_answer_for_somebody_who_is_invited_is_greeted(creator: Any) -> None:
+def test_who_may_have_an_answer_for_somebody_who_is_invited_is_greeted() -> None:
+    """Nobody else, whatever they say of the room."""
     world = World()
-    world.waits("invite", by=f"@bob:{HS2}", creator=creator)
+    world.waits("invite", by=f"@bob:{HS2}", creator=f"@usir-service:{HS3}")
     started(world)
-    assert world.client.since() == ([HS2, HS3] if creator == f"@usir-service:{HS3}" else [HS2])
+    assert world.client.since() == [HS2]
 
 
-def test_an_invitation_names_one_creator_at_most() -> None:
-    state = [{"type": "m.room.create", "sender": f"@x:{server}"} for server in (HS3, HS4, HS5)]
-    event = SimpleNamespace(sender=f"@bob:{HS2}", unsigned={"invite_room_state": state})
-    assert servers_that_answer(event) == [HS2, HS3]
-
-
-def test_who_may_have_an_answer_for_somebody_who_applied_is_greeted() -> None:
+@pytest.mark.parametrize("creator", [f"@usir-service:{HS3}", None, "usir-service", ["@a:b"]])
+def test_who_may_have_an_answer_for_somebody_who_applied_is_greeted(creator: Any) -> None:
     world = World()
-    world.waits("knock", by=f"@ann:{HS1}", creator=f"@usir-service:{HS3}")
+    world.waits("knock", by=f"@ann:{HS1}", creator=creator)
     world.waits("leave", by=f"@dora:{HS4}")  # she has the answer
     started(world)
-    assert world.client.since() == [HS3]
+    assert world.client.since() == ([HS3] if creator == f"@usir-service:{HS3}" else [])
 
 
 def test_a_blocked_server_hears_nothing(world: World) -> None:

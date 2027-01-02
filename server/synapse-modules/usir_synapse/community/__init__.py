@@ -543,8 +543,11 @@ class Community:
             raise TimeoutError("the other servers in there are still being asked")
 
     async def of_community(self, room_id: str) -> bool:
-        """Whether a room is a space or a channel, of this server or of another one."""
+        """Whether a room is a space or a channel, of this server or of another one. The space of
+        a dissolved community stays for those who were away."""
         if self.reconciler.space_of(room_id) is not None:
+            return True
+        if await self.store.space(room_id) is not None:
             return True
         return await self.remote.classify(room_id) is not None
 

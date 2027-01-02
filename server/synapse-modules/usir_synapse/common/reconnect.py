@@ -127,19 +127,19 @@ class _Insistent:
         return await self._client.get_json(*args, **{**options, "ignore_backoff": True})
 
 
-def servers_that_answer(event: Any) -> list[str]:
-    """That of whoever invited somebody to a room and that of whoever created it, where an
-    application goes. The second is what another server says, unsigned and unchecked: it can name
-    one that has nothing to do with it. So it is one at most, and nothing relies on it."""
-    users = [event.sender]
-    for key in ("invite_room_state", "knock_room_state"):
-        state = event.unsigned.get(key)
-        for stripped in state if isinstance(state, list | tuple) else ():
-            if isinstance(stripped, Mapping) and stripped.get("type") == "m.room.create":
-                users.append(stripped.get("sender"))
-                break  # a room has one
-    valid = [user for user in users if isinstance(user, str) and UserID.is_valid(user)]
-    return list(dict.fromkeys(map(server_of, valid)))
+def server_that_answers(event: Any) -> str | None:
+    """That of whoever invited somebody of this server to a room or, for an application, that of
+    whoever created the room, where it went. The second is only what another server says, unsigned
+    and unchecked: nothing relies on it."""
+    if event.membership == "invite":
+        return server_of(event.sender)
+    state = event.unsigned.get("knock_room_state")
+    for stripped in state if isinstance(state, list | tuple) else ():
+        if isinstance(stripped, Mapping) and stripped.get("type") == "m.room.create":
+            creator = stripped.get("sender")
+            if isinstance(creator, str) and UserID.is_valid(creator):
+                return server_of(creator)
+    return None
 
 
 class Reconnect:
@@ -293,8 +293,7 @@ class Reconnect:
             return servers, [row[0] for row in txn.fetchall()]
 
         servers, waiting = await self._ctx.api.run_db_interaction("usir_common_others", read)
-        others = set(servers)
-        for event in await self._hs.get_datastores().main.get_events_as_list(waiting):
-            others.update(servers_that_answer(event))
+        events = await self._hs.get_datastores().main.get_events_as_list(waiting)
+        others = {*servers, *filter(None, map(server_that_answers, events))}
         allowed = self._ctx.policy.server_allowed
         return sorted(s for s in others if s != self._hs.hostname and allowed(s))

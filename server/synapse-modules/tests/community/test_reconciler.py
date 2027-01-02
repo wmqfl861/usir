@@ -1226,6 +1226,8 @@ def test_dissolving_removes_everyone_and_keeps_the_empty_space_for_days() -> Non
     # marker and the removals, waits for those that are off.
     server = server.restart()
     server.settle()
+    # And for carol's server, if that is off: it asks what came before she was taken out.
+    assert resolve(server.community.of_community(space_id))
     assert delete_ended(server, 9 * MINUTE) == []
     assert set(delete_ended(server, MINUTE)) == set(rooms.values())
     assert ev.DISSOLVED in {event_type for event_type, _ in server.api.room(space_id).state}
