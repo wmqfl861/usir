@@ -35,6 +35,7 @@ async fn an_app_closes_although_a_sync_does_not_end() {
 async fn only_another_network_ends_an_answer_that_comes() {
     let world = World::new();
     let app = App::of_alice(&world).await;
+    app.settles(&world).await;
     let (matrix, inbox) = (world.server.matrix(), Inbox::of(&app));
     matrix.stop_syncs(Some(SyncStop::InTheAnswer));
     inbox.send(&world, "one");
