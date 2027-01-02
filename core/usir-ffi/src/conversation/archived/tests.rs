@@ -28,6 +28,8 @@ use crate::conversation::files::Files;
 use crate::conversation::tests::{Pane, png};
 use crate::session::tests::{Phone, World};
 
+mod samples;
+
 /// A file that is open to be read, on a phone without an account.
 struct Reader {
     phone: Phone,

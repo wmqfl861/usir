@@ -70,7 +70,7 @@ impl Phone {
     }
 
     /// Scans a code with this link on the page for verifying `contact`.
-    async fn scans(&self, contact: Option<&ContactRef>, link: &str) -> Result<LinkTarget, UsirError> {
+    pub(crate) async fn scans(&self, contact: Option<&ContactRef>, link: &str) -> Result<LinkTarget, UsirError> {
         let app = UsirApp {
             core: self.core.clone(),
         };
