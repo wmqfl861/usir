@@ -786,7 +786,7 @@ abstract class AccountLocalizations {
   /// Below accountRepairedSettings.
   ///
   /// In zh, this message translates to:
-  /// **'有些设置可能回到了最初的样子，比如拉黑的人、通知和隐私。'**
+  /// **'有些设置可能回到了最初的样子，比如通知和隐私。'**
   String get accountRepairedSettingsText;
 
   /// Below accountLogInAgainHeading on the page with accountRepaired.
