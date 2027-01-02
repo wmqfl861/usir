@@ -16,6 +16,7 @@ use std::task::Poll;
 use futures::future::{Either, select};
 use futures::poll;
 use usir_testkit::matrix::MESSAGE_IDS_KEPT;
+use usir_types::archive::codes::STORAGE_FULL;
 use usir_types::archive::{ArchiveChange, TimelineNote};
 use usir_types::crypto::RecoverySecret;
 use usir_types::error::codes::{M_FORBIDDEN, M_UNKNOWN, M_UNKNOWN_TOKEN};
@@ -175,6 +176,10 @@ fn unwell() -> UsirError {
 
 fn logged_out() -> UsirError {
     UsirError::new(ErrorKind::Unauthorized, M_UNKNOWN_TOKEN, "who are you?")
+}
+
+fn full() -> UsirError {
+    UsirError::new(ErrorKind::Conflict, STORAGE_FULL, "no space on the phone")
 }
 
 pub(super) fn forbidden() -> UsirError {
@@ -508,12 +513,15 @@ async fn a_message_does_not_go_again_and_again_for_ever() {
     assert_eq!(alice.shows().await, ["one (USIR_CLIENT_INTERNAL)", "two (waiting)"]);
 
     // A server that is not well for a while is something else, and so is a
-    // login that has ended: the next one goes on.
-    for passes in [unwell(), logged_out()] {
+    // login that has ended: the next one goes on. On a full phone the user has
+    // to hear why, and makes space.
+    let is = |how: &str| ["one (USIR_CLIENT_INTERNAL)".to_owned(), format!("two ({how})")];
+    for (passes, how) in [(unwell(), "waiting"), (full(), STORAGE_FULL), (logged_out(), "waiting")] {
         community.server.refuse_messages(Some(passes.clone()));
         for _ in 0..20 {
             assert_eq!(alice.sends_out().await, std::slice::from_ref(&passes));
         }
+        assert_eq!(alice.shows().await, is(how));
     }
     community.server.refuse_messages(None);
     assert_eq!(alice.sends_out().await, []);

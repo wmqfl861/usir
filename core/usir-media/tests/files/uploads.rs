@@ -351,6 +351,40 @@ fn no_answer_that_is_lost_costs_anything() {
     }
 }
 
+/// An account can have only so many addresses to which nothing went, and the
+/// server keeps them for a day.
+#[test]
+fn a_phone_without_space_does_not_take_another_address_each_time() {
+    let mut phone = Phone::new();
+    let files = [1000, 2000].map(|length| phone.sends_file(length));
+    for file in files.iter().cycle().take(6) {
+        phone.archive.fail_next_commit();
+        phone.try_upload(file, true).unwrap_err();
+    }
+    for (file, length) in files.iter().zip([1000, 2000]) {
+        let says = phone.uploads(file, true);
+        assert_eq!(phone.opened(&says["file"]), bytes(length));
+    }
+    let requests = phone.requests();
+    let [Reserve, Declare(_), Upload(one), Reserve, Declare(_), Upload(other)] = &requests[..] else {
+        panic!("{requests:?}");
+    };
+    assert_ne!(one, other);
+
+    // By then the server has let go of it.
+    let file = phone.sends_file(1000);
+    phone.archive.fail_next_commit();
+    phone.try_upload(&file, true).unwrap_err();
+    phone.wait(25 * HOUR);
+    let says = phone.uploads(&file, true);
+    assert_eq!(phone.opened(&says["file"]), bytes(1000));
+    let requests = phone.requests();
+    assert!(
+        matches!(&requests[..], [Reserve, Declare(_), Reserve, Declare(_), Upload(_)]),
+        "{requests:?}"
+    );
+}
+
 #[test]
 fn what_broke_off_goes_again_to_the_same_place() {
     let mut phone = Phone::new();

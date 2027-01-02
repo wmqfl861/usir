@@ -771,7 +771,8 @@ pub enum SendState {
     /// does not go again before that; in a private chat it also goes by
     /// itself once the peer is not blocked any more, and what a server
     /// refused is tried again every hour. What waits while the account is
-    /// suspended (`M_USER_SUSPENDED`) goes by itself after that, in either.
+    /// suspended (`M_USER_SUSPENDED`), or for space on the phone
+    /// (`USIR_ARCHIVE_STORAGE_FULL`), goes by itself after that, in either.
     Failed {
         /// Why.
         error: UsirError,

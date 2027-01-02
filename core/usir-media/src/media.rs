@@ -4,7 +4,7 @@
 //! [`crate::upload`].
 
 use std::future::pending;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::future::{Abortable, join};
@@ -16,7 +16,7 @@ use usir_types::archive::{Archive, ArchiveChange, FileRole, MessageRecord};
 use usir_types::clock::timeout;
 use usir_types::content::{MAX_SHOWN_BYTES, MAX_SMALL_BYTES, is_shown_image, role_of};
 use usir_types::error::codes::CANCELLED;
-use usir_types::media::MediaDownload;
+use usir_types::media::{MediaDownload, MediaUri};
 use usir_types::{
     Clock, Connectivity, ConversationId, ErrorKind, FileId, MatrixGateway, MessageId, Result, Rng, ServerApi, UsirError,
 };
@@ -76,6 +76,11 @@ pub struct Media {
     pub(crate) expected: Expected,
     pub(crate) places: Arc<Places>,
     pub(crate) avatars: Arc<Avatars>,
+    /// Addresses on the server to which nothing went, because the archive
+    /// could not note them. An account can have few of those
+    /// (`max_pending_media_uploads` of Synapse), and on a phone without space
+    /// there would be one more with each attempt.
+    pub(crate) spare: Arc<Mutex<Vec<MediaUri>>>,
 }
 
 /// How much happens at a time of what takes a lot of the network or of the
@@ -131,6 +136,7 @@ impl Media {
             expected,
             places,
             avatars: Arc::default(),
+            spare: Arc::default(),
         }
     }
 
