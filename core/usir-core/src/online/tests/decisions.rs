@@ -115,11 +115,15 @@ async fn a_decision_stays_news_when_the_user_is_back() {
     all_rest().await;
     news.is(decided).await;
 
-    // Another login has heard nothing yet.
+    // Another login has heard nothing yet, and what it asks for by itself says
+    // so too: the operator has taken it up once more.
     app.account.log_out(true).await.unwrap();
     news.is(None).await;
+    world.server.decide_report(&report, None);
     world.server.set_reachable(true);
     world.log_in(&app.account, ALICE).await.unwrap();
     assert_eq!(app.account.state().report_decided, None);
+    world.server.decide_report(&report, Some(ReportOutcome::ActionTaken));
+    let decided = Some(world.clock.now());
     takes(&world, SECOND, news.is(decided)).await;
 }

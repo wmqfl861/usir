@@ -18,6 +18,8 @@
 - 手机边读边给，中途可能读不出来，所以 C2 的 `export_room_keys` 每一项都是 `Result`；接着读就从停下的地方继续。
 - 测试：真的 SDK 加密库读到一半关上、再打开（`core/usir-matrix/src/stores.rs`），以前的库，退出了的房间和再下一台手机（假的和真的服务器上跑同一条，`the_room_keys_of_every_room_go_along`），备份文件写到一半读不出来（`core/usir-security`）。
 
+断网时写的频道消息，先听完最新消息再发（PR #PRNUM，[ADR 0033](../adr/0033-messages-of-channels.md) 第 19 条）。以前打开 App 就马上发，手机还没听说这段时间里谁进了社群、谁换了手机，他们拿不到密钥，一直读不出来（在真的 Synapse 上试过）。现在等第一次同步，最多 10 秒。测试是 `core/usir-core/src/online/tests/channels.rs` 的 `whoever_has_come_meanwhile_reads_what_waited`。
+
 苹果手机上回到 App，刚问过服务器的不再问一遍（PR #1680，[ADR 0028](../adr/0028-sync-loop.md) 第 14 条）。离开 App 15 秒以后系统就要冻住它，回来时各模块重新做起来，以前每次都把资料、账号的状态、服务器的说明、密钥的设置全部重问一遍，安卓不会。
 
 - 在真的服务器上量（一个普通账号，有一个社群和一个私聊）：以前每回来一次多问 8 次，现在多问 1 次。剩下的一次是私聊引擎查自己的推送规则。
