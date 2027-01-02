@@ -97,7 +97,7 @@ use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_testkit::transport::{FakeP2pConfig, FakeRoute};
-use usir_types::archive::{ArchiveRow, ImportSource, MessageRecord, TimelineNote};
+use usir_types::archive::{ArchiveRow, Doubt, ImportSource, MessageRecord, TimelineNote};
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::{EventEncryption, KeyRule, MatrixGateway, Membership, RoomEvent, SyncItem};
 use usir_types::signaling::{SignalBody, SignalingConfig};
@@ -2211,7 +2211,12 @@ impl Run {
                 own.insert(&message.id);
                 let status = self.world.outgoing(phone, &chat.id, &message.id);
                 if self.held[i].get(&message.id) == Some(&true) {
-                    let waits = status.state == OutgoingState::FromBackup && !there.contains(&message.id);
+                    // The peer can hear that it was taken back on the phone
+                    // before this one.
+                    let theirs = self.world.archived(&self.phones[peer], &chat.id).into_iter();
+                    let mut theirs = theirs.filter(|theirs| theirs.recalled_by().is_none());
+                    let waits =
+                        status.state == OutgoingState::FromBackup && !theirs.any(|theirs| theirs.id == message.id);
                     assert!(waits, "{} sends {text:?} without being asked", phone.user);
                 }
                 if is_from_server {
@@ -2255,7 +2260,9 @@ impl Run {
     }
 
     /// A chat that began says so before everything but the note of the
-    /// request, and one that is over says so behind everything.
+    /// request, and one that is over says so behind everything. Before a new
+    /// phone knows the note, its server can make up anything, which shows with
+    /// doubt.
     fn check_lines(&mut self, i: usize, chat: &ChatView) {
         let timeline = self.world.timeline(&self.phones[i], &chat.id);
         let places = |note: TimelineNote| -> Vec<usize> {
@@ -2275,8 +2282,11 @@ impl Run {
             _ => timeline.is_empty(),
         };
         let mut before = timeline.iter().take(started.first().copied().unwrap_or_default());
+        let is_made_up = |record: &MessageRecord| {
+            record.marks().doubt == Some(Doubt::HandedOver) && self.forged.contains_key(&body_of(record))
+        };
         assert!(
-            fits && before.all(|record| self.notes.contains(&record.id)),
+            fits && before.all(|record| self.notes.contains(&record.id) || is_made_up(record)),
             "{} shows of {chat:?}: {timeline:?}",
             self.phones[i].user
         );
