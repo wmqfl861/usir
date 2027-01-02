@@ -1089,6 +1089,11 @@ export const COMMON_TEXT = {
   aside: (text: string) => `（${text}）`,
   guide: (section: string) => `自建服务器说明里的“${section}”`,
   loading: "正在读取……",
+  /** In place of a page that could not be drawn, above what the browser calls the error. */
+  broken: "这一页出了错，显示不出来。别的页面照常能用。",
+  drawAgain: "再打开一次",
+  /** In place of a time without a date: what other servers and Apps send may say any number. */
+  noDate: "（写错了的时间）",
   empty: "没有。",
   more: "再读一页",
   all: "全部",

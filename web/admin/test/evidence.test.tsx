@@ -159,6 +159,22 @@ describe("the files in a reported message", () => {
   });
 });
 
+describe("the time of what was reported", () => {
+  it("may be any number, also one that no browser has a date for", () => {
+    const last = 8_640_000_000_000_000;
+    show({ msgtype: "m.text", body: "你好" }, { origin_server_ts: last });
+    expect(root.querySelector(".meta")?.textContent).toContain("275760年9月");
+    for (const about of [
+      { origin_server_ts: last + 1 },
+      { ts: Number.MAX_SAFE_INTEGER, type: "direct", status: "unverified" },
+    ] as const) {
+      show({ msgtype: "m.text", body: "你好" }, about);
+      expect(root.querySelector(".meta")?.textContent).toContain(` · ${C.noDate}`);
+      expect(root.querySelector("blockquote")?.textContent).toBe("你好");
+    }
+  });
+});
+
 describe("the type of what was reported", () => {
   it.each(["m.room.message", "org.usir.dm.msg"])("says nothing for a message (%s)", (type) => {
     show({ msgtype: "m.text", body: "加我赚钱" }, { event_type: type });
