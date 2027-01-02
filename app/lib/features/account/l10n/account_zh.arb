@@ -581,7 +581,7 @@
   "@accountRepairedSettings": {
     "description": "Title of a note below accountRepaired: some settings were lost."
   },
-  "accountRepairedSettingsText": "有些设置可能回到了最初的样子，比如拉黑的人、通知和隐私。",
+  "accountRepairedSettingsText": "有些设置可能回到了最初的样子，比如通知和隐私。",
   "@accountRepairedSettingsText": {
     "description": "Below accountRepairedSettings."
   },

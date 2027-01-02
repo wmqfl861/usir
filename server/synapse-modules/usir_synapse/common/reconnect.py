@@ -10,17 +10,33 @@ hears from this one, it goes on sending (``Authenticator.authenticate_request``)
 could not send waits in the same way, until it reaches the other one.
 
 So it does not wait for somebody to write. It sends an empty transaction, which every Matrix
-server takes, to each server that has somebody in a room with somebody of this one
+server takes, to each server that has somebody in a room with somebody of this one, or an answer
+for somebody who is invited to a room there or has applied for one
 
 * soon after every start, and
 * once it was cut off from the others and is not any more. To find that out it says hello to one
   of them every few minutes, and if three do not answer, every minute until one does.
+
+What was written here right before it stopped goes out as well. Synapse looks for that only when
+somebody writes something else.
 
 One thing more would keep them apart: where a server is, others read on its website
 (``/.well-known/matrix/server``), and that they could not, as it was away or they had no network
 themselves, Synapse remembers for an hour. Until then it tries another port, which our servers
 do not listen on. Here it remembers that for two minutes only, as it does when it had read it
 not long before.
+
+Two things more go wrong in Synapse while another server is away:
+
+* What this server sends to that one for the first time ever can get lost. Synapse notes up to
+  where the other one has everything. Once it has given up on it for more than an hour, or was
+  started again itself, it sends what came after that. But where nothing is noted yet, it takes
+  it that nothing is missing. So the first message to somebody there, or that somebody has left
+  a room there, arrives only when something else is written in the same room. Here it then sends
+  everything from the first on.
+* Who wants to join a room there, or applies for one, is refused without asking that server, for
+  as long as this one leaves it alone. Here it is asked, after those that do answer: somebody
+  waits for it.
 
 Not part of the module API: pinned together with Synapse 1.167.1 (requirements-dev.txt).
 tests/community/test_synapse_two_servers.py runs it on real servers.
@@ -30,6 +46,8 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from copy import copy
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -37,7 +55,11 @@ from synapse.api.errors import HttpResponseException
 from synapse.http.federation import well_known_resolver
 from synapse.http.matrixfederationclient import JsonParser
 from synapse.storage.engines import PostgresEngine
+from synapse.types import UserID
 from synapse.util.async_helpers import concurrently_execute
+from synapse.util.retryutils import filter_destinations_by_retry_limiter
+
+from usir_synapse.common.policy import server_of
 
 if TYPE_CHECKING:
     from usir_synapse.common.context import ModuleContext
@@ -75,11 +97,45 @@ OTHERS = """
     )
 """
 
+#: The users of this server who are invited to a room or have applied for one, the last first.
+WAITING = """
+    SELECT event_id FROM local_current_membership WHERE membership IN ('invite', 'knock')
+    ORDER BY event_stream_ordering DESC LIMIT 1000
+"""
+
+#: Synapse notes the newest event of each room that is for a server; the oldest of these.
+FIRST = """
+    SELECT stream_ordering, event_id FROM destination_rooms JOIN events USING (stream_ordering)
+    WHERE destination = ? ORDER BY stream_ordering LIMIT 1
+"""
+
 
 class _Answer(JsonParser):
     """It says ``{"pdus": {}}``."""
 
     MAX_RESPONSE_SIZE = 64 * 1024
+
+
+class _Insistent:
+    """Synapse's client for other servers, which asks them even if they just did not answer."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    async def get_json(self, *args: Any, **options: Any) -> Any:
+        return await self._client.get_json(*args, **{**options, "ignore_backoff": True})
+
+
+def servers_that_answer(event: Any) -> set[str]:
+    """Those of whoever invited somebody to a room and of whoever created it, where an
+    application goes. What the invitation says about the room comes from another server."""
+    users = [event.sender]
+    for key in ("invite_room_state", "knock_room_state"):
+        state = event.unsigned.get(key)
+        for stripped in state if isinstance(state, list | tuple) else ():
+            if isinstance(stripped, Mapping) and stripped.get("type") == "m.room.create":
+                users.append(stripped.get("sender"))
+    return {server_of(user) for user in users if isinstance(user, str) and UserID.is_valid(user)}
 
 
 class Reconnect:
@@ -95,15 +151,58 @@ class Reconnect:
         self._next_ts = 0
 
     def install(self) -> None:
-        if self._hs is not None:
-            a_while = well_known_resolver.WELL_KNOWN_DOWN_CACHE_PERIOD
-            well_known_resolver.WELL_KNOWN_INVALID_CACHE_PERIOD = a_while
+        if not hasattr(self._hs, "should_send_federation"):
+            return  # a test double of ModuleApi
+        a_while = well_known_resolver.WELL_KNOWN_DOWN_CACHE_PERIOD
+        well_known_resolver.WELL_KNOWN_INVALID_CACHE_PERIOD = a_while
+        federation = self._hs.get_federation_client()
+        insistent = copy(federation.transport_layer)
+        insistent.client = _Insistent(insistent.client)
+        federation.transport_layer.make_membership_event = insistent.make_membership_event
+        ask = federation.make_membership_event
+        federation.make_membership_event = partial(self._ask_all, ask)
+        if self._hs.should_send_federation():
+            store = self._hs.get_datastores().main
+            noted = store.get_destination_last_successful_stream_ordering
+            store.get_destination_last_successful_stream_ordering = partial(self._sent, noted)
 
     def start(self) -> None:
-        if not (self._ctx.is_main_process and hasattr(self._hs, "get_federation_http_client")):
+        if not (self._ctx.is_main_process and hasattr(self._hs, "should_send_federation")):
             return
+        if self._hs.should_send_federation():
+            written = self._hs.get_datastores().main.get_room_max_token()
+            self._hs.get_federation_sender().notify_new_events(written)
         self._ctx.tasks.every(TASK, LOOK_MS, self.look)
         self._ctx.tasks.later(AT_START, START_MS, self.greet_all)
+
+    async def _ask_all(
+        self, ask: Callable[..., Awaitable[Any]], servers: Iterable[str], *args: Any, **options: Any
+    ) -> Any:
+        """For a join, an application, a leave. Who did not answer last is asked last, and no more
+        than ``MOST_ASKED`` of these: each may take 20 seconds."""
+        servers = list(dict.fromkeys(servers))
+        there = await filter_destinations_by_retry_limiter(
+            servers, self._hs.get_clock(), self._hs.get_datastores().main
+        )
+        silent = [server for server in servers if server not in there]
+        servers = [server for server in servers if server in there] + silent[:MOST_ASKED]
+        return await ask(servers, *args, **options)
+
+    async def _sent(self, noted: Callable[[str], Awaitable[int | None]], server: str) -> int | None:
+        """Up to where another server was sent everything. None: it was sent nothing yet, and
+        Synapse has in memory what it will send."""
+        if (last := await noted(server)) is not None:
+            return last
+
+        def read(txn: Any) -> list[tuple[int, str]]:
+            txn.execute(FIRST, (server,))
+            return list(txn.fetchall())
+
+        rows = await self._ctx.api.run_db_interaction("usir_common_first", read)
+        queue = self._hs.get_federation_sender()._per_destination_queues.get(server)
+        if not rows or (queue is not None and rows[0][1] in queue._pending_pdus):
+            return None
+        return rows[0][0] - 1
 
     async def look(self) -> None:
         """Every ``LOOK_MS``: is this server cut off from the others, or not any more?"""
@@ -182,11 +281,16 @@ class Reconnect:
         return True
 
     async def _others(self) -> list[str]:
-        def read(txn: Any) -> list[str]:
+        def read(txn: Any) -> tuple[list[str], list[str]]:
             postgres = isinstance(getattr(txn, "database_engine", None), PostgresEngine)
             txn.execute(OTHERS % ("strpos" if postgres else "instr"))
-            return [row[0] for row in txn.fetchall()]
+            servers = [row[0] for row in txn.fetchall()]
+            txn.execute(WAITING)
+            return servers, [row[0] for row in txn.fetchall()]
 
-        servers = await self._ctx.api.run_db_interaction("usir_common_others", read)
+        servers, waiting = await self._ctx.api.run_db_interaction("usir_common_others", read)
+        others = set(servers)
+        for event in await self._hs.get_datastores().main.get_events_as_list(waiting):
+            others |= servers_that_answer(event)
         allowed = self._ctx.policy.server_allowed
-        return sorted(s for s in servers if s != self._hs.hostname and allowed(s))
+        return sorted(s for s in others if s != self._hs.hostname and allowed(s))

@@ -469,6 +469,19 @@ py-spy 对 hs1 采样（社群约 2600 人、事件缓存 `100K`，成员陆续�
 
     测试里的两台服务器和开发环境，间隔是 2 秒起、最长 30 秒，所以以前看不出来。要照正式环境量，再加上 `server/deploy/dev/synapse/baseline.yaml`：没有它，Synapse 更新用户目录时会去问对方，等于替它打了招呼。
 
+36. **一台服务器关着的时候发生的，它回来以后有的再也不知道。** 2027-01-02 在两台真的服务器上查到四处：
+
+    - **头一次发给它的丢了。** Synapse 记着每台服务器收到了哪里，它回来以后补那以后的。头一次发的时候还没有这个记录；这时对方过了一小时以上才回来，或者这边重启过，Synapse 就当作什么也不欠它。私聊的第一句、“他退出了社群”，要等同一个房间里再写了什么，才跟着一起到。现在没有记录的，从头一条开始补（`usir_synapse/common/reconnect.py`）。
+    - **最后一个人也退出了，它还当他们在里面。** 对方关了一小时以上，或者这边重启过，每个房间只补最新的一条，前面的由对方自己来问。可是这台服务器的人都退出以后，Synapse 不记得房间里还有谁，谁来问都不答。先后退出了两个人的，或者退出以前还写过什么的，对方接不上，最后的“退出”也就不收：社群里一直显示他们还在，写的消息照样发给他们的设备。现在最后一个人退出时还在房间里的服务器，问得到紧挨在前面的那些，和发现 19 一样，问不到别的（`usir_synapse/community/removals.py`）。
+    - **申请的人不知道自己被谢绝了。** 管理员谢绝他的时候，他的服务器关着。两台服务器没有共同的房间，他的服务器回来以后不会去打招呼（发现 35），社群的服务器要到下一次再试，最长两小时，这期间他看到的一直是“在等”。现在请了本服务器的人的、收了他们申请的服务器，也给它打招呼。
+    - **停机前一刻写的没有发出去。** Synapse 先存下来，再另外去发。中间停了机，开机以后要等这台服务器上又有人写点什么，才一起发。现在启动以后马上看一遍。
+
+    还有一处不丢东西，但是进不去：一台服务器刚才没有答，Synapse 隔一会儿才再理它，这期间加入和申请都不去问，直接说连不上，它回来了也一样。有共同房间的，它一打招呼就好了；头一次去的没有共同的房间。现在照样去问，先问答得上的，再问刚才没有答的，最多三台，每台最多等 20 秒。
+
+    还差的一处：社群的服务器关着的时候，别处的人谢绝了它的邀请、撤回了给它的申请。他自己那边算数，社群的服务器回来以后不知道，照样显示“已邀请”“申请中”。
+
+    回归测试：`tests/common/test_reconnect.py`，`tests/community/test_removals.py` 里 “AllHaveLeft” 那几条；两台、三台真的服务器上的 `tests/community/test_synapse_two_servers.py::test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back` 和 `test_a_server_that_was_away_gets_what_was_written_as_soon_as_it_is_back`，在原来的代码上失败。
+
     回归测试：`tests/common/test_reconnect.py`；`tests/community/test_synapse_two_servers.py::test_a_server_that_was_away_gets_what_was_written_as_soon_as_it_is_back`，两边先后停下，都等到对方不再试了才开机，在原来的代码上等不到；`tests/deploy/test_deploy_files.py::test_a_server_that_was_away_is_tried_again_soon`。
 
 ## 结论

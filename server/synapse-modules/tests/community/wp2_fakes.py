@@ -27,7 +27,6 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
 from urllib.parse import unquote
 
 import pytest
@@ -50,7 +49,6 @@ from twisted.web.iweb import UNKNOWN_LENGTH
 
 from tests import contracts
 from usir_synapse import UsirModule
-from usir_synapse.common.reconnect import Reconnect
 from usir_synapse.common.router import Group, Router
 from usir_synapse.common.service import HttpResponse
 from usir_synapse.common.testing import (
@@ -1965,12 +1963,11 @@ def _start(
 ) -> Server:
     admin = RoomAdminApi(api)
     config = {"subpackages": list(subpackages), "tunables": tunables}
-    with patch.object(Reconnect, "start"):  # see tests/common/test_reconnect.py
-        module = UsirModule(
-            UsirModule.parse_config(config),
-            api,  # type: ignore[arg-type]
-            http=admin,
-        )
+    module = UsirModule(
+        UsirModule.parse_config(config),
+        api,  # type: ignore[arg-type]
+        http=admin,
+    )
     assert resolve(module.started)
     _hold_to_the_contracts(module.ctx.router)
     server = Server(api, module, admin, subpackages, dict(tunables))

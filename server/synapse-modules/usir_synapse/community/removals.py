@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""A server whose last member was removed from a room gets to know it.
+"""A server whose last member was removed from a room gets to know it, and when the last user of
+this server left one, the others do.
 
 A removal reaches the member's server like any other event, as long as that server is there.
 One that was down for more than an hour, or was down while this server was restarted, is sent
@@ -30,6 +31,13 @@ Whoever removed them may not have seen them come in. If the join was here in tim
 like any other. If it came too late it counts for nothing here, but Synapse has answered it, and
 they are in there on their own server. That hears of the removal only if it follows nothing else
 than the join did, and then of no more than that.
+
+When the last user of this server leaves a room, in turn, this server does not know any more who
+else is in there, and Synapse answers nobody about it. Another server that was down just then is
+sent the leave alone, as above, and cannot take it if others of this server left shortly before,
+or wrote something: there, they stay in the community for good, are shown and counted, and what
+is written goes to their devices too. So a server that had somebody in the room when they left
+gets the same about that leave as about a removal.
 
 It cannot go further back than that, nor see anything newer. Events that the room's history
 visibility keeps from the server come without their content, as always. ``reminders`` and
@@ -179,7 +187,8 @@ def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
             let_in.reset(token)
 
     async def removal_of(origin: str, room_id: str, event_ids: list[str]) -> _Removal | None:
-        """The event asked about, if it took a user of that server out of the room."""
+        """The event asked about, if it took a user of that server out of the room, or if with it
+        a user of this one left and nobody else of this one is in there."""
         if len(event_ids) != 1 or await store.is_host_joined(room_id, origin):
             return None
         event = await store.get_event(event_ids[0], allow_none=True)
@@ -188,9 +197,15 @@ def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
             or event.room_id != room_id
             or event.type != plan.MEMBER
             or event.content.get("membership") not in ("leave", "ban")
-            or server_of(event.state_key) != origin
-            or server_of(event.sender) == origin  # that server has its own events
             or await store.is_partial_state_room(room_id)
+        ):
+            return None
+        if event.sender == event.state_key and server_of(event.sender) == hs.hostname:
+            saw_it = await was_there_when_all_had_left(origin, event)
+            return _Removal(event, None, _place(event)) if saw_it else None
+        if (
+            server_of(event.state_key) != origin
+            or server_of(event.sender) == origin  # that server has its own events
             or not await of_community(room_id)
         ):
             return None
@@ -208,6 +223,14 @@ def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
         if not {*event.prev_event_ids()} <= {*join.prev_event_ids()}:
             return None
         return _Removal(event, len(event.prev_event_ids()), await latest_of(event))
+
+    async def was_there_when_all_had_left(origin: str, leave: Any) -> bool:
+        """Whether nobody of this server is in the room any more, and somebody of that one was
+        when this user left."""
+        if await store.is_host_joined(leave.room_id, hs.hostname):
+            return False
+        at = hs.get_state_handler().get_hosts_in_room_at_events
+        return origin in await at(leave.room_id, [leave.event_id])
 
     async def join_beside(origin: str, removal: Any) -> Any | None:
         """The join of the same user that is as new as their removal and knows nothing of it
@@ -260,7 +283,7 @@ def install(api: Any, of_community: Callable[[str], Awaitable[bool]]) -> None:
             told = list(await events_before(origin, room_id, earliest, latest, most))
         grant = _Grant(clock.time_msec() + GRANT_MS, _near(told), removal.before)
         grants.add(origin, removal.event, grant)
-        logger.info("told another server what came before the removal of its member")
+        logger.info("told another server what came before a member was out of a room")
         return told
 
     async def get_persisted_pdu(origin: str, event_id: str) -> Any:

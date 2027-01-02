@@ -22,7 +22,8 @@ message content.
 - ``introductions``: the server of a newcomer hears what was written while they came in.
 - ``departures``: who is out of another server's community leaves its channels as well.
 - ``removals``, ``reminders``: the server of a removed member can make sense of the
-  removal, and is told again when it does not know of it.
+  removal, and is told again when it does not know of it. The others can make sense of it
+  that the last user of this server left.
 - ``recovery``, ``catch_up``: what this server lost of its communities by going back to a backup
   comes back from the other servers in them.
 - ``held_back``: a message goes out as soon as it is its turn.

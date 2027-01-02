@@ -107,7 +107,7 @@ void main() {
     expect(find.text('放得太久的消息'), findsOneWidget);
     expect(find.text('每条消息是谁写的'), findsOneWidget);
     expect(find.text('当面核对过谁'), findsOneWidget);
-    expect(find.text('隐私设置和拉黑名单'), findsOneWidget);
+    expect(find.text('隐私设置'), findsOneWidget);
   });
 
   group('with the recovery key', () {
@@ -315,6 +315,9 @@ void main() {
       await open(tester, MockUsirApp(phone: MockPhone.regular()));
       await tapOn(tester, key('restore.go'));
       expect(find.text('隐私设置没有跟过来'), findsOneWidget);
+      // The server has the list of blocked accounts, and its word is not
+      // enough.
+      expect(find.textContaining('也在那里看一眼“拉黑名单”'), findsOneWidget);
       await tapOn(tester, key('restore.settings'));
       expect(find.byType(PrivacyPage), findsOneWidget);
       await tapOn(tester, key('privacy.hideIp'));
