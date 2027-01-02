@@ -9,6 +9,7 @@ use std::future::poll_fn;
 use std::pin::pin;
 use std::task::Poll;
 
+use futures::future::{Either, select};
 use rusqlite::Connection;
 use usir_types::matrix::{DeviceTarget, SyncItem};
 use usir_types::{ErrorKind, MasterKey};
@@ -172,6 +173,43 @@ fn what_can_never_be_read_does_not_hold_up_the_rest() {
                 pings(&new).await.expect_err("it might pass");
             }
             assert_eq!(pings(&new).await.expect("sync"), [text]);
+        }
+    });
+}
+
+/// When it has taken in an answer, the SDK asks for the keys of whose have
+/// changed, and only then the sync ends. An app that ends meanwhile gets what
+/// has come after the next start, and one that goes on with the next sync.
+#[test]
+fn what_has_come_is_there_although_the_sync_did_not_end() {
+    usir_testkit::block_on(async {
+        let server = Server::start();
+        let (old, mut new) = phones(&server).await;
+        let identity = verify(&old, &new).await;
+        pings(&new).await.expect("sync");
+        for (text, starts_again) in [("one", false), ("two", true), ("three", false)] {
+            ping(&old, &new, &identity, text).await;
+            {
+                let mut state = server.state();
+                state.keys_changed = state.moved();
+                state.stuck = Some("keys/query");
+            }
+            let before = server.asked("keys/query");
+            let asks = async {
+                while server.asked("keys/query") == before {
+                    tokio::task::yield_now().await;
+                }
+            };
+            match select(pin!(pings(&new)), pin!(asks)).await {
+                Either::Left((brought, _)) => panic!("the sync has come to its end: {brought:?}"),
+                Either::Right(_) => server.state().stuck = None,
+            }
+            if starts_again {
+                new = new.restarted(&server).await;
+            }
+            assert_eq!(pings(&new).await.expect("sync"), [text]);
+            new.client.taken(new.client.position()).await.expect("note it");
+            assert!(pings(&new).await.expect("sync").is_empty());
         }
     });
 }

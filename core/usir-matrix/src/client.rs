@@ -254,7 +254,7 @@ pub struct MatrixClient {
     /// Held during a sync: one at a time.
     last_sync: AsyncMutex<LastSync>,
     /// Up to where the syncs are taken.
-    syncs: Syncs,
+    syncs: Arc<Syncs>,
     subscribers: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
     /// The key rule alerts reported so far, each reported once.
     alerted: Mutex<HashSet<KeyRuleAlert>>,
@@ -349,6 +349,7 @@ impl MatrixClient {
         // that it is given (hidden from its documentation, so to be checked
         // with every upgrade).
         let syncs = Syncs::resume(stores.crypto.as_ref(), stores.state.as_ref()).await?;
+        let syncs = Arc::new(syncs);
         let mut base = BaseClient::new(stores.config, ThreadingSupport::Disabled, DmRoomDefinition::MatrixSpec);
         base.room_key_recipient_strategy = config.key_recipients.strategy();
         let held = Arc::<HeldIdentities>::default();
@@ -382,6 +383,7 @@ impl MatrixClient {
             state: verification::State::default(),
         };
         let lists = Lists::new(Arc::clone(&stores.state), stores.told, config.clock.clone());
+        syncs.follow(&client, &stores.crypto);
         Ok(Self {
             client,
             base,
@@ -962,10 +964,12 @@ impl MatrixClient {
             self.syncs.lost_one();
         }
         let as_a_whole = before.may_fail();
+        // An earlier one that did not come to its end.
+        let opened = self.syncs.opened();
         let answered = attempt.run(async {
             self.verifier.send_what_waits().await;
             let unlisted = if compares { self.unlisted_rooms().await } else { None };
-            let has_news = unlisted.as_ref().is_some_and(|rooms| !rooms.is_empty()) || self.syncs.has_waiting();
+            let has_news = unlisted.as_ref().is_some_and(|rooms| !rooms.is_empty()) || self.syncs.has_some();
             let (timeout, limit) = match since {
                 // The server does not wait before it answers a first sync,
                 // and the SDK does for as long as is said here.
@@ -1007,8 +1011,10 @@ impl MatrixClient {
             }
             Err(_) => {}
         }
+        let mut response = response.map_err(|e| sdk("sync", e))?;
+        response.to_device.splice(0..0, opened);
         Ok(Answer {
-            response: response.map_err(|e| sdk("sync", e))?,
+            response,
             since,
             unlisted,
         })
