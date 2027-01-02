@@ -355,7 +355,6 @@ mod tests {
         }
     }
 
-    /// By a hundred seconds here, back and ahead again.
     #[test]
     fn an_offer_that_never_left_says_nothing_about_the_peer() {
         for misses in [0, 3] {
@@ -373,6 +372,7 @@ mod tests {
         }
     }
 
+    /// By a hundred seconds here, back and ahead again.
     #[test]
     fn nothing_takes_longer_when_the_clock_is_set() {
         let mut link = link(true);
