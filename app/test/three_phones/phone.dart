@@ -578,6 +578,7 @@ Json _chat(ChatSummary chat) => {
   'peer': chat.peerUserId,
   'state': chat.state.name,
   'unread': chat.unreadCount,
+  'blocked': chat.blocked,
   'alerts': [for (final alert in chat.alerts) alert.name],
   'last': chat.lastMessage?.text,
 };

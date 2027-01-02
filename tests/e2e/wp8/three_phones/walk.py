@@ -68,7 +68,7 @@ LINES: dict[str, Callable[[Line, random.Random], None]] = {
     "is good": lambda it, _: it.is_good(),
 }
 #: How long a phone may take to hear that somebody is in an encrypted community, or is not any
-#: more, or that a message was taken back, in seconds.
+#: more, or that a message was taken back, and a server whom somebody blocks, in seconds.
 HEARS_IN = 10
 #: The items that are no messages with something in them.
 EMPTY = ("note", "recalled")
@@ -199,9 +199,14 @@ class Walk:
     def _begin(self) -> None:
         # Another walk may have broken off.
         self._have_good_lines()
+        chats = [chat for phone in self.world.phones.values() for chat in _chats(phone)]
         self._unblock_everybody()
+        if any(chat.get("blocked") for chat in chats):
+            time.sleep(HEARS_IN)
         everybody = itertools.product(self.world.communities.values(), ("ben", "cleo"))
+        self._all_here_at = time.monotonic() - HEARS_IN
         self._let_everybody_in(list(everybody))
+        self._all_here_at = float("inf")
         for place in self._places():
             if not place.is_files:
                 by = place.writers[0]
@@ -599,6 +604,9 @@ class Walk:
         )
         more = {} if "block" in how else {"on": self.random.choice([True, False, None])}
         if how == "block":
+            # Nobody blocks who is letting them in.
+            if any(who == phone.name for _, who in self._let_in_at):
+                return
             self._note_block(phone, *(set(place.calls) - {phone.name}))
         chat = place.calls[phone.name].split("|")[1]
         self._do(phone, f"{how} {place.name} {more.get('on', '')}", how, chat=chat, **more)
@@ -715,13 +723,13 @@ class Walk:
         if why == "banned":
             return "ada", "unban", user
         state = community_of(self._phone(who), community).get("state")
+        had_time = time.monotonic() - self._all_here_at > HEARS_IN
         if state == "member":
             # The phone says so, too, until it has heard that they were put out, and it may be
             # cut off for long. If that did not go through, it never hears of it: whether it did
             # shows at the end, when nobody is cut off.
             has_heard = (community, who) in self._have_heard
             may_be_in = self._came_of.get((community, who), "refused") in ("refused", "cut off")
-            had_time = time.monotonic() - self._all_here_at > HEARS_IN
             if (has_heard or (may_be_in and had_time)) and is_in(self._phone(who), community):
                 self._is_back(community, who)
             return None
@@ -729,6 +737,10 @@ class Walk:
         if state == "applied":
             # Within a second after a ban some channels may be left out (#1595).
             if time.monotonic() - self._unbanned.get((community, who), 0) < 3:
+                return None
+            # An invitation from Ada does not come as long as their server has her on the list of
+            # whom they block.
+            if (who, "ada") in self._have_blocked and not had_time:
                 return None
             self._let_in_at[community, who] = 1000 * time.time()
             return "ada", "approve", user
@@ -829,7 +841,8 @@ class Walk:
         self._let_everybody_in(sorted(self._were_outside))
         self._settle()
         self._say_the_last_word()
-        self._settle()
+        # What has not come by now does not come in the same time again.
+        self._settle(60 if self.problems else SETTLES_IN)
         self._fetch_all()
         self._settle(20, has_files=True)
         self._compare_pages()
@@ -852,7 +865,10 @@ class Walk:
 
     def _say_the_last_word(self) -> None:
         """Everybody hears everybody else again, whoever was outside or blocked."""
-        self._have_blocked.clear()
+        if self._have_blocked:
+            # The servers still have to hear that nobody is blocked any more.
+            time.sleep(max(0, self._all_here_at + HEARS_IN - time.monotonic()))
+            self._have_blocked.clear()
         for place in self._places():
             for who in () if place.is_files else place.writers:
                 self._count += 1
@@ -1228,6 +1244,10 @@ class Walk:
                 if copy.name.startswith(self.name) and copy.name not in self._cut_off:
                     self.problems.append(f"{phone.name} still has the copy {copy.name}")
                 copy.unlink()
+
+
+def _chats(phone: Phone) -> list[dict[str, Any]]:
+    return phone.call("lists")["chats"]
 
 
 def _has(action: str) -> Callable[[Item], bool]:
