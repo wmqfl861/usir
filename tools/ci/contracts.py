@@ -22,6 +22,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -393,6 +394,10 @@ def cmd_changelog(args: argparse.Namespace) -> int:
 # notify
 
 
+#: How long to wait after each attempt to open an issue that has failed.
+AGAIN_AFTER_S = (5, 30, 1)
+
+
 @dataclass
 class Notice:
     consumer: str
@@ -432,6 +437,22 @@ def issue_body(notice: Notice, subject: str, repo: str | None, head: str, rows: 
     return "\n".join(lines)
 
 
+def open_issue(repo: str, consumer: str, title: str, body: str) -> bool:
+    """Whether the issue is there in the end. An answer of GitHub gets lost at times, and then
+    nobody knows whether it has opened the issue, so this looks before it asks once more."""
+    create = ["gh", "api", f"repos/{repo}/issues", "-f", f"title={title}", "-f", f"body={body}",
+              "-f", "labels[]=contracts", "-f", f"labels[]={consumer}"]
+    look = ["gh", "api", f"repos/{repo}/issues?labels=contracts,{consumer}&per_page=30", "--jq", ".[].title"]
+    for wait in AGAIN_AFTER_S:
+        if subprocess.run(create, check=False, stdout=subprocess.DEVNULL).returncode == 0:
+            return True
+        time.sleep(wait)
+        there = subprocess.run(look, check=False, capture_output=True, text=True).stdout
+        if title in there.splitlines():
+            return True
+    return False
+
+
 def cmd_notify(args: argparse.Namespace) -> int:
     root: Path = args.root
     message = git_out(root, "log", "-1", "--format=%B", args.head)
@@ -447,17 +468,20 @@ def cmd_notify(args: argparse.Namespace) -> int:
         print("no consumer to notify")
         return 0
     rows = changelog_rows_added(args.base, args.head, root)
+    failed: list[str] = []
     for notice in notices:
         title = f"接口约定变更：{subject}"[:200]
         body = issue_body(notice, subject, args.repo, args.head, rows)
         if not args.create:
             print(f"--- would create issue for {notice.consumer}: {title}\n{body}\n")
             continue
-        cmd = ["gh", "api", f"repos/{args.repo}/issues", "-f", f"title={title}", "-f", f"body={body}",
-               "-f", "labels[]=contracts", "-f", f"labels[]={notice.consumer}"]
-        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
-        print(f"created issue for {notice.consumer}")
-    return 0
+        if open_issue(args.repo, notice.consumer, title, body):
+            print(f"created issue for {notice.consumer}")
+        else:
+            failed.append(notice.consumer)
+    if failed:
+        print(f"error: no issue for {', '.join(failed)}", file=sys.stderr)
+    return 1 if failed else 0
 
 
 def main(argv: list[str] | None = None) -> int:
