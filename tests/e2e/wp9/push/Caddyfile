@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The official server's push gateway and the push service of ntfy, under the names that the
+# app knows them by. Certificates come from the CA of the development environment.
+{
+	admin off
+	local_certs
+	skip_install_trust
+	auto_https disable_redirects
+	storage_clean_interval off
+	log {
+		level ERROR
+	}
+}
+
+http://127.0.0.1:2080 {
+	bind 127.0.0.1
+	respond /health 200
+}
+
+https://push.usir.example {
+	reverse_proxy gateway:5000
+}
+
+https://ntfy.sh {
+	reverse_proxy ntfy:80
+}

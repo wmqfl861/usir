@@ -239,19 +239,26 @@ lead_here() {
   lead_to 127.0.0.1 "$name"
 }
 
-# lead_to <address> <name>: the emulator finds this server there, until lead_here_no_more.
-# What it connects to, this machine connects to for it. Needs become_root.
+# lead_to <address> <name>...: the emulator finds each of these servers at the address before
+# it, until lead_here_no_more. What it connects to, this machine connects to for it. Needs
+# become_root.
 lead_to() {
   script_there "$@" <<'SCRIPT'
 set -e
 hosts=/data/local/tmp/usir-hosts
 cp /system/etc/hosts "$hosts"
-echo "$1 $2" >>"$hosts"
+while [ $# -gt 0 ]; do
+  echo "$1 $2" >>"$hosts"
+  shift 2
+done
 chmod 644 "$hosts"
 chcon u:object_r:system_file:s0 "$hosts"
 mount -o bind "$hosts" /system/etc/hosts
 SCRIPT
-  grep -qF "$2 ($1)" <<<"$(shell "ping -c 1 -W 5 $2")" || fail "the emulator does not find $2"
+  while [ $# -gt 0 ]; do
+    grep -qF "$2 ($1)" <<<"$(shell "ping -c 1 -W 5 $2")" || fail "the emulator does not find $2"
+    shift 2
+  done
 }
 
 lead_here_no_more() {

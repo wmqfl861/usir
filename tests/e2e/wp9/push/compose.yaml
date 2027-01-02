@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# What push notifications need beside the development environment, for android_friend.sh: the
+# push gateway as the official server has it (server/deploy/compose.yaml), and ntfy's server
+# as a push service of UnifiedPush. Both are found in the network of the development
+# environment by the names that the app knows, and hs1 trusts their certificates.
+#
+# up.sh starts them. Paths begin in server/deploy/dev/, where the first compose.yaml is.
+services:
+  hs1:
+    environment:
+      # Pushes go to an address with a certificate of the development environment's own CA.
+      SSL_CERT_FILE: /data/ingress-ca.crt
+
+  push-ingress:
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    volumes:
+      - ../../../tests/e2e/wp9/push/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ingress-data:/data
+    depends_on:
+      hs1-ingress:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2080/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      usir-dev:
+        ipv4_address: 10.231.0.40
+        aliases: [push.usir.example, ntfy.sh]
+
+  gateway:
+    image: matrixdotorg/sygnal:v0.17.0@sha256:141f5e72fdf99a28e29ca87f3a46c19ed1cf21d5074aa3ef9df7c067e0c1c46a
+    environment:
+      SYGNAL_CONF: /config/push.yaml
+      PYTHONPATH: /config
+    volumes:
+      - ./.local/push:/config:ro
+      - ./.local/push/certs:/etc/ssl/certs:ro
+    # Not the image's, which calls a program that the image does not have.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/5000 && printf 'GET /health HTTP/1.0\r\n\r\n' >&3 && grep -q ' 200 ' <&3
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [usir-dev]
+
+  ntfy:
+    image: binwiederhier/ntfy:v2.41.0@sha256:08ef0c00ff7d0d6b2bbd706944fdd3e0da30f317905426ffbc76c3d73d33cb90
+    command: [serve, --base-url=https://ntfy.sh, --behind-proxy]
+    networks: [usir-dev]

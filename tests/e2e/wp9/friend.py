@@ -47,10 +47,11 @@ class Friend:
 
     def open_community(self, name: str) -> str:
         self.community = self.phone.call("create", name=name, mode="open")
-        return eventually(
-            "the link of the community",
-            lambda: community_of(self.phone, self.community).get("link"),
-        )
+        eventually("the community with its channels", lambda: len(self._channels()) == 3)
+        return community_of(self.phone, self.community)["link"]
+
+    def _channels(self) -> dict[str, Any]:
+        return community_of(self.phone, self.community).get("channels", {})
 
     def accept(self, _: str) -> None:
         self.chat = eventually("somebody who asks for a chat", lambda: self._chats("incoming"))
