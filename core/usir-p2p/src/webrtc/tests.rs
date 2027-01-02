@@ -942,6 +942,14 @@ async fn a_peer_connection_binds_every_interface_and_offers_a_data_channel() {
     peer.close().await;
 }
 
+/// The data channels can be open before that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nobody_says_which_path_it_is_before_there_is_one() {
+    let (peer, _events) = Peer::new(&loopback_settings(), false).await.unwrap();
+    let (told, over) = (pin!(peer.connection_kind()), pin!(pause(Duration::from_millis(200))));
+    assert!(matches!(select(told, over).await, Either::Right(_)));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_changed_nonce_fails_the_handshake_on_both_sides() {
     let clock = Arc::new(ManualClock::default());
