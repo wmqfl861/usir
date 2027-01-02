@@ -257,7 +257,7 @@ class _RetentionPageState extends State<_RetentionPage> {
     );
     if (!created || !mounted) return;
     toast(context, texts.communitiesCreated);
-    await openOverFirstPage<void>(context, CommunityPage(communityId: id!));
+    replacePageOf(context, CommunityPage(communityId: id!), overFirst: true);
   }
 
   @override

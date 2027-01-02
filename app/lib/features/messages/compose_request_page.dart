@@ -118,12 +118,7 @@ class _ComposeRequestPageState extends State<ComposeRequestPage> {
     // The page of the chat says itself that a request went out.
     if (known.contains(chat)) toast(context, texts.messagesAlreadyChatting);
     final page = PrivateChatPage(chatId: chat);
-    if (widget.overTabs) {
-      backToTabs(context);
-      openPage<void>(context, page);
-    } else {
-      replacePage<void>(context, page);
-    }
+    replacePageOf(context, page, overFirst: widget.overTabs);
   }
 
   @override

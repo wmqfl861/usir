@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
@@ -226,6 +227,22 @@ class TestCommunity extends MockCommunity {
     return super.setAvatar(path: path);
   }
 
+  @override
+  Future<void> setNickname({String? nickname}) async {
+    await answer?.future;
+    return super.setNickname(nickname: nickname);
+  }
+
+  @override
+  Future<SentReport> report({
+    required ReportTarget target,
+    required ReportReason reason,
+    String? comment,
+  }) async {
+    await answer?.future;
+    return super.report(target: target, reason: reason, comment: comment);
+  }
+
   /// How often the app asked what the directory makes of the listing.
   int listingAsked = 0;
 
@@ -335,6 +352,10 @@ class TestCommunities extends MockCommunitiesApi {
   /// in it.
   UsirError? openError;
 
+  /// What getting into a community and out of it waits for, if anything, as
+  /// with a server that takes its time. Nothing has changed before.
+  Completer<void>? answer;
+
   /// What creating a community fails with, if anything.
   UsirError? createError;
 
@@ -344,8 +365,24 @@ class TestCommunities extends MockCommunitiesApi {
   @override
   Future<String> createCommunity({required NewCommunity community}) async {
     asked.add(community);
+    await answer?.future;
     if (createError case final error?) throw error;
     return super.createCommunity(community: community);
+  }
+
+  @override
+  Future<void> joinCommunity({required String communityId}) async {
+    await answer?.future;
+    return super.joinCommunity(communityId: communityId);
+  }
+
+  @override
+  Future<void> applyToCommunity({
+    required String communityId,
+    String? answer,
+  }) async {
+    await this.answer?.future;
+    return super.applyToCommunity(communityId: communityId, answer: answer);
   }
 
   @override
@@ -356,12 +393,14 @@ class TestCommunities extends MockCommunitiesApi {
 
   @override
   Future<void> leaveCommunity({required String communityId}) async {
+    await answer?.future;
     if (leaveError case final error?) throw error;
     return super.leaveCommunity(communityId: communityId);
   }
 
   @override
   Future<void> forgetCommunity({required String communityId}) async {
+    await answer?.future;
     if (deleteError case final error?) throw error;
     return super.forgetCommunity(communityId: communityId);
   }

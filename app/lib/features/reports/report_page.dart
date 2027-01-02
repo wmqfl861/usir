@@ -191,12 +191,7 @@ class _ReasonsState extends State<_Reasons> {
       ),
     );
     if (sent == null || !mounted) return;
-    unawaited(
-      replacePage<void>(
-        context,
-        SentReportPage(communityId: id, reportId: sent),
-      ),
-    );
+    replacePageOf(context, SentReportPage(communityId: id, reportId: sent));
   }
 
   /// Reports the community to the operators, with the message that the user

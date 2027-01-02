@@ -3,6 +3,8 @@
 @TestOn('linux')
 library;
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
@@ -131,6 +133,19 @@ void main() {
       report.reportId,
     );
     expect(find.text('已经发出'), findsOneWidget);
+    await goBack(tester);
+    expect(belowPage, findsOneWidget);
+  });
+
+  testWidgets('goes out below what the user opens meanwhile', (tester) async {
+    final now = Reporting();
+    final answer = now.community.answer = Completer<void>();
+    await open(tester, now);
+    await choose(tester);
+    await tapOn(tester, key('report.send'));
+    await goOnMeanwhile(tester, answer);
+    expect(now.reports.sent, hasLength(1));
+    expect(find.byType(SentReportPage), findsOneWidget);
     await goBack(tester);
     expect(belowPage, findsOneWidget);
   });
