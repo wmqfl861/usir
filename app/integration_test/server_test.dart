@@ -51,7 +51,7 @@ void main() {
   // Opens it on this phone, also once more.
   late Future<UsirApp> Function() open;
   setUpAll(() async {
-    if (Platform.isAndroid) {
+    if (onPhone) {
       open = openCore;
     } else {
       await loadHostCore();
@@ -112,7 +112,7 @@ void main() {
     await logInWithBackup(tester);
     // The app keeps the key of the account where the phone has only one place
     // for it. A computer has one for each app.
-    if (!Platform.isAndroid) {
+    if (!onPhone) {
       await changePhones(
         tester,
         core: core,
@@ -140,8 +140,8 @@ void main() {
       reopen: () async => core = (await tester.runAsync(open))!,
     );
     final password = await startOver(tester);
-    // Left out on the emulator, which takes long enough without it.
-    if (!Platform.isAndroid) {
+    // Left out on a phone, which takes long enough without it.
+    if (!onPhone) {
       final phones = TwoPhones(
         tester,
         first: core,
