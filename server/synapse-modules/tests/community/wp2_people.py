@@ -218,7 +218,7 @@ class People:
         status = self.ask(who, f"leaves #{key}, was {was}", "POST", path, {})
         # Whoever has left can leave once more.
         may = None if was == "leave" else was in ("join", "invite")
-        if self.done(c, status, may) and not c["out", who.user_id, key]:
+        if self.done(c, status, may) and not (c.rests and c["out", who.user_id, key]):
             c["out", who.user_id, key] = True
             c.is_out(who.user_id)
             if was == "leave":  # that is nothing, if they were not let in again just then
@@ -429,7 +429,7 @@ class People:
         body = {"space_id": c.space_id, "dissolves_ts": ends}
         if self.done(c, self.ask(self.operator, what, "POST", "/_test/closing", body), True):
             c["frozen"] = bool(ends) or None
-            c.dissolved = ends == 0
+            c.dissolved = c.dissolved or ends == 0
             if ends:
                 c.taken.add(None)
 
@@ -650,7 +650,7 @@ class People:
             what = f"{one['type']} {one.get('state_key', '')} was undone: {one['reason']}"
             self.say(f"-- {what}")
             self.counts["undone -"] += 1
-            if not c.together:
+            if not (c.together or c.not_handed_on):
                 raise Wrong(what)
 
     def everybody_knows(self) -> None:

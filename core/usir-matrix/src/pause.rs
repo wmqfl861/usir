@@ -132,7 +132,7 @@ impl RotationPause {
         store
             .set_custom_value(STORE_KEY, paused.to_bytes())
             .await
-            .map_err(|e| UsirError::internal(format!("keep the pause of a key rotation: {e}")))?;
+            .map_err(|e| stores_error("keep the pause of a key rotation", &e))?;
         *self.write() = Some(paused);
         Ok(())
     }
@@ -146,7 +146,7 @@ impl RotationPause {
         store
             .remove_custom_value(STORE_KEY)
             .await
-            .map_err(|e| UsirError::internal(format!("end the pause of a key rotation: {e}")))?;
+            .map_err(|e| stores_error("end the pause of a key rotation", &e))?;
         *self.write() = None;
         Ok(())
     }

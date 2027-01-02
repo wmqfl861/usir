@@ -143,11 +143,13 @@ impl Inner {
         serde_json::from_slice::<Read>(secret.expose()).ok()?.identity
     }
 
-    /// The device of `entry`, logged in as before; `None` when something that
-    /// it needs is missing or damaged, and as long as somebody still has it
-    /// from before ([`Inner::let_go`]). Fails while the phone's secure storage
-    /// cannot be read, and while the stores cannot be opened although nothing
-    /// is wrong with them.
+    /// The device of `entry`, logged in as before, without what the server can
+    /// give once more when its stores are damaged
+    /// ([`Devices::mend`](usir_types::matrix::Devices::mend)). `None` when
+    /// something that it needs is missing or damaged, and as long as somebody
+    /// still has it from before ([`Inner::let_go`]). Fails while the phone's
+    /// secure storage cannot be read, and while the stores cannot be opened
+    /// although nothing is wrong with them.
     pub(super) async fn open_device(&self, server: &ServerAddress, entry: &DeviceEntry) -> Result<Option<Login>> {
         let stores = Place::new(Kind::Device, &entry.stores);
         // In an empty directory this would be another device.
@@ -157,25 +159,42 @@ impl Inner {
         let Some((key, session)) = Secret::kept(&*self.secrets, &stores, entry).await? else {
             return Ok(None);
         };
-        let opened: Result<_> = async {
-            let device = self.devices.open(&server.url, &self.places.dir(&stores), &key).await?;
-            let server = self.servers.open(server, Some(&session.access_token));
-            device.matrix.restore_session(session).await?;
-            Ok(Login {
-                device_id: entry.id.clone(),
-                device,
-                server,
-            })
+        let dir = self.places.dir(&stores);
+        let mut opened = self.open_stores(server, &dir, &key, &session).await;
+        if opened.as_ref().is_err_and(|e| !passes(e)) && self.devices.mend(&dir).await.is_ok() {
+            opened = self.open_stores(server, &dir, &key, &session).await;
         }
-        .await;
         match opened {
             Ok(login) => Ok(Some(login)),
-            // It opens again once the user has made space. Whoever logs in
-            // again instead has another device, without the keys of this one.
-            Err(e) if e.is_retryable() || e.code == archive_codes::STORAGE_FULL => Err(e),
+            Err(e) if passes(&e) => Err(e),
             // Nobody can tell whether what is wrong with the stores will
             // pass. The messages are there to read all the same.
             Err(_) => Ok(None),
         }
     }
+
+    /// The device of `session`, whose stores are in `dir`.
+    async fn open_stores(
+        &self,
+        server: &ServerAddress,
+        dir: &Path,
+        key: &StoreKey,
+        session: &Session,
+    ) -> Result<Login> {
+        let device = self.devices.open(&server.url, dir, key).await?;
+        let server = self.servers.open(server, Some(&session.access_token));
+        device.matrix.restore_session(session.clone()).await?;
+        Ok(Login {
+            device_id: session.device_id.clone(),
+            device,
+            server,
+        })
+    }
+}
+
+/// Whether the stores open later, although they do not now. They do once the
+/// user has made space. Whoever logs in again instead has another device,
+/// without the keys of this one.
+fn passes(e: &UsirError) -> bool {
+    e.is_retryable() || e.code == archive_codes::STORAGE_FULL
 }

@@ -4,9 +4,11 @@
 // there may be of the app.
 
 import { describe, expect, it } from "vitest";
+import { WEBSITE_DOMAIN } from "../../shared/constants.ts";
 import type { Downloads } from "../tools/config.ts";
 import { downloadContent } from "../tools/download.ts";
 import { LANGUAGES, type Language, sitePages } from "../tools/pages.ts";
+import { readCode, squaresOf } from "./qr-reader.ts";
 
 const APP_STORE = "https://apps.apple.com/app/id6451234567";
 const GOOGLE_PLAY = "https://play.google.com/store/apps/details?id=org.usir.app";
@@ -34,6 +36,11 @@ const android = (
 const page = (language: Language, downloads: Downloads) =>
   downloadContent(language, downloads).text;
 const links = (text: string) => [...text.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+/** What a phone reads from the QR code on the page. */
+const scan = (text: string) => {
+  const [, box = "", path = ""] = text.match(/viewBox="([^"]*)"><path d="([^"]*)"/) ?? [];
+  return readCode(squaresOf(path, box));
+};
 
 describe.each(LANGUAGES)("%s", (language) => {
   it("says that there is nothing yet", () => {
@@ -41,6 +48,7 @@ describe.each(LANGUAGES)("%s", (language) => {
     expect(text).toContain(language === "zh" ? "还没有正式发布" : "has not been released yet");
     expect(links(text)).toEqual([]);
     expect(text).not.toContain("<h2");
+    expect(text).not.toContain("<svg");
   });
 
   it("offers the stores and the package, the package first", () => {
@@ -115,8 +123,10 @@ it("stands at /download and /en/download, for search engines too", () => {
     downloads: { appStore: APP_STORE },
   }).filter((p) => p.path.endsWith("/download"));
   expect(pages.map((p) => p.path)).toEqual(["/download", "/en/download"]);
-  for (const { body, noindex, script } of pages) {
+  for (const { body, noindex, path, script } of pages) {
     expect(body.text).toContain(APP_STORE);
+    // On a computer, the way to the same page on the phone.
+    expect(scan(body.text)).toBe(`https://${WEBSITE_DOMAIN}${path}`);
     expect(noindex ?? false).toBe(false);
     expect(script).toBeUndefined();
   }
