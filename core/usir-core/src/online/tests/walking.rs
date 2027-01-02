@@ -707,7 +707,7 @@ impl<'a> Walk<'a> {
                 self.note(format!("{name} goes on with the new key"));
                 if !backed_up {
                     let mut written = None;
-                    app.writes_down(&mut written).await;
+                    app.writes_down(&mut written).await.unwrap();
                     self.has_written_down(n, written);
                 }
                 app.replaces().await.unwrap();
@@ -1257,12 +1257,12 @@ impl<'a> Walk<'a> {
         self.note(format!("  {trouble:?}, early: {is_early}"));
         let app = self.both[n].app.take().expect("an app that is open");
         let (mut early, mut written) = (trouble.take_if(|_| is_early), None);
-        let prepares = async { Ok(app.writes_down(&mut written).await) };
-        let is_prepared = self.tries(&app, &mut early, prepares).await.is_some();
+        let prepared = self.tries(&app, &mut early, app.writes_down(&mut written)).await;
         self.has_written_down(n, written);
-        let went = match is_prepared {
-            true => self.tries(&app, &mut trouble, app.replaces()).await,
-            false => None,
+        let went = match prepared {
+            Some(Ok(_)) => self.tries(&app, &mut trouble, app.replaces()).await,
+            Some(Err(error)) => Some(Err(error)),
+            None => None,
         };
         self.both[n].app = Some(app);
         self.has_gone(n, "replaces the key", &went).await;
@@ -1410,6 +1410,14 @@ impl<'a> Walk<'a> {
             self.is_ready(n).await;
         }
         self.passes(MINUTE * 2).await;
+        for n in 0..2 {
+            // The phone may have failed to look for it while the server was
+            // away, and waits before it tries that again.
+            self.within("the chat", MINUTE * 11, async |walk| {
+                walk.both[n].shown(&walk.chat).await.is_some()
+            })
+            .await;
+        }
         for is_last in [false, false, true] {
             for n in 0..2 {
                 let alerts = self.answers(n).await;
