@@ -6,7 +6,7 @@ can be a bad one.
 The kernel of the development container has no netem, so lab.sh builds an
 access link with delay as two TAP devices, one in each namespace, and this
 process passes the Ethernet frames between them, each after DELAY_MS. No
-frame overtakes another one.
+frame overtakes another one, unless it may.
 
     delaylink.py NS_A DEV_A NS_B DEV_B DELAY_MS [CONTROL]
 
@@ -15,6 +15,7 @@ read again ten times a second, so a link can change while it runs:
 
     loss=N     N percent of the frames are lost
     jitter=N   a frame takes up to N milliseconds longer
+    reorder=1  and then may overtake others
     rate=N     N kilobits a second; what would have to wait for longer than
                half a second is lost, as in a full router
     down=1     nothing gets through
@@ -95,7 +96,8 @@ def main() -> None:
                         continue
                     due = busy[fd] = due + len(frame) * 8 / (rate * 1000)
                 due += delay + random.random() * state.get("jitter", 0) / 1000
-                due = last[fd] = max(due, last[fd])
+                if not state.get("reorder"):
+                    due = last[fd] = max(due, last[fd])
                 heapq.heappush(queue, (due, sequence, other[fd], frame))
                 sequence += 1
         now = time.monotonic()

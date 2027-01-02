@@ -339,7 +339,11 @@ pub async fn run(case: &str, plan: &str, out: &str) {
         tokio::time::sleep_until((begun + Duration::from_millis(step.at_ms)).into()).await;
         if let Some(command) = step.run.clone() {
             let ran = tokio::task::spawn_blocking(move || Command::new("bash").args(["-ec", &command]).status()).await;
-            assert!(ran.expect("it runs").is_ok_and(|status| status.success()), "{:?}", step.run);
+            assert!(
+                ran.expect("it runs").is_ok_and(|status| status.success()),
+                "{:?}",
+                step.run
+            );
         }
         if let Some(reachable) = step.server {
             servers.modules.set_reachable(reachable);
@@ -364,7 +368,12 @@ pub async fn run(case: &str, plan: &str, out: &str) {
         let mut ways: BTreeMap<BTreeSet<Path>, usize> = BTreeMap::new();
         let mut unconfirmed = 0;
         for (id, at) in &written {
-            let took = messages.shown.lock().unwrap().get(id).map(|shown| (*shown - *at).as_millis() as u64);
+            let took = messages
+                .shown
+                .lock()
+                .unwrap()
+                .get(id)
+                .map(|shown| (*shown - *at).as_millis() as u64);
             let status = from.status(&chat, id).await;
             let paths = status.as_ref().map(|status| status.paths.clone()).unwrap_or_default();
             unconfirmed += usize::from(!status.is_some_and(|status| status.state == OutgoingState::Delivered));
@@ -389,7 +398,11 @@ pub async fn run(case: &str, plan: &str, out: &str) {
         }));
     }
     drop(screens);
-    let mut file = OpenOptions::new().create(true).append(true).open(out).expect("open the results file");
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(out)
+        .expect("open the results file");
     for line in lines.iter().chain(&results) {
         writeln!(file, "{line}").expect("write the result");
     }

@@ -62,6 +62,11 @@ def main() -> None:
             f"| {share(len(in_budget), total)} | {spread(answered)} | {spread(gathering)}{gathered_note} "
             f"| {spread(handshake)} | {spread(connected)} | {max(connected) if connected else '–'} |"
         )
+    differing = sum(
+        r["kind"] != r["their_kind"] for records in cases.values() for r in records if r.get("their_kind")
+    )
+    if differing:
+        print(f"\n两端说的路不一样：{differing} 次")
     errors = defaultdict(int)
     for records in cases.values():
         for record in records:

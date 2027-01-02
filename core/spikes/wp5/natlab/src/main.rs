@@ -15,7 +15,9 @@
 //! Signaling goes over TCP through the relay as the C4 contents of the
 //! signals, stamped and checked for freshness as `MatrixSignaling` does;
 //! the relay stands in for the two Matrix servers. Every trial is a new
-//! offer from the same connector, as the direct-chat engine makes them.
+//! offer from the same connector, as the direct-chat engine makes them. With
+//! `FILE_KB` in the environment it also sends that much on the channel for
+//! files.
 
 mod chats;
 
@@ -36,12 +38,15 @@ use usir_testkit::platform::SeededRng;
 use usir_types::matrix::{DeviceTarget, ToDeviceReport};
 use usir_types::signaling::{IncomingSignal, SentSignal, Signal, SignalBody, SignalingConfig};
 use usir_types::transport::{ConnectRequest, Connector};
-use usir_types::{Clock, DeviceId, DeviceKey, MasterKey, Result, RoomId, Signaling, Timestamp, UserId};
+use usir_types::{Clock, DeviceId, DeviceKey, MasterKey, Result, RoomId, Signaling, Timestamp, Transport, UserId};
 
 /// Longer than an attempt lives (30 s).
 const ATTEMPT_WAIT: Duration = Duration::from_secs(35);
 /// How long the first frame over a new channel may take, there and back.
 const ECHO_WAIT: Duration = Duration::from_secs(20);
+/// How long a file may take, and what comes after its last piece.
+const FILE_WAIT: Duration = Duration::from_secs(300);
+const FILE_END: &[u8] = b"end";
 
 /// The log lines of the libraries (webrtc-rs logs through `log`) on stderr,
 /// at the level that `NATLAB_LOG` names (`debug`, `trace`); off without it.
@@ -302,7 +307,8 @@ async fn relay(listen: &str) {
     }
 }
 
-/// Answers every offer and echoes every frame of the channels.
+/// Answers every offer and echoes every frame of the channels, with the path
+/// of the channel as this side sees it at the end.
 async fn answer(name: &str, relay: &str, ice: &str) {
     let clock: Arc<dyn Clock> = Arc::new(RealClock);
     let me = device(name);
@@ -324,7 +330,11 @@ async fn answer(name: &str, relay: &str, ice: &str) {
         tokio::spawn(async move {
             match attempt.connected().await {
                 Ok(transport) => {
-                    while let Ok(Some(frame)) = transport.recv().await {
+                    if let Some(files) = transport.files() {
+                        tokio::spawn(take_files(files));
+                    }
+                    while let Ok(Some(mut frame)) = transport.recv().await {
+                        frame.extend_from_slice(format!("{:?}", transport.connection_kind()).as_bytes());
                         if transport.send(frame).await.is_err() {
                             break;
                         }
@@ -334,6 +344,31 @@ async fn answer(name: &str, relay: &str, ice: &str) {
             }
         });
     }
+}
+
+/// Takes what comes on the channel for files, and says so at each end of one.
+async fn take_files(files: Arc<dyn Transport>) {
+    while let Ok(Some(frame)) = files.recv().await {
+        if frame == FILE_END && files.send(frame).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Sends `kilobytes` on the channel for files. `None` unless the peer says
+/// within [`FILE_WAIT`] that it has all of them.
+async fn send_file(transport: &dyn Transport, kilobytes: usize) -> Option<u64> {
+    let files = transport.files()?;
+    let before = Instant::now();
+    let sent = async {
+        for _ in 0..kilobytes.div_ceil(16) {
+            files.send(vec![0; 16 << 10]).await.ok()?;
+        }
+        files.send(FILE_END.to_vec()).await.ok()?;
+        files.recv().await.ok()?
+    };
+    tokio::time::timeout(FILE_WAIT, sent).await.ok()??;
+    Some(before.elapsed().as_millis() as u64)
 }
 
 fn millis_since(start: Timestamp, at: Option<Timestamp>) -> Value {
@@ -349,12 +384,14 @@ async fn offer(name: &str, peer: &str, relay: &str, ice: &str, case: &str, trial
     let me = device(name);
     let signaling = TcpSignaling::connect(relay, me.clone(), clock.clone()).await;
     let connector = connector(me, signaling, ice, clock.clone());
-    let mut file = std::fs::OpenOptions::new()
+    let mut results = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(out)
         .expect("open the results file");
+    let file_kb = std::env::var("FILE_KB").map_or(0, |kb| kb.parse().expect("FILE_KB is a number"));
     for trial in 0..trials {
+        let mut file = None;
         let request = ConnectRequest {
             room_id: RoomId::new("!lab:lab.usir.test"),
             peer: device(peer),
@@ -364,32 +401,40 @@ async fn offer(name: &str, peer: &str, relay: &str, ice: &str, case: &str, trial
         let attempt = connector.connect(request).await.expect("the offer goes out");
         let outcome = tokio::time::timeout(ATTEMPT_WAIT, attempt.connected()).await;
         let timings = attempt.timings();
-        let (error, echo) = match outcome {
+        let (error, echo, their_kind) = match outcome {
             Ok(Ok(transport)) => {
                 let before = Instant::now();
                 let sent = transport.send(b"ping".to_vec()).await.is_ok();
                 let echoed = tokio::time::timeout(ECHO_WAIT, transport.recv()).await;
-                let echo = sent && matches!(echoed, Ok(Ok(Some(ref frame))) if frame == b"ping");
+                let echoed = echoed.ok().and_then(Result::ok).flatten().filter(|_| sent);
+                let kind =
+                    echoed.and_then(|frame| String::from_utf8(frame).ok()?.strip_prefix("ping").map(str::to_owned));
+                let took = before.elapsed().as_millis() as u64;
+                if file_kb > 0 {
+                    file = send_file(&*transport, file_kb).await;
+                }
                 transport.close().await;
-                (Value::Null, echo.then(|| before.elapsed().as_millis() as u64))
+                (Value::Null, kind.is_some().then_some(took), kind)
             }
-            Ok(Err(err)) => (json!(format!("{}: {}", err.code, err.message)), None),
-            Err(_) => (json!("timeout"), None),
+            Ok(Err(err)) => (json!(format!("{}: {}", err.code, err.message)), None, None),
+            Err(_) => (json!("timeout"), None, None),
         };
         let start = timings.started;
         let record = json!({
             "case": case,
             "trial": trial,
             "kind": timings.kind.map(|kind| format!("{kind:?}")),
+            "their_kind": their_kind,
             "answered_ms": millis_since(start, timings.answered),
             "gathered_ms": millis_since(start, timings.gathered),
             "connected_ms": millis_since(start, timings.connected),
             "echo": echo.is_some(),
             "echo_ms": echo,
+            "file_ms": file,
             "error": error,
         });
         println!("{record}");
-        writeln!(file, "{record}").expect("write the result");
+        writeln!(results, "{record}").expect("write the result");
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
