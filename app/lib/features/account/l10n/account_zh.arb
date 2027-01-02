@@ -498,6 +498,10 @@
   "@accountArchiveRepairable": {
     "description": "Why the message history cannot be opened when accountRepair can help."
   },
+  "accountArchiveRepairFirst": "修不好的话，就用它登录：账号还是原来的，只是手机上这份打不开的记录会删掉，再从备份文件或者服务器找回能找回的。",
+  "@accountArchiveRepairFirst": {
+    "description": "Below keysHereTitle, for a key identity whose message history cannot be opened and can perhaps be repaired (accountRepair): what logging in with the key does."
+  },
   "accountRepair": "修复聊天记录",
   "@accountRepair": {
     "description": "Button and heading of the page that saves what can still be read of a damaged message history."

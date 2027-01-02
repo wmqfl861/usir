@@ -405,6 +405,10 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'A part of the file that holds your messages is damaged. Try to repair it first: everything that can still be read stays.';
 
   @override
+  String get accountArchiveRepairFirst =>
+      'If repairing does not help, log in with it: the account is yours as before, but the messages that cannot be opened are deleted from this phone. You then get back what a backup file or the server still has.';
+
+  @override
   String get accountRepair => 'Repair your messages';
 
   @override
@@ -869,7 +873,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountNoticeDamaged =>
-      'Your messages are damaged and can be repaired';
+      'Your message file is damaged and can be repaired';
 
   @override
   String get accountNoticeRepaired =>

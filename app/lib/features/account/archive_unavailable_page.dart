@@ -135,7 +135,9 @@ class _ArchiveUnavailablePageState extends State<ArchiveUnavailablePage> {
             if (canLogIn)
               NoticeCard(
                 title: keyTexts.keysHereTitle,
-                text: keyTexts.keysArchiveText,
+                text: canRepair
+                    ? texts.accountArchiveRepairFirst
+                    : keyTexts.keysArchiveText,
               )
             else if (canStartOver)
               NoticeCard(text: texts.accountArchiveStartOverHint),

@@ -371,6 +371,10 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountArchiveRepairable => '存聊天记录的文件坏了一部分。先试试修复：还读得出的都能留下来。';
 
   @override
+  String get accountArchiveRepairFirst =>
+      '修不好的话，就用它登录：账号还是原来的，只是手机上这份打不开的记录会删掉，再从备份文件或者服务器找回能找回的。';
+
+  @override
   String get accountRepair => '修复聊天记录';
 
   @override

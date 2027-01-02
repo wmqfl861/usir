@@ -681,6 +681,12 @@ abstract class AccountLocalizations {
   /// **'存聊天记录的文件坏了一部分。先试试修复：还读得出的都能留下来。'**
   String get accountArchiveRepairable;
 
+  /// Below keysHereTitle, for a key identity whose message history cannot be opened and can perhaps be repaired (accountRepair): what logging in with the key does.
+  ///
+  /// In zh, this message translates to:
+  /// **'修不好的话，就用它登录：账号还是原来的，只是手机上这份打不开的记录会删掉，再从备份文件或者服务器找回能找回的。'**
+  String get accountArchiveRepairFirst;
+
   /// Button and heading of the page that saves what can still be read of a damaged message history.
   ///
   /// In zh, this message translates to:
