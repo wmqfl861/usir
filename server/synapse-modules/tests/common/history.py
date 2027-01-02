@@ -75,15 +75,20 @@ class Message:
         return {"type": self.type, "room_id": self.room_id, "content": {}}.get(key, default)
 
 
-_running: list[Server] = []
+#: The servers of the test that is running; None in a file that does not use ``to_an_end``.
+_running: list[Server] | None = None
 
 
 @pytest.fixture(autouse=True)
 def to_an_end() -> Iterator[None]:
-    """What a test leaves waiting goes on when it is over, so that nothing breaks off."""
+    """What a test leaves waiting goes on when it is over, so that nothing breaks off. Every file
+    with a ``Server`` imports this: otherwise another file would stop that one, too."""
+    global _running
+    servers = _running = list[Server]()
     yield
-    while _running:
-        _running.pop().stop()
+    _running = None
+    while servers:
+        servers.pop().stop()
 
 
 class Server:
@@ -94,6 +99,7 @@ class Server:
     )
 
     def __init__(self, *, repaired: bool = True, batch: int = 100, turned: bool = False) -> None:
+        assert _running is not None, "import to_an_end from tests.common.history, too"
         _running.append(self)
         self.reactor = task.Clock()
         self.clock = Clock(self.reactor, server_name=HERE)  # type: ignore[arg-type]

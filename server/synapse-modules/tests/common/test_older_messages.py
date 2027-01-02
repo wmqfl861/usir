@@ -19,9 +19,11 @@ from synapse.storage.databases.main.stream import StreamWorkerStore
 from synapse.types import RoomStreamToken
 from twisted.internet import defer
 
-from tests.common.history import LAST, OTHER, ROOM, THERE, Server, done, down, names
+from tests.common.history import LAST, OTHER, ROOM, THERE, Server, done, down, names, to_an_end
 from tests.common.test_missed_messages import a_room, before
 from usir_synapse.common.older_messages import AGAIN_S, PATIENCE_S, SERVERS, OlderMessages
+
+__all__ = ["to_an_end"]
 
 #: How many messages this server lacks of the room.
 OLDER = 20
@@ -50,7 +52,7 @@ def test_two_that_ask_at_once_both_get_everything() -> None:
     server = a_server()
     server.state = defer.Deferred()
     first, second = page(server, 30, 100), page(server, 30, 100)
-    server.state.callback(None)
+    server.goes_on("state")
     server.write(OLDER)
     assert got(first) == got(second) == down("m", 30)
 
@@ -120,7 +122,7 @@ def test_nobody_waits_before_the_first_message_is_written() -> None:
     server.state = defer.Deferred()
     first = page(server, 30, 100)
     assert got(page(server, 30, 5)) == down("m", 30, 26)
-    server.state.callback(None)
+    server.goes_on("state")
     assert got(page(server, 30, 5)) is None
     server.write(OLDER)
     assert got(first) == down("m", 30)
