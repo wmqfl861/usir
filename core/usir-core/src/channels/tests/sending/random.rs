@@ -103,6 +103,8 @@ struct Life {
     /// What alice has written on this phone, but for what she has taken back
     /// before it went anywhere.
     written: Vec<String>,
+    /// What those messages said, by what this phone calls them.
+    written_here: BTreeMap<MessageId, String>,
     /// What she has taken back otherwise, on this phone.
     taken_back: BTreeMap<MessageId, String>,
     /// What she had written before her last login.
@@ -208,6 +210,7 @@ impl Life {
             bob,
             said: 0,
             written: Vec::new(),
+            written_here: BTreeMap::new(),
             taken_back: BTreeMap::new(),
             of_earlier_logins: BTreeSet::new(),
             admins,
@@ -315,17 +318,22 @@ impl Life {
         };
         let writing = phone.channels.send_with(&phone.room, content, files);
         let written = meanwhile(sending, writing, &self.dice, steps).await;
-        let is_there = match &written {
-            Some(Ok(_)) => true,
+        let id = match &written {
+            Some(Ok(id)) => Some(id.clone()),
             Some(Err(error)) => {
                 // This login has not heard of the channel yet.
                 assert_eq!(error.kind, ErrorKind::NotFound);
-                false
+                None
             }
-            None => phone.messages().await.iter().any(|message| says(message) == body),
+            None => {
+                let messages = phone.messages().await;
+                let message = messages.into_iter().find(|message| says(message) == body);
+                message.map(|message| message.id)
+            }
         };
-        if is_there {
+        if let Some(id) = id {
             self.files.extend(file.map(|size| (body.clone(), size)));
+            self.written_here.insert(id, body.clone());
             self.written.push(body);
         }
         written.is_some()
@@ -587,7 +595,11 @@ impl Life {
             let event = message.event_id.as_ref()?;
             self.of_bob.get(event).or_else(|| self.of_alice.get(event))
         };
-        let body = self.taken_back.get(&message.id).or_else(of_event);
+        // Of one that somebody has deleted the phone may never hear which event
+        // it was.
+        let here = self.taken_back.get(&message.id);
+        let here = here.or_else(|| self.written_here.get(&message.id));
+        let body = here.or_else(of_event);
         body.expect("somebody has taken it back").clone()
     }
 

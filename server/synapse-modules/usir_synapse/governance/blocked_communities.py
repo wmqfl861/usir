@@ -180,25 +180,31 @@ class BlockedCommunities:
         return room_id in self._spaces or room_id in self._children
 
     async def blocks_now(self, room_id: str) -> bool:
-        """Also from what the room says of itself and from WP2's room classes; for
-        joins, invites and the sweep, which can wait for the room's state."""
+        """``check`` for joins and invites: a room that cannot be read is not refused; while
+        the list itself cannot be read, this raises."""
         await self.ready()
-        if not self._spaces:
-            return False
-        if self.blocks(room_id):
-            return True
         try:
-            kind = await self._rooms.classify(room_id, remote=True)
-            if kind.space_id is not None and kind.space_id in self._spaces:
-                return True
-            state = await self._state.get_room_state(
-                room_id, [(CHANNEL_MARKER, ""), (SPACE_PARENT, None)]
-            )
+            return await self.check(room_id)
         except Exception as e:  # Synapse answers 500 when a callback raises
             logger.warning(
                 "could not read a room for the blocked communities (%s)", type(e).__name__
             )
             return False
+
+    async def check(self, room_id: str) -> bool:
+        """``blocks``, and also from what the room says of itself and from WP2's room
+        classes. Raises when the room cannot be read."""
+        await self.ready()
+        if not self._spaces:
+            return False
+        if self.blocks(room_id):
+            return True
+        kind = await self._rooms.classify(room_id, remote=True)
+        if kind.space_id is not None and kind.space_id in self._spaces:
+            return True
+        state = await self._state.get_room_state(
+            room_id, [(CHANNEL_MARKER, ""), (SPACE_PARENT, None)]
+        )
         return self.names_blocked_space(
             (key[0], key[1], getattr(event, "content", None)) for key, event in state.items()
         )

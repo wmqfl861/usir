@@ -19,7 +19,8 @@
 // in the browser), that no request carries what was after "#", that nothing
 // breaks the pages' content security policy, sets a cookie or fills web storage, that
 // no page can be framed, and that /u and /c read all 65 web vectors of
-// contracts/testvectors/links/links.json the way the core library does. USIR_SITE_DIST
+// contracts/testvectors/links/links.json the way the core library does, copy the link,
+// and say what to do inside WeChat and where no app opens. USIR_SITE_DIST
 // names another build to check; USIR_E2E_CHROMIUM a Chromium to use instead of
 // Playwright's own. Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on
 // any failure.
@@ -27,7 +28,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, devices } from "playwright";
-import { APP_ID, OFFICIAL_SERVER_NAME } from "../../../../web/shared/constants.ts";
+import { APP_ID, OFFICIAL_SERVER_NAME, WEBSITE_DOMAIN } from "../../../../web/shared/constants.ts";
+import { OPENS_WITHIN_MS } from "../../../../web/site/src/landing.ts";
+import { LANDING } from "../../../../web/site/src/strings.ts";
+import { WECHAT } from "../../../../web/site/test/agents.ts";
 import { SOURCE, TEXT_PAGES } from "../../../../web/site/tools/pages.ts";
 import { createSiteServer } from "../../../../web/site/tools/serve.ts";
 
@@ -261,6 +265,65 @@ try {
       (await en.getAttribute("#download", "href")) === "/en/download",
   );
   await english.close();
+
+  // /u and /c on a phone without the app, and inside WeChat, going by what its browser
+  // says. Both copy the link: with the clipboard, or the old way where pages have none.
+  const phones = [
+    { name: "on a phone", device: devices["Pixel 7"] },
+    { name: "inside WeChat", device: { ...devices["Pixel 7"], userAgent: WECHAT.userAgent } },
+  ];
+  for (const { name, device } of phones) {
+    const handset = await browser.newContext({
+      ...device,
+      locale: "zh-CN",
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
+    const tab = await handset.newPage();
+    const broken = [];
+    tab.on("pageerror", (e) => broken.push(e.message));
+    await tab.addInitScript(() =>
+      document.addEventListener("securitypolicyviolation", (e) => {
+        throw new Error(e.violatedDirective);
+      }),
+    );
+    const words = LANDING.zh;
+    await tab.goto(`${BASE}/c?from=chat#hs1.usir.test/${SPACE}`);
+    const inWechat = device.userAgent === WECHAT.userAgent;
+    if (inWechat) {
+      check(
+        `/c ${name}: says how to get to the browser, and has no button that does nothing`,
+        (await tab.isVisible("#first")) &&
+          (await tab.textContent("#first")) === words.first.wechat &&
+          (await tab.isHidden("#open")),
+      );
+      await tab.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: null }));
+    } else {
+      check(
+        `/c ${name}: offers the app first`,
+        (await tab.isHidden("#first")) && (await tab.isVisible("#open")),
+      );
+    }
+    await tab.click("#copy");
+    await tab.getByText(words.copied, { exact: true }).waitFor();
+    const other = await handset.newPage();
+    await other.goto(`${BASE}/help`);
+    check(
+      `/c ${name}: copies the link, without what a chat put into its query`,
+      (await other.evaluate(() => navigator.clipboard.readText())) ===
+        `https://${WEBSITE_DOMAIN}/c#hs1.usir.test/${SPACE}`,
+    );
+    if (!inWechat) {
+      // Last: Chromium on a computer asks about the link, over the page, and waits.
+      await tab.click("#open");
+      await tab.waitForTimeout(OPENS_WITHIN_MS + 300);
+      check(
+        `/c ${name}: says what to do when no app opens`,
+        (await tab.textContent("#note")) === words.stuck,
+      );
+    }
+    check(`/c ${name}: breaks no part of its policy and throws nothing`, broken.length === 0);
+    await handset.close();
+  }
 
   // /oidc.
   const { response: callback, made } = await visit(`/oidc#${ANSWER}`, { handsBack: true });

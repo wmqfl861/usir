@@ -119,13 +119,11 @@ impl DeviceIdentity {
         Ok(())
     }
 
-    /// Remembers that `secret` has brought the account's keys back, and what
-    /// the other phones of the user have put there.
-    pub(super) async fn remember_restored(&self, secret: &RecoverySecret) -> Result<()> {
+    /// Remembers that `secret` has brought the account's keys back, and
+    /// `theirs`, which the other phones of the user have put there.
+    pub(super) async fn remember_restored(&self, secret: &RecoverySecret, theirs: StorageKeys) -> Result<()> {
         *lock(&self.typed_last) = None;
-        if let Ok(theirs) = self.handed_on(secret).await? {
-            self.remember_keys(|keys| keys.join(theirs)).await?;
-        }
+        self.remember_keys(|keys| keys.join(theirs)).await?;
         self.remember_used(secret).await
     }
 
@@ -147,7 +145,7 @@ impl DeviceIdentity {
     }
 
     /// What is in secret storage of that, under the key that `secret` opens.
-    async fn handed_on(&self, secret: &RecoverySecret) -> Result<Result<StorageKeys, Unread>> {
+    pub(super) async fn handed_on(&self, secret: &RecoverySecret) -> Result<Result<StorageKeys, Unread>> {
         let there = match self.crypto.secret(secret, STORAGE_KEYS_SECRET).await {
             Err(error) if is_not_readable(&error) => None,
             there => there?,

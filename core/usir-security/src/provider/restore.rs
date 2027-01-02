@@ -18,6 +18,17 @@ use super::record_key::not_held;
 use super::{DeviceIdentity, is_not_readable};
 use crate::contacts;
 use crate::password::Password;
+use crate::signing::PublicKey;
+use crate::storage_keys::StorageKeys;
+
+/// What secret storage has beside the keys of the account.
+#[derive(Default)]
+struct GoesAlong {
+    /// What the other phones of the user remember.
+    storage_keys: StorageKeys,
+    /// The identity whose record key it has.
+    record_key_of: Option<PublicKey>,
+}
 
 impl DeviceIdentity {
     /// Takes the keys of the logged-in account from its secret storage: the
@@ -102,7 +113,12 @@ impl DeviceIdentity {
             },
         };
         let secret = self.typed_again(secret);
-        let recovered = self.crypto.recover(&secret).await;
+        // The identity comes last: a phone that has it asks the user for nothing
+        // any more, and only they can open secret storage.
+        let (along, recovered) = match self.fetch_what_goes_along(&secret).await {
+            Err(error) if !is_not_readable(&error) => (GoesAlong::default(), Err(error)),
+            fetched => (fetched.unwrap_or_default(), self.crypto.recover(&secret).await),
+        };
         if recovered.is_err() {
             // Why it did not work matters more to the user.
             let _ = self.remember_typed(&secret).await;
@@ -113,13 +129,14 @@ impl DeviceIdentity {
             }
             (recovered, _) => recovered?,
         };
-        self.remember_restored(&secret).await?;
-        let has_record_key = match self.read_record_key(&secret).await {
-            // A newer version of the app has put it there.
-            Err(error) if error.code == codes::RECORD_KEY_PENDING => true,
-            Err(error) if error.code == codes::NO_RECORD_KEY || is_not_readable(&error) => false,
-            read => read.map(|()| true)?,
-        };
+        self.remember_restored(&secret, along.storage_keys).await?;
+        let has_record_key = self.has_taken_record_key(along.record_key_of).await?
+            || match self.read_record_key(&secret).await {
+                // A newer version of the app has put it there.
+                Err(error) if error.code == codes::RECORD_KEY_PENDING => true,
+                Err(error) if error.code == codes::NO_RECORD_KEY || is_not_readable(&error) => false,
+                read => read.map(|()| true)?,
+            };
         let is_all = outcome == RecoveryOutcome::Complete && has_record_key;
         // Setting this one may have stopped half-way, or another one since.
         if !is_all || self.recoverable_identity().await? != self.crypto.held_master_key().await? {
@@ -127,6 +144,18 @@ impl DeviceIdentity {
         }
         self.keep_that_it_recovers(&secret).await?;
         Ok(outcome)
+    }
+
+    /// Fetches what secret storage has beside the keys of the account. With the
+    /// record key it waits in the archive until this device holds the identity
+    /// that they belong to.
+    async fn fetch_what_goes_along(&self, secret: &RecoverySecret) -> Result<GoesAlong> {
+        let storage_keys = self.handed_on(secret).await?.unwrap_or_default();
+        let record_key_of = self.offer_stored_record_key(secret, storage_keys.clone()).await?;
+        Ok(GoesAlong {
+            storage_keys,
+            record_key_of,
+        })
     }
 
     /// What a text that is no recovery key fails with when it opens nothing.

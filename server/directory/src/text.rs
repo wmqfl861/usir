@@ -16,10 +16,13 @@
 //!   tokens can never have, so filters use the same index.
 //!
 //! Text is normalised with NFKC (full-width forms become ASCII, compatibility
-//! characters fold) and lowercased first, both when indexing and when
-//! searching.
+//! characters fold) and lowercased, and its traditional Chinese characters are
+//! read as the simplified ones, first of all: both when indexing and when
+//! searching, and the same for keywords.
 
 use unicode_normalization::UnicodeNormalization;
+
+use crate::chinese;
 
 /// Prefixes of a word are indexed up to this many characters.
 pub const MAX_PREFIX_CHARS: usize = 20;
@@ -32,12 +35,15 @@ pub fn is_storable(s: &str) -> bool {
     !s.contains('\0')
 }
 
-/// NFKC and lowercase.
+/// NFKC, lowercase, and simplified Chinese for traditional.
 pub fn normalize(s: &str) -> String {
-    s.nfkc().flat_map(char::to_lowercase).collect()
+    s.nfkc()
+        .flat_map(char::to_lowercase)
+        .map(chinese::simplified)
+        .collect()
 }
 
-/// Normalised form of a tag: NFKC, lowercase, inner whitespace collapsed.
+/// Normalised form of a tag, its inner whitespace collapsed.
 pub fn normalize_tag(s: &str) -> String {
     normalize(s)
         .split_whitespace()
@@ -268,6 +274,25 @@ mod tests {
     }
 
     #[test]
+    fn traditional_and_simplified_find_each_other() {
+        for (text, query) in [
+            ("週末桌遊愛好者俱樂部", "桌游爱好"),
+            ("周末桌游爱好者俱乐部", "桌遊愛好"),
+            ("週末桌遊愛好者俱樂部", "桌遊"),
+            ("臺北、台中的讀書會", "台北 读书会"),
+            ("头发护理", "頭髮"),
+            ("玩遊戲", "游"),
+            // A second code point for 車, which NFKC turns into the first.
+            ("\u{F902}友會", "车友"),
+        ] {
+            assert!(matches(text, query), "{query} in {text}");
+        }
+        assert!(!matches("週末桌遊愛好者俱樂部", "桌球"));
+        assert_eq!(tag_token("桌遊"), tag_token("桌游"));
+        assert_eq!(tag_token("桌遊"), "#t:桌游");
+    }
+
+    #[test]
     fn words_match_by_prefix_and_case() {
         assert!(matches("Street Photography Club", "photo"));
         assert!(matches("Street Photography Club", "PHOTOGRAPHY"));
@@ -333,6 +358,11 @@ mod tests {
             let text = format!("线上赌{hidden}{hidden}博群");
             assert_eq!(f.first_match(&[&text]), Some("赌博"), "{hidden:?}");
         }
+        // One form of it is enough, and the operator sees the one that was entered.
+        let either = KeywordFilter::new(["赌博", "發票"]);
+        assert_eq!(either.first_match(&["線上賭 博群"]), Some("赌博"));
+        assert_eq!(either.first_match(&["代开发票"]), Some("發票"));
+        assert_eq!(either.first_match(&["代開發票"]), Some("發票"));
         // Whoever pastes a keyword may paste such a character with it.
         let pasted = KeywordFilter::new(["赌\u{3164}博\u{200B}"]);
         assert_eq!(

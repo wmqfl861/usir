@@ -7,6 +7,7 @@
 
 use futures::poll;
 use usir_testkit::identity::conformance::declared;
+use usir_types::archive::codes as archive_codes;
 use usir_types::crypto::{RECOVERY_NOTE_EVENT_TYPE, ReauthCredential, RecoveryOutcome};
 use usir_types::identity::{ChainComparison, IdentityVerdict, MasterKeyBinding};
 
@@ -825,6 +826,12 @@ fn the_keys_of_messages_go_along() {
         phone.client.recover(&secret).await.unwrap();
         assert!(!reads_message(&phone, &before.messages[0]).await);
         // Without them it does not begin.
+        harness.network.fill_at("restore_room_keys_from_backup");
+        let refused = verified(&setup, &phone, Some(NEXT)).await.err();
+        assert_eq!(
+            refused.map(|error| error.code).as_deref(),
+            Some(archive_codes::STORAGE_FULL)
+        );
         for answered in 0..20 {
             harness.network.requests();
             harness.network.break_after(answered, false);
@@ -871,7 +878,8 @@ fn the_seed_brings_the_messages_along() {
 }
 
 /// It does not begin without them while they may still come: this phone has
-/// not synced yet and knows no rooms, or the connection breaks.
+/// not synced yet and knows no rooms, or it has no space for them, or the
+/// connection breaks.
 #[test]
 fn it_does_not_begin_without_the_messages() {
     let harness = RealIdentityHarness::new();
@@ -882,6 +890,9 @@ fn it_does_not_begin_without_the_messages() {
         let refused = phone.identity.start_reset(None).await.unwrap_err();
         assert_eq!(refused.code, matrix_codes::NOT_SYNCED);
         phone.client.sync_once(Duration::ZERO).await.unwrap();
+        harness.network.fill_at("restore_room_keys_with");
+        let full = phone.identity.start_reset(None).await.unwrap_err();
+        assert_eq!(full.code, archive_codes::STORAGE_FULL);
         harness.network.break_at("restore_room_keys_with", false);
         let broke = phone.identity.start_reset(None).await.unwrap_err();
         assert_eq!(broke.kind, ErrorKind::Network);

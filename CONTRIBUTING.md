@@ -106,6 +106,8 @@ Maven Central 有时嫌 GitHub 的运行器问得太多，回答 `429 Too Many R
 
 核心库里有几条随机测试（proptest，`usir-dm` 的 `random::…` 和 `--test delivery`、`usir-community` 的 `random::…`）：随便做一串事情，看最后对不对。core 流水线里给了固定的种子，每个 PR 跑的都是同样的序列，不会因为抽到新的情形，在不相干的 PR 上失败；新的序列每晚跑，多一两百倍（e2e-nightly 的 `random` 任务）。每晚失败的，不管多少次才有一次，都是真的缺陷：日志末尾有最短的那一串和一行 `cc …`，把这一行写进 proptest 在那里说的文件（`…/proptest-regressions/….txt`），再跑那一条测试，马上就重现。改了这几个包，想先多跑一些：`PROPTEST_CASES=5000 cargo test -p usir-dm --test engine random::`。
 
+另外三条随机测试不用 proptest（WP4，`usir-security` 和 `usir-core` 里名字以 `whatever_happens` 开头的）：一个账号，或者聊着天的两个人，几年里换手机、换密钥、重新设置加密，随时断网、关掉 App，之后该在的都在。每个 PR 跑同样的几段，新的同样由每晚的 `random` 任务跑。没过的时候，日志里最后一段经过就是没过的那一段，开头写着 `seed <数>`，再跑它一次：`WALK_FROM=<数> WALKS=1 STEPS=18 cargo test -p usir-core --lib whatever_happens_the_two_can_talk -- --nocapture`（`usir-security` 的两条不用写 `STEPS`）。要赶上某个时刻才出的错，多跑几次才会再出现。
+
 编社群目录的镜像要一分半钟，所以 integration 和 server 的 devserver 把编好的存进缓存（`USIR_DEV_DIRECTORY_IMAGE`，见 `tools/dev/env.sh`）。缓存的名字由编它用到的每一个文件算出来，改了哪一个都重新编；只有主干写这份缓存，每晚的测试照旧从源码编。以后编这个镜像要多用一个文件，`server/directory/Dockerfile.dockerignore` 和两个工作流里的名单一起改，漏了 `tools/tests/test_ci_workflow.py` 会报。
 
 服务容器（`services:`）在任何步骤之前就由运行器带着它自己的凭据拉取，上面的脚本管不到，所以直接写镜像站的地址：`mirror.gcr.io/library/<镜像>:<标签>@sha256:<摘要>`，摘要和 Docker Hub 上的一样（例如 `directory.yml` 的 PostgreSQL）。

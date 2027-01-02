@@ -4,6 +4,7 @@ its users are removed from this server's communities (``test_removals``)."""
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Iterable
 from types import SimpleNamespace
@@ -22,12 +23,25 @@ from usir_synapse.common.error_codes import (
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
 from usir_synapse.common.service import RoomPage, RoomSummary
-from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
+from usir_synapse.common.testing import (
+    FakeAdminApi,
+    FakeClock,
+    FakeModuleApi,
+    FakeRequest,
+    resolve,
+)
 from usir_synapse.governance import Governance
 from usir_synapse.governance.causes import CAUSE_FIELD
 from usir_synapse.governance.removals import RemovalResult
 from usir_synapse.governance.servers import BlockedServers
-from usir_synapse.governance.sweep import PAGE_SIZE, TASK, Sweep, SweepResult
+from usir_synapse.governance.sweep import (
+    EVERY_MS,
+    PAGE_SIZE,
+    TASK,
+    TICK_MS,
+    Sweep,
+    SweepResult,
+)
 
 HERE = "hs1.usir.test"
 SERVICE = f"@usir-service:{HERE}"
@@ -59,6 +73,7 @@ class Rooms:
         self.deleted: set[str] = set()
         #: What Synapse's list says of who created a room, where that is something else.
         self.listed: dict[str, str] = {}
+        self.no_list = False
 
     def add(self, room: str, creator: str, *members: str, from_invite: bool = False) -> str:
         self.rooms[room] = (creator, set(members))
@@ -71,6 +86,8 @@ class Rooms:
 
     async def list_rooms(self, start: int = 0, limit: int = 100) -> RoomPage:
         self.pages.append(start)
+        if self.no_list:
+            raise SynapseError(502, "no answer")
         ids = sorted(self.rooms)
         rooms = tuple(
             RoomSummary(
@@ -105,12 +122,15 @@ class Communities:
     def __init__(self, rooms: set[str] | None = None) -> None:
         self.rooms = rooms or set()
         self.asked: list[str] = []
+        self.unreadable: set[str] = set()
 
     def has_entries(self) -> bool:
         return bool(self.rooms)
 
-    async def blocks_now(self, room_id: str) -> bool:
+    async def check(self, room_id: str) -> bool:
         self.asked.append(room_id)
+        if room_id in self.unreadable:
+            raise SynapseError(500, f"cannot read {room_id}")
         return room_id in self.rooms
 
 
@@ -133,8 +153,9 @@ def sweep(
     entries: list[str],
     communities: Communities | None = None,
     removals: Removals | None = None,
+    clock: FakeClock | None = None,
 ) -> tuple[Sweep, Rooms, BlockedServers]:
-    rooms, blocked = Rooms(), BlockedServers(None)
+    rooms, blocked, clock = Rooms(), BlockedServers(None), clock or FakeClock()
     blocked.replace(entries)
     s = Sweep(
         rooms,
@@ -144,6 +165,7 @@ def sweep(
         lambda server: server != HERE and blocked.blocks(server),
         blocked.has_entries,
         SERVICE,
+        lambda: clock.now_ms,
         communities=communities,
         removals=removals,  # type: ignore[arg-type]
     )
@@ -355,6 +377,138 @@ def test_a_request_during_a_sweep_makes_it_go_round_again() -> None:
     assert result is not None and result.left == 1
 
 
+class Ticks:
+    """What the looping call does: every ``TICK_MS`` it asks whether a sweep is due."""
+
+    def __init__(self, s: Sweep, rooms: Rooms, clock: FakeClock) -> None:
+        self._sweep, self._rooms, self._clock = s, rooms, clock
+        self._count = 0
+
+    def until(self, last: int) -> list[int]:
+        """The ticks up to ``last`` that began a sweep, counted from the start."""
+        found = []
+        while self._count < last:
+            self._count += 1
+            self._clock.advance(TICK_MS)
+            before = len(self._rooms.pages)
+            with contextlib.suppress(SynapseError):  # the looping call logs it
+                resolve(self._sweep.run_if_due())
+            if len(self._rooms.pages) > before:
+                found.append(self._count)
+        return found
+
+
+DAY = EVERY_MS // TICK_MS
+
+
+def test_a_sweep_runs_soon_after_a_start_and_then_once_a_day() -> None:
+    """The server may have stopped in the middle of one, and nobody has written that down."""
+    clock = FakeClock()
+    s, rooms, _ = sweep(["spam.example"], clock=clock)
+    rooms.add(room_id(1), SPAMMER, ALICE)
+    ticks = Ticks(s, rooms, clock)
+    assert ticks.until(1) == [1]
+    assert rooms.left == [(ALICE, room_id(1))]
+    assert ticks.until(3 * DAY) == [1 + DAY, 1 + 2 * DAY]
+
+
+def test_the_day_is_counted_from_the_last_sweep() -> None:
+    clock = FakeClock()
+    s, rooms, _ = sweep(["spam.example"], clock=clock)
+    ticks = Ticks(s, rooms, clock)
+    assert ticks.until(5) == [1]
+    resolve(s.run())  # an operator blocked another one
+    assert ticks.until(2 * DAY) == [5 + DAY]
+
+
+@pytest.mark.parametrize("what", ["the list", "a member", "a room", "a community"])
+def test_what_failed_is_tried_again_before_the_day_is_over(what: str) -> None:
+    """Ten minutes later, then twice as long each time, in case it never works."""
+    clock = FakeClock()
+    removals, communities = Removals(), Communities({room_id(3)})
+    s, rooms, _ = sweep(["spam.example"], communities, removals, clock)
+    rooms.add(room_id(1), SERVICE, ALICE)
+    rooms.add(room_id(2), SPAMMER, ALICE)
+    rooms.add(room_id(3), OTHER, ALICE)
+    if what == "the list":
+        rooms.no_list = True
+    elif what == "a member":
+        rooms.failing = {room_id(2)}
+    elif what == "a room":
+        removals.failing = {room_id(1)}
+    else:
+        communities.unreadable = {room_id(3)}
+    ticks = Ticks(s, rooms, clock)
+    tried = [1, 2, 4, 8, 16, 32, 64, 128, 256, 256 + DAY, 256 + 2 * DAY]
+    assert ticks.until(2 * 256 + DAY) == tried
+    rooms.no_list = False
+    rooms.failing = removals.failing = communities.unreadable = set()
+    good = tried[-1] + DAY
+    assert ticks.until(good + DAY) == [good, good + DAY]
+    assert sorted(rooms.left) == [(ALICE, room_id(2)), (ALICE, room_id(3))]
+    rooms.no_list = True
+    bad = good + 2 * DAY
+    assert ticks.until(bad + 3) == [bad, bad + 1, bad + 3]
+
+
+def test_a_new_entry_does_not_wait_as_long_as_one_that_keeps_failing() -> None:
+    clock = FakeClock()
+    s, rooms, blocked = sweep(["spam.example"], clock=clock)
+    rooms.failing.add(rooms.add(room_id(1), SPAMMER, ALICE))
+    rooms.add(room_id(2), OTHER, ALICE)
+    ticks = Ticks(s, rooms, clock)
+    assert ticks.until(140) == [1, 2, 4, 8, 16, 32, 64, 128]
+    # It comes in while a sweep is going on, and then the list cannot be read.
+    leave = rooms.leave
+
+    async def while_another_is_blocked(user_id: str, room: str, errcode: str) -> None:
+        if not blocked.blocks("hs2.usir.test"):
+            blocked.replace(["spam.example", "hs2.usir.test"])
+            assert resolve(s.run()) is None
+            rooms.no_list = True
+        await leave(user_id, room, errcode)
+
+    s._leave = while_another_is_blocked
+    assert ticks.until(256) == [256]
+    rooms.no_list = False
+    assert ticks.until(260) == [257, 259]
+    assert rooms.left == [(ALICE, room_id(2))]
+
+
+def test_a_later_round_that_went_well_counts() -> None:
+    clock = FakeClock()
+    s, rooms, _ = sweep(["spam.example"], clock=clock)
+    stuck = rooms.add(room_id(1), SPAMMER, ALICE)
+    rooms.failing.add(stuck)
+    leave = rooms.leave
+
+    async def once_more(user_id: str, room: str, errcode: str) -> None:
+        if room in rooms.failing:
+            assert resolve(s.run()) is None
+        try:
+            await leave(user_id, room, errcode)
+        finally:
+            rooms.failing.clear()
+
+    s._leave = once_more
+    assert resolve(s.run()) == SweepResult(rooms=2, left=1, failed=1)
+    assert Ticks(s, rooms, clock).until(DAY) == [DAY]
+
+
+def test_a_tick_during_a_sweep_does_nothing() -> None:
+    s, rooms, _ = sweep(["spam.example"])
+    rooms.add(room_id(1), SPAMMER, ALICE)
+    leave = rooms.leave
+
+    async def while_it_ticks(user_id: str, room: str, errcode: str) -> None:
+        resolve(s.run_if_due())
+        await leave(user_id, room, errcode)
+
+    s._leave = while_it_ticks
+    resolve(s.run())
+    assert rooms.pages == [0]
+
+
 def test_nothing_is_asked_without_entries() -> None:
     communities = Communities()
     s, rooms, _ = sweep([], communities)
@@ -541,11 +695,15 @@ def test_changing_only_the_note_does_not_sweep_again() -> None:
     assert [c for c in http.calls if c.path.startswith("/v1/rooms")] == listed
 
 
-def test_the_sweep_also_runs_every_day() -> None:
+def test_the_module_looks_whether_a_sweep_is_due() -> None:
     m, api, http = module()
     governance = m.part("governance")
     assert isinstance(governance, Governance)
-    assert any(c.desc == f"usir_{TASK}" for c in api.looping_calls)
+    assert [c.msec for c in api.looping_calls if c.desc == f"usir_{TASK}"] == [TICK_MS]
     resolve(governance.blocked.put("spam.example", None, api.clock.now_ms))
-    api.run_looping_call(f"usir_{TASK}")
-    assert any(c.path.startswith("/v1/rooms?from=0") for c in http.calls)
+    http.respond(
+        "GET", r"/v1/rooms\?from=0&limit=100", 200, {"offset": 0, "total_rooms": 0, "rooms": []}
+    )
+    for _ in range(2):  # the second time none is due
+        api.run_looping_call(f"usir_{TASK}")
+        assert sum(c.path.startswith("/v1/rooms?from=0") for c in http.calls) == 1

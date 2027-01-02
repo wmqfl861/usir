@@ -15,9 +15,11 @@ only and hands out new objects each time. Changes go to the database first and t
 to memory; the list is read again every minute, like the block lists. At most
 ``MAX_COUNT`` announcements, together at most ``MAX_BYTES`` as compact JSON in UTF-8,
 because every app downloads them: a change beyond either answers 413 ``M_TOO_LARGE``
-and changes nothing. The governance log records ``announcement.publish``, ``.update``
-and ``.delete`` with the id; titles and bodies go to no log. Error messages never
-repeat what the caller sent.
+and changes nothing. An operator whose answer got lost presses the button again: the same
+words within ``AGAIN_MS`` are the announcement that is there already, or every user would
+see it twice. The governance log records ``announcement.publish``, ``.update`` and
+``.delete`` with the id; titles and bodies go to no log. Error messages never repeat what
+the caller sent.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import json
 import re
 import secrets
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from synapse.module_api.errors import Codes, SynapseError
@@ -44,6 +46,7 @@ if TYPE_CHECKING:
 
 MAX_COUNT = 10
 MAX_BYTES = 65_536
+AGAIN_MS = 10 * 60 * 1000
 TITLE_MAX = 200
 BODY_MAX = 10_000
 #: A request body may write every character as JSON's \u escapes: 12 bytes for a
@@ -148,18 +151,21 @@ class Announcements:
         along: DatabaseRunner | None = None,
     ) -> Announcement:
         """Raises AnnouncementsFull when the list would be too large. ``along``: what logs
-        the change with it (``ActionLog.along``), as for ``update`` and ``delete``."""
+        the change with it (``ActionLog.along``), as for ``update`` and ``delete``; it gets
+        the announcement, and whether it is a new one."""
         if self._db is None:
             raise RuntimeError("no database")
         db = along or self._db
         made = Announcement(self._make_id(), now_ms, body, title, lang)
 
-        async def change() -> None:
-            await db.run_db_interaction("usir_governance_announcements_publish", _publish_txn, made)
+        async def change() -> Announcement:
+            published, _new = await db.run_db_interaction(
+                "usir_governance_announcements_publish", _publish_txn, made
+            )
             await self._changed()
+            return published
 
-        await self._one_at_a_time(change)
-        return made
+        return await self._one_at_a_time(change)
 
     async def update(
         self,
@@ -220,15 +226,19 @@ def _list_txn(txn: Any) -> list[Announcement]:
     return _rows_txn(txn)
 
 
-def _publish_txn(txn: Any, made: Announcement) -> Announcement:
-    if not fits([*_rows_txn(txn), made]):
+def _publish_txn(txn: Any, made: Announcement) -> tuple[Announcement, bool]:
+    rows = _rows_txn(txn)
+    for row in rows:
+        if replace(made, id=row.id, ts=row.ts) == row and abs(made.ts - row.ts) < AGAIN_MS:
+            return row, False
+    if not fits([*rows, made]):
         raise AnnouncementsFull
     txn.execute(
         "INSERT INTO usir_governance_announcements (id, ts, title, body, lang)"
         " VALUES (?, ?, ?, ?, ?)",
         (made.id, made.ts, made.title, made.body, made.lang),
     )
-    return made
+    return made, True
 
 
 def _update_txn(txn: Any, changed: Announcement) -> bool:
@@ -314,7 +324,9 @@ class AnnouncementsAdmin:
     async def publish(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
         text, title, lang = fields_of(call)
-        log = self._log.along(who, lambda made: [("announcement.publish", made.id, None)])
+        log = self._log.along(
+            who, lambda done: [("announcement.publish", done[0].id, None)] if done[1] else []
+        )
         try:
             made = await self._announcements.publish(text, title, lang, self._clock_ms(), along=log)
         except AnnouncementsFull:

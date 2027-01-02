@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports, directory, suspension, closing, deletion and own data
-  version: 0.14.0
+  version: 0.14.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -79,6 +79,12 @@ paths:
         decryptReportEvidence). Each account may send governance.reports_per_day reports a
         day (a tunable, 20 by default; 429 M_LIMIT_EXCEEDED); suspended accounts get 403
         M_USER_SUSPENDED. The body may be up to 512 KiB.
+
+        When no answer arrived the app can send the report again. Within an hour, and as
+        long as the operator has not dealt with the first, the same report whose evidence
+        checks out the same is the first one: the answer is the same, with its report_id,
+        and nothing is kept or handed over a second time. Only when the server restarted in
+        between it is taken as another report.
       requestBody:
         required: true
         content:

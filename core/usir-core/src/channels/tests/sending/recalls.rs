@@ -762,6 +762,38 @@ async fn nobody_else_takes_back_what_had_no_answer() {
     }
 }
 
+/// The notice of an admin can name the event of somebody else, which has not
+/// come yet. That shows nevertheless.
+#[tokio::test]
+async fn a_notice_does_not_hide_another_message() {
+    let community = Community::with_admins(true, &["carol"]).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let carol = community.member("carol").await;
+    let one = alice.writes("one").await;
+    community.server.lose_answers_to_messages(true);
+    assert_eq!(alice.sends_out().await.len(), 1);
+    community.server.lose_answers_to_messages(false);
+    carol.sync().await;
+    let message = carol.messages().await.pop().unwrap();
+    let (stamp, event) = (message.marks().stamp, message.event_id.unwrap());
+    let two = bob.says("two").await;
+    let notice = json!({ "event_id": two, "stamp": stamp, "sender": alice.me });
+    let notice = carol.sends_notice(notice).await;
+
+    // That comes first, and the message itself last.
+    let is = |item: &SyncItem, event: &EventId| matches!(item, SyncItem::Timeline(news) if news.event_id == *event);
+    let mut items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    items.sort_by_key(|item| (is(item, &event), !is(item, &notice)));
+    let (last, others) = items.split_last().unwrap();
+    assert!(is(last, &event) && is(&others[0], &notice));
+    alice.hear(others).await;
+    assert_eq!(alice.stands().await.0, ["recalled by Admin", "two"]);
+    assert_eq!(alice.message(&one).await.event_id, None);
+    // It is known by its stamp.
+    alice.hear(slice::from_ref(last)).await;
+    assert_eq!(alice.stands().await.0, ["recalled by Admin", "two"]);
+}
+
 /// A message that the phone has seen with one of its keys is not what has its
 /// number with another.
 #[tokio::test]

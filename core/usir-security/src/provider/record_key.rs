@@ -23,6 +23,7 @@ use crate::record_key::{
 };
 use crate::sealed::{KID_BYTES, RECORD_KEY_BYTES, RecordKey};
 use crate::signing::PublicKey;
+use crate::storage_keys::StorageKeys;
 
 /// The most other record keys that secret storage is read again for in one
 /// run: a server can make up as many as it likes.
@@ -203,6 +204,37 @@ impl DeviceIdentity {
         Err(no_record_key())
     }
 
+    /// Lets the record key in secret storage, which `recovery` opens, and
+    /// `storage_keys` with it wait until this device holds the identity that
+    /// they belong to, and answers which one that is. `None` when no record key
+    /// is there that this version of the app can read.
+    pub(super) async fn offer_stored_record_key(
+        &self,
+        recovery: &RecoverySecret,
+        storage_keys: StorageKeys,
+    ) -> Result<Option<PublicKey>> {
+        let Stored::Key(bound) = self.stored_record_key(recovery).await? else {
+            return Ok(None);
+        };
+        let master_key = bound.master_key;
+        let mut memory = self.record_key.lock().await;
+        let handed = HandOver { bound, storage_keys };
+        self.keep_offered(&mut memory, &self.session_user()?, handed).await?;
+        Ok(Some(master_key))
+    }
+
+    /// Whether this device holds the identity `master_key` by now, and with it
+    /// the record key that waited for it.
+    pub(super) async fn has_taken_record_key(&self, master_key: Option<PublicKey>) -> Result<bool> {
+        let kept = self.bound_record_key().await?;
+        Ok(kept.is_some_and(|kept| Some(kept.master_key) == master_key))
+    }
+
+    /// Whether this device keeps the record key of the identity that it holds.
+    pub(super) async fn has_record_key(&self) -> Result<bool> {
+        Ok(self.bound_record_key().await?.is_some())
+    }
+
     /// The record key this device keeps, for a backup, as secret storage
     /// holds it. Asks no server.
     pub(super) async fn record_key_for_backup(&self) -> Result<Option<Zeroizing<String>>> {
@@ -251,17 +283,33 @@ impl DeviceIdentity {
     /// Keeps the record key of the user's own backup, when it belongs to the
     /// identity whose private keys this device holds and none is kept yet.
     /// What secret storage has goes first where this device can open it.
+    ///
+    /// While it holds none, on the device of a regular account, the record key
+    /// waits for the one that it belongs to, unless another does already: that
+    /// came from secret storage or from another device.
     pub(super) async fn keep_record_key_of_backup(&self, bound: &BoundRecordKey) -> Result<()> {
         let mut memory = self.record_key.lock().await;
-        let owner = self.account().await?.owner();
-        let Some(owner) = owner.filter(|owner| owner.master_key == bound.master_key) else {
-            return Ok(());
-        };
-        if self.own_record_key(&mut memory, &owner).await?.is_none() {
-            self.keep_record_key(&mut memory, &owner, &bound.key).await?;
-            self.send(IdentityEvent::RecordKeyChanged);
+        let account = self.account().await?;
+        let of_the_same = |offer: &HandOver| offer.bound.master_key == bound.master_key;
+        match account.owner() {
+            Some(owner) if owner.master_key == bound.master_key => {
+                if self.own_record_key(&mut memory, &owner).await?.is_none() {
+                    self.keep_record_key(&mut memory, &owner, &bound.key).await?;
+                    self.send(IdentityEvent::RecordKeyChanged);
+                }
+                Ok(())
+            }
+            None if account.own.is_none() && !self.offered(&account.user).await?.iter().any(of_the_same) => {
+                let bound = BoundRecordKey {
+                    key: RecordKey::from_bytes(&bound.key.to_bytes()),
+                    master_key: bound.master_key,
+                };
+                let storage_keys = StorageKeys::default();
+                let handed = HandOver { bound, storage_keys };
+                self.keep_offered(&mut memory, &account.user, handed).await
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// The record key to use, once this device holds the private keys of the
@@ -395,8 +443,7 @@ impl DeviceIdentity {
             Some(_) if account.own.is_some() => memory.current_for = None,
             None if account.own.is_some() => {}
             owner => {
-                memory.none_offered = None;
-                self.keep_offered(&account.user, handed).await?;
+                self.keep_offered(&mut memory, &account.user, handed).await?;
                 if let Some(owner) = owner {
                     self.take_offers(&mut memory, &owner).await?;
                 }
@@ -517,9 +564,15 @@ impl DeviceIdentity {
     }
 
     /// Lets `handed` wait until this device holds an identity of the account.
-    async fn keep_offered(&self, user: &UserId, handed: HandOver) -> Result<()> {
+    /// What is remembered with the same one already stays with it.
+    async fn keep_offered(&self, memory: &mut RecordKeyMemory, user: &UserId, mut handed: HandOver) -> Result<()> {
+        memory.none_offered = None;
         let mut offered = self.offered(user).await?;
-        offered.retain(|other| other.bound.master_key != handed.bound.master_key);
+        let its_own = |other: &HandOver| other.bound.master_key == handed.bound.master_key;
+        if let Some(at) = offered.iter().position(its_own) {
+            let before = offered.remove(at).storage_keys;
+            handed.storage_keys = handed.storage_keys.join(before);
+        }
         offered.push(handed);
         let first = offered.len().saturating_sub(MAX_OFFERED);
         let offered: Vec<Json> = offered[first..].iter().map(HandOver::to_content).collect();

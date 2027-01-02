@@ -5,6 +5,7 @@ their hour. Walks at random; ``USIR_WALKS`` makes it take more of them than usua
 
 from __future__ import annotations
 
+import itertools
 import os
 import random
 from dataclasses import dataclass
@@ -54,6 +55,7 @@ class Walk:
         for world in (self.hs1, self.hs2):
             resolve(world.module.ctx.tunables.update({REPORTS_PER_DAY: 1000}))
         self.sent: dict[str, Sent] = {}
+        self.numbers = itertools.count()
         self.blocked = False
         #: How many of the requests to a server fail; some of those get there all the same.
         self.failing = {HERE: 0.0, THERE: 0.0}
@@ -81,7 +83,8 @@ class Walk:
         about = self.random.choice(
             [(dm(), room(DM_CAROL, "$carol")), (community(), megolm("$a3"), room(OPEN, "$spam"))]
         )
-        status, answer = self.hs1.report(report_body(*about))
+        # Each one is another: the same report is taken once.
+        status, answer = self.hs1.report(report_body(*about, comment=str(next(self.numbers))))
         assert status == 200
         if any(r.get("server_name") == THERE for r in answer["recipients"]):
             now = self.hs1.api.clock.now_ms

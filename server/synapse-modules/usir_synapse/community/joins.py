@@ -261,6 +261,8 @@ class JoinLimits:
 
     async def _take(self, change: _Change) -> None:
         if not change.joined:
+            if await self._is_in(change.room_id, change.user_id):
+                return  # what happened in the same moment has undone it, or they are back
             was_in = await self._store.remove_joined(change.user_id, change.room_id)
             if was_in and not change.here:
                 self._left_elsewhere(change.room_id, change.user_id, change.event_id)
