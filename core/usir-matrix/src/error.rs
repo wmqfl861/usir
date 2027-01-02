@@ -38,7 +38,8 @@ pub(crate) fn sdk(step: &str, err: Error) -> UsirError {
         Error::WrongRoomState(state) => {
             UsirError::new(ErrorKind::Forbidden, codes::M_FORBIDDEN, format!("{step}: {state}"))
         }
-        other => UsirError::internal(format!("{step}: {other}")),
+        // Its stores, most of the time.
+        other => stores_error(step, &other),
     }
 }
 
@@ -169,6 +170,8 @@ mod tests {
     use matrix_sdk::ruma::api::error::{Error as RumaError, FromHttpResponseError};
     use matrix_sdk::ruma::exports::http;
     use matrix_sdk_base::StoreError;
+    use matrix_sdk_base::crypto::OlmError;
+    use matrix_sdk_base::crypto::store::CryptoStoreError;
     use rusqlite::ffi::{SQLITE_BUSY, SQLITE_CORRUPT, SQLITE_FULL, SQLITE_IOERR_READ, SQLITE_LOCKED};
     use serde_json::json;
     use usir_types::ErrorParams;
@@ -204,6 +207,25 @@ mod tests {
             let other = (ErrorKind::Internal, codes::INTERNAL.to_owned());
             assert_eq!(said(code), other, "{code}");
         }
+    }
+
+    #[test]
+    fn a_call_says_that_the_phone_is_full() {
+        let full = || CryptoStoreError::backend(rusqlite::Error::SqliteFailure(SqliteError::new(SQLITE_FULL), None));
+        let errors = [
+            full().into(),
+            OlmError::Store(full()).into(),
+            StoreError::backend(full()).into(),
+        ];
+        for error in errors {
+            let error = sdk("test", error);
+            assert_eq!(error.code, archive_codes::STORAGE_FULL, "{error}");
+        }
+        let other = sdk("test", Error::NoOlmMachine);
+        assert_eq!(
+            (other.kind, other.code.as_str()),
+            (ErrorKind::Internal, codes::INTERNAL)
+        );
     }
 
     /// Through all that the SDK wraps it in, which can change with every

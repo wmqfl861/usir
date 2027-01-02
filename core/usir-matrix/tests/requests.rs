@@ -5,11 +5,12 @@
 //! with a code of our own only for a refused restricted join and for a
 //! message that never left, a login sends the client nowhere else, no message
 //! leaves in the clear because the server hides that a room is encrypted, a
-//! sync can be given up as long as nothing of the answer is there, rooms
-//! that the server's list no longer has are gone, a sync brings no more than
-//! this device needs, what it leaves out of a new room can be had in full,
-//! members whom only the whole list of a room names are known, and a list
-//! that comes late or not at all does no harm.
+//! sync can be given up as long as nothing of the answer is there, a phone
+//! without space for one asks for none, rooms that the server's list no
+//! longer has are gone, a sync brings no more than this device needs, what it
+//! leaves out of a new room can be had in full, members whom only the whole
+//! list of a room names are known, and a list that comes late or not at all
+//! does no harm.
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -27,6 +28,7 @@ use tokio::net::TcpSocket;
 use usir_matrix::selfcheck::ask_versions;
 use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
+use usir_types::archive::codes::STORAGE_FULL;
 use usir_types::error::codes::{CANCELLED, CERTIFICATE_DATE, M_FORBIDDEN, M_LIMIT_EXCEEDED};
 use usir_types::matrix::{
     CreateRoom, GapPage, KeyRule, KeyRuleAlert, Membership, OUTSIDE_COMMUNITY_AFTER, Session, SyncItem, TimelineGap,
@@ -886,6 +888,36 @@ fn a_sync_can_be_given_up_until_its_answer_comes() {
         let is_join = |item: &SyncItem| matches!(item, SyncItem::Timeline(event) if event.event_id.as_str() == "$join");
         assert!(items.iter().any(is_join), "{items:?}");
         assert_eq!(*asked.lock().expect("the syncs"), [false, false], "asked for the same");
+    });
+}
+
+/// What comes goes to several stores, and could end up in some of them only.
+#[test]
+fn a_phone_without_space_for_a_sync_asks_for_nothing() {
+    usir_testkit::block_on(async {
+        let server = TestServer::answering(200, r#"{"next_batch":"s1"}"#, "/");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let mut config = MatrixConfig::new(&server.url, dir.path());
+        config.space_for_a_sync = u64::MAX;
+        let full = client_with(config).await;
+        for _ in 0..2 {
+            let refusal = full.sync_once(Duration::from_secs(30)).await;
+            let refusal = refusal.expect_err("nowhere is that much space");
+            assert_eq!(
+                (refusal.kind, refusal.code.as_str()),
+                (ErrorKind::Conflict, STORAGE_FULL)
+            );
+        }
+        assert_eq!(server.requests(), 0);
+
+        // What it needs when nobody says so is there.
+        let dir = tempfile::tempdir().expect("temporary directory");
+        client(&server, &dir)
+            .await
+            .sync_once(Duration::ZERO)
+            .await
+            .expect("sync");
+        assert!(server.requests() > 0);
     });
 }
 

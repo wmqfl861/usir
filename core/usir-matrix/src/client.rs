@@ -96,7 +96,7 @@ use crate::senders::{Timeline, stored_identity};
 use crate::store_version;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 use crate::syncs::{Stand, Syncs};
-use crate::taking_in::{self, NotOpened};
+use crate::taking_in::{self, NotOpened, SPACE_FOR_A_SYNC, has_space};
 use crate::verification::{self, SecretRequests, Verifier};
 use crate::{media, push_rules, pushers, uia};
 
@@ -159,6 +159,10 @@ pub struct MatrixConfig {
     /// the one after a sync that failed, bring no more than
     /// [`FEW_EVENTS`].
     pub timeline_limit: u16,
+    /// How many bytes this phone must have left for a sync. With fewer it
+    /// fails with [`STORAGE_FULL`](usir_types::archive::codes::STORAGE_FULL),
+    /// and asks the server nothing.
+    pub space_for_a_sync: u64,
 }
 
 /// How many events of a room come with a sync that has to be short.
@@ -175,6 +179,7 @@ impl MatrixConfig {
             device_display_name: None,
             clock: None,
             timeline_limit: 50,
+            space_for_a_sync: SPACE_FOR_A_SYNC,
         }
     }
 
@@ -195,6 +200,7 @@ impl std::fmt::Debug for MatrixConfig {
             .field("device_display_name", &self.device_display_name)
             .field("clock", &self.clock.is_some())
             .field("timeline_limit", &self.timeline_limit)
+            .field("space_for_a_sync", &self.space_for_a_sync)
             .finish()
     }
 }
@@ -245,6 +251,9 @@ pub struct MatrixClient {
     lists: Lists,
     /// See [`MatrixConfig::timeline_limit`].
     timeline_limit: u16,
+    /// See [`MatrixConfig::space_for_a_sync`], and where that has to be.
+    space_for_a_sync: u64,
+    store_dir: PathBuf,
     /// Whether a key rotation pauses this device.
     pause: Arc<RotationPause>,
     /// The identities of the account whose private keys it has held.
@@ -380,6 +389,8 @@ impl MatrixClient {
             outsiders: Mutex::default(),
             lists,
             timeline_limit: config.timeline_limit,
+            space_for_a_sync: config.space_for_a_sync,
+            store_dir: config.store_dir,
             pause: stores.pause,
             held,
             verifier: Arc::new(verifier),
@@ -1644,6 +1655,7 @@ impl MatrixGateway for MatrixClient {
         let own_user = self.own_user()?;
         let attempt = self.waiting.begin();
         let mut last = self.last_sync.lock().await;
+        has_space(&self.store_dir, self.space_for_a_sync)?;
         let LastSync {
             room_list,
             has_begun,

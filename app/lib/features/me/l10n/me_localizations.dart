@@ -612,6 +612,18 @@ abstract class MeLocalizations {
   /// **'存储空间'**
   String get meStorage;
 
+  /// Heading of the notice on the page “Storage” while this phone has too little space left for new messages
+  ///
+  /// In zh, this message translates to:
+  /// **'存储空间不够了'**
+  String get meStorageFull;
+
+  /// Below that heading. Clearing is further down on the same page
+  ///
+  /// In zh, this message translates to:
+  /// **'现在收不到新消息，腾出一些地方以后自动接着收。可以在这里清理，也可以删掉手机里别的东西。'**
+  String get meStorageFullText;
+
   /// Heading above what takes up space on this phone, by kind
   ///
   /// In zh, this message translates to:

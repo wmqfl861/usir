@@ -2,6 +2,10 @@
 
 //! What a sync brings is stored as a whole, or the sync fails and comes again.
 //!
+//! A phone that has too little space left for it does not ask for it
+//! ([`has_space`]): it goes to several stores, and could end up in some of
+//! them only. The rest here is for when that was not enough.
+//!
 //! A phone without any space left cannot store what the SDK makes of the
 //! to-device messages of a sync, most of them room keys. The server keeps
 //! these messages until a sync goes on from a later token, so they come once
@@ -40,12 +44,15 @@ use std::cell::RefCell;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::mem;
+use std::path::Path;
 use std::sync::Arc;
 
 use matrix_sdk_base::crypto::olm::Session;
 use matrix_sdk_base::crypto::store::CryptoStoreError;
 use matrix_sdk_base::crypto::store::types::Changes;
 use matrix_sdk_base::crypto::{OlmError, OlmMachine};
+use usir_types::archive::codes::STORAGE_FULL;
+use usir_types::{ErrorKind, UsirError};
 
 use crate::error::passes;
 
@@ -53,7 +60,26 @@ use crate::error::passes;
 /// comes, before the SDK leaves out what it cannot open.
 const TRIES: u32 = 4;
 
+/// How much space a sync may need. The log of each of the four databases that
+/// it ends up in grows to 4 MB before the database takes it over, and the
+/// databases grow themselves. The app's own big files leave twice as much.
+pub(crate) const SPACE_FOR_A_SYNC: u64 = 32 * 1024 * 1024;
+
 type Result<T> = std::result::Result<T, CryptoStoreError>;
+
+/// Fails with [`STORAGE_FULL`] when the disk with the directory `dir` has no
+/// space for so many more bytes.
+pub(crate) fn has_space(dir: &Path, bytes: u64) -> usir_types::Result<()> {
+    match rustix::fs::statvfs(dir) {
+        Ok(disk) if disk.f_bavail.saturating_mul(disk.f_frsize) < bytes => Err(UsirError::new(
+            ErrorKind::Conflict,
+            STORAGE_FULL,
+            "sync: too little space left",
+        )),
+        // Whoever cannot tell hears it from the stores.
+        _ => Ok(()),
+    }
+}
 
 /// The answers in a row that the SDK has not taken in because the crypto store
 /// failed. They come again.

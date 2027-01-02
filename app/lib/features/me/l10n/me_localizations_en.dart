@@ -323,6 +323,13 @@ class MeLocalizationsEn extends MeLocalizations {
   String get meStorage => 'Storage';
 
   @override
+  String get meStorageFull => 'This phone is out of storage';
+
+  @override
+  String get meStorageFullText =>
+      'No new messages come in until there is some space again. Clear files here, or delete something else on this phone.';
+
+  @override
   String get meStorageHere => 'On this phone';
 
   @override

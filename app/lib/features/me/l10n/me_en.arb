@@ -86,6 +86,8 @@
   "meNewAnnouncementsIntro": "From the operator of {server}. You can find it again under “Me”, in “Server announcements”.",
   "meNewAnnouncementsSeen": "Got it",
   "meStorage": "Storage",
+  "meStorageFull": "This phone is out of storage",
+  "meStorageFullText": "No new messages come in until there is some space again. Clear files here, or delete something else on this phone.",
   "meStorageHere": "On this phone",
   "meStorageMessages": "Messages",
   "meStorageMessagesText": "Texts, voice messages and the like. They stay and are not cleared here.",
