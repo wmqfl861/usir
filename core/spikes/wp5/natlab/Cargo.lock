@@ -2244,11 +2244,13 @@ dependencies = [
 name = "spike-wp5-natlab"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "futures",
  "log",
  "nix",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "usir-async-trait",
  "usir-dm",

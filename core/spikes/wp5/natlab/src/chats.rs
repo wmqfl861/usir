@@ -9,7 +9,8 @@
 //! networks of `lab.sh`. The homeserver is the fake one, in this process: what
 //! goes through it does not touch the lab's networks. A phone asks it for news
 //! every `server_ms`, which is how long a message takes that way at most, and
-//! it cannot be reached while a step says so.
+//! it cannot be reached while a step says so. Only the bytes of files go over
+//! the lab's networks on that way, too (`files.rs`).
 //!
 //! ```text
 //! natlab chats CASE PLAN_JSON OUT_FILE
@@ -18,13 +19,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
+use std::net::SocketAddr;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD_NO_PAD;
 use nix::sched::{CloneFlags, setns};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use tokio::runtime::{Builder, Runtime};
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path, RECORD_MODULE};
 use usir_dm::engine::{ChatState, Deps, Engine, LinkConfig, StartChat};
@@ -36,7 +41,7 @@ use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::FakeMatrix;
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, SeededRng};
 use usir_testkit::server_api::FakeServer;
-use usir_types::archive::Window;
+use usir_types::archive::{FileOwner, FileRole, Mutation, Window};
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::IdentityProvider;
 use usir_types::lifecycle::LifecycleState;
@@ -44,10 +49,12 @@ use usir_types::matrix::{DeviceTarget, MatrixGateway, SyncItem};
 use usir_types::signaling::SignalingConfig;
 use usir_types::{Archive, ConversationId, CryptoGateway, MessageId, NetworkState, UserId};
 
+use crate::files::{ThroughServer, Way, serve};
 use crate::{RealClock, ice_servers};
 
-/// How long the last messages may take.
+/// How long the last messages may take, and the files.
 const LAST_WAIT: Duration = Duration::from_secs(120);
+const FILE_WAIT: Duration = Duration::from_secs(900);
 
 /// What a run does.
 #[derive(Deserialize)]
@@ -59,7 +66,18 @@ pub struct Plan {
     every_ms: u64,
     /// How often a phone asks the server for news.
     server_ms: u64,
+    /// Where the bytes of the files go on the way through the server.
+    file_server: FileServer,
+    /// The sizes of the files that the first phone sends as it begins to
+    /// write.
+    files_kb: Vec<usize>,
     steps: Vec<Step>,
+}
+
+#[derive(Clone, Deserialize)]
+struct FileServer {
+    namespace: String,
+    address: SocketAddr,
 }
 
 /// Where a phone is.
@@ -101,6 +119,7 @@ struct Phone {
     user: UserId,
     engine: Engine,
     archive: Arc<MemoryArchive>,
+    files: Arc<ThroughServer>,
     connectivity: Arc<ManualConnectivity>,
 }
 
@@ -110,6 +129,7 @@ struct Servers {
     matrix: FakeMatrix,
     modules: FakeServer,
     identities: FakeIdentityNetwork,
+    files: SocketAddr,
 }
 
 async fn open(servers: Servers, name: &'static str, ice: Value, server_ms: u64) -> Phone {
@@ -151,13 +171,14 @@ async fn open(servers: Servers, name: &'static str, ice: Value, server_ms: u64) 
         },
         Expected::default(),
     );
+    let files = Arc::new(ThroughServer::new(media.clone(), archive.clone(), servers.files));
     let (engine, runner) = Engine::new(Deps {
         matrix: client.clone(),
         push_rules: client.clone(),
         identity: identity.clone(),
         archive: archive.clone(),
-        uploads: Arc::new(media.clone()),
-        downloads: Arc::new(media.clone()),
+        uploads: files.clone(),
+        downloads: files.clone(),
         clock,
         server_time: Arc::new(|| None),
         rng,
@@ -197,6 +218,7 @@ async fn open(servers: Servers, name: &'static str, ice: Value, server_ms: u64) 
         user,
         engine,
         archive,
+        files,
         connectivity,
     }
 }
@@ -221,6 +243,43 @@ impl Phone {
         let key = Delivery::outgoing_key(chat, id);
         let record = self.archive.record(RECORD_MODULE, &key).await.ok()??;
         serde_json::from_slice(&record).ok()
+    }
+
+    /// Sends a file with `kb` kilobytes of nothing.
+    async fn send_file(&self, chat: &ConversationId, kb: usize) -> MessageId {
+        let bytes = vec![0; kb << 10];
+        let mut writer = self.archive.create_file(None).await.expect("a file");
+        writer.write(&bytes).await.expect("the archive takes it");
+        writer.finish().await.expect("the archive has it");
+        let id = writer.id().clone();
+        let belongs = |conversation: &ConversationId, message: &MessageId| {
+            let owner = FileOwner::Message {
+                conversation: conversation.clone(),
+                id: message.clone(),
+                role: FileRole::Document,
+            };
+            vec![Mutation::PutFile { id, owner }]
+        };
+        let hash = BASE64_STANDARD_NO_PAD.encode(Sha256::digest(&bytes));
+        let content = json!({
+            "msgtype": "m.file",
+            "body": "nothing",
+            "info": { "size": bytes.len(), "org.usir.sha256": hash },
+        });
+        let content = content.as_object().expect("an object").clone();
+        let sent = self.engine.send_files(chat, content, None, belongs).await;
+        sent.expect("the engine takes the file")
+    }
+
+    /// Waits for the whole file of a message.
+    async fn has_file(&self, chat: &ConversationId, message: &MessageId) {
+        loop {
+            let files = self.archive.files_of(chat, std::slice::from_ref(message)).await;
+            if files.is_ok_and(|files| files.iter().any(|file| file.size.is_some())) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 }
 
@@ -302,7 +361,10 @@ pub async fn run(case: &str, plan: &str, out: &str) {
         modules: FakeServer::new(&matrix),
         matrix,
         identities: FakeIdentityNetwork::new(),
+        files: plan.file_server.address,
     };
+    let internet = runtime_in(&plan.file_server.namespace);
+    internet.spawn(serve(servers.files));
     let runtimes = plan.phones.clone().map(|place| runtime_in(&place.namespace));
     let mut phones = Vec::new();
     for (i, name) in ["alice", "bob"].into_iter().enumerate() {
@@ -334,6 +396,17 @@ pub async fn run(case: &str, plan: &str, out: &str) {
         let writes = tokio::spawn(messages.clone().write(from.clone(), chat.clone(), every, end));
         (from, messages, writes)
     });
+    let mut files = Vec::new();
+    for kb in &plan.files_kb {
+        let at = Instant::now();
+        let id = alice.send_file(&chat, *kb).await;
+        let (to, chat, message) = (phones[1].clone(), chat.clone(), id.clone());
+        let comes = async move {
+            let came = tokio::time::timeout(FILE_WAIT, to.has_file(&chat, &message)).await;
+            came.is_ok().then(|| at.elapsed().as_millis() as u64)
+        };
+        files.push((id, kb, at, tokio::spawn(comes)));
+    }
     let mut lines = Vec::new();
     for step in &plan.steps {
         tokio::time::sleep_until((begun + Duration::from_millis(step.at_ms)).into()).await;
@@ -397,6 +470,22 @@ pub async fn run(case: &str, plan: &str, out: &str) {
             "ways": ways,
         }));
     }
+    for (id, kb, at, comes) in files {
+        let took = comes.await.expect("somebody waits for it");
+        let status = alice.status(&chat, &id).await;
+        let way = if phones[1].files.brought(&id) { "server" } else { "channel" };
+        lines.push(json!({
+            "case": case,
+            "from": alice.user,
+            "at_ms": (at - begun).as_millis() as u64,
+            "file_kb": kb,
+            "file_ms": took,
+            "came_from": took.map(|_| way),
+            "up_kb": alice.files.bytes(Way::Up, &id) >> 10,
+            "down_kb": phones[1].files.bytes(Way::Down, &id) >> 10,
+            "paths": status.map(|status| status.paths),
+        }));
+    }
     drop(screens);
     let mut file = OpenOptions::new()
         .create(true)
@@ -409,5 +498,5 @@ pub async fn run(case: &str, plan: &str, out: &str) {
     for result in &results {
         println!("{result}");
     }
-    runtimes.into_iter().for_each(Runtime::shutdown_background);
+    runtimes.into_iter().chain([internet]).for_each(Runtime::shutdown_background);
 }

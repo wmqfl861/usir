@@ -20,6 +20,7 @@
 //! files.
 
 mod chats;
+mod files;
 
 use std::collections::HashMap;
 use std::io::Write as _;

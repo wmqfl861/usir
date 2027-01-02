@@ -46,6 +46,9 @@
 #               tells the app
 #   tunnel-N    no network for N seconds; the system tells the app
 #   dead-N      the same, and the system does not notice
+#   files       nothing, on links as LINK_STATE says; phone a sends the files of
+#               FILES_KB at the beginning: sizes in KB, default 4096, and 24x150
+#               is 24 of 150 KB each
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -53,7 +56,7 @@ BIN=${NATLAB_BIN:-$HERE/../../../target/release/spike-wp5-natlab}
 DELAY_MS=${DELAY_MS:-25}
 NAT_FIREWALL=${NAT_FIREWALL:-1}
 RESULTS=${RESULTS:-$HERE/results}
-export SERVER_MS=${SERVER_MS:-200}
+export SERVER_MS=${SERVER_MS:-200} FILES_KB=${FILES_KB:-}
 WORK=$(mktemp -d)
 CASES="public-public cone-cone fullcone-symmetric cone-symmetric symmetric-symmetric public-symmetric samelan udpblocked-cone cgnat-cone cgnat-symmetric"
 
@@ -61,7 +64,8 @@ CASES="public-public cone-cone fullcone-symmetric cone-symmetric symmetric-symme
 NET=198.51.100
 TURN_A=$NET.10    # side a's server: STUN and TURN
 TURN_B=$NET.11    # side b's server
-SIGNAL=$NET.20    # the signaling relay, standing in for both Matrix servers
+SIGNAL=$NET.20    # the signaling relay, standing in for both Matrix servers;
+                  # with `chats`, where the files go on the way through them
 
 ns() { ip netns exec "$@"; }
 
@@ -314,9 +318,9 @@ mobile() {
 
 # plan <case> <ice of a> <ice of b>: what `natlab chats` does, as JSON.
 plan() {
-  python3 - "$1" "$2" "$3" "$WORK" "${SECONDS_LONG:-60}" <<'EOF'
+  python3 - "$1" "$2" "$3" "$WORK" "${SECONDS_LONG:-60}" "$SIGNAL" <<'EOF'
 import json, os, sys
-case, ice_a, ice_b, work, seconds = sys.argv[1:6]
+case, ice_a, ice_b, work, seconds, server = sys.argv[1:7]
 name, _, number = case.partition("-")
 inside = lambda namespace, command: f"ip netns exec {namespace} {command}"
 phone = lambda command: inside("lab-phone-a", command)
@@ -339,8 +343,12 @@ elif name in ("tunnel", "dead"):
         {"at_ms": 15000, "run": down, "server": False, **({"tell": "none"} if told else {})},
         {"at_ms": 15000 + int(number) * 1000, "run": up, "server": True, **({"tell": "wifi"} if told else {})},
     ]
-elif name not in ("steady", "loss", "slow"):
+elif name not in ("steady", "loss", "slow", "files"):
     sys.exit(f"unknown case {case}")
+files = []
+for word in os.environ["FILES_KB"].split():
+    count, _, size = word.rpartition("x")
+    files += [int(size)] * int(count or 1)
 print(json.dumps({
     "phones": [
         {"namespace": "lab-phone-a", "ice": json.loads(ice_a)},
@@ -348,6 +356,7 @@ print(json.dumps({
     ],
     "seconds": int(seconds), "every_ms": 500,
     "server_ms": int(os.environ["SERVER_MS"]), "steps": steps,
+    "file_server": {"namespace": "lab-wan", "address": f"{server}:8008"}, "files_kb": files,
 }))
 EOF
 }
@@ -358,6 +367,7 @@ run_chats() { # run_chats <case>
   case "$case" in
     loss-*) LINK_STATE="loss=${case#loss-}" ;;
     slow) LINK_STATE="rate=300 jitter=100" ;;
+    files) FILES_KB=${FILES_KB:-4096} ;;
     *) LINK_STATE="" ;;
   esac
   internet

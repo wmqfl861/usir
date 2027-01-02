@@ -60,6 +60,7 @@ python3 summarize.py results/lab1/*.jsonl                # 报告里的表
 sudo LINK_STATE="loss=5" ./lab.sh cone-cone 30           # 每条接入线路丢 5% 的包
 sudo DELAY_MS=10 LINK_STATE="rate=20000 jitter=5 reorder=1" FILE_KB=10240 ./lab.sh cone-cone 2    # 连上以后再传 10 MB
 sudo ./lab.sh chats roam                                 # 一段私聊
+sudo DELAY_MS=75 LINK_STATE="loss=1" ./lab.sh chats files    # 一段私聊，一开始就发一个 4 MB 的文件
 ```
 
 两套一起跑会互相拆掉对方的网络。要同时跑几套，每套用自己的网络和挂载命名空间：
@@ -91,7 +92,8 @@ sudo unshare --mount --net bash -c 'mount --make-rprivate / && mount -t tmpfs tm
 | --- | --- | --- |
 | `DELAY_MS` | 25 | 每条接入线路的单向延迟；0 表示不加延迟，直接用 veth |
 | `LINK_STATE` | 无 | 接入线路一开始有多坏（见上面的表） |
-| `FILE_KB` | 0 | 连上以后再传这么多 |
+| `FILE_KB` | 0 | 一条连接：连上以后再传这么多 |
+| `FILES_KB` | `files` 是 4096，别的没有 | 一段私聊：甲一开始发的文件，各多少 KB，用空格隔开；`24x150` 是 24 个 150 KB 的 |
 | `SECONDS_LONG` | 60 | 一段私聊写多久 |
 | `SERVER_MS` | 200 | 一段私聊里，手机隔多久去服务器取一次；牵线消息也等它 |
 | `NAT_FIREWALL` | 1 | 0 表示 NAT 不丢外面主动发来的包（见下面的第二条） |
@@ -115,8 +117,11 @@ sudo unshare --mount --net bash -c 'mount --make-rprivate / && mount -t tmpfs tm
 | `address` | 路由器换了公网地址，没有人告诉 App，服务器一直连得上 |
 | `tunnel-N` | 断网 N 秒，系统告诉 App |
 | `dead-N` | 断网 N 秒，系统没有察觉 |
+| `files` | 线路照 `DELAY_MS` 和 `LINK_STATE`，甲一开始就发 `FILES_KB` 里的文件 |
 
-结果在 `chats.jsonl`，一条消息一行：`from` 谁写的，`at_ms` 开始以后多久写的，`took_ms` 过了多久显示在对方手机上（没有到是 `null`），`paths` 是写的一方把它交给了哪些路（`direct`、`relayed`、`server`）。发生的事和每台手机的小结也各一行。`summarize.py` 把它们列成表。
+文件经服务器走的时候，同样多的字节先在甲或者乙和“公网”上的 198.51.100.20 之间走一遍真的 TCP（`src/files.rs`），所以也受坏线路的影响：手机发用 CUBIC，和真的手机一样；服务器发用 BBR，和装好的服务器一样。要内核里两样都有，`sysctl net.ipv4.tcp_available_congestion_control` 看得到。
+
+结果在 `chats.jsonl`，一条消息一行：`from` 谁写的，`at_ms` 开始以后多久写的，`took_ms` 过了多久显示在对方手机上（没有到是 `null`），`paths` 是写的一方把它交给了哪些路（`direct`、`relayed`、`server`）。一个文件也是一行：`file_kb` 多大，`file_ms` 过了多久整个到了对方手机上，`came_from` 先到齐的是哪一路（`channel` 是通道，`server` 是服务器），`up_kb` 和 `down_kb` 是往服务器传了、从服务器取了多少，没有走完就停下的也算。发生的事和每台手机的小结也各一行。`summarize.py` 把它们列成表。
 
 ## 搭的时候碰到的三件事
 
@@ -128,4 +133,4 @@ sudo unshare --mount --net bash -c 'mount --make-rprivate / && mount -t tmpfs tm
 
 - 牵线中转站只是转发一行 JSON，没有 Matrix 的同步和联邦，所以 `answered_ms` 只是网络往返。真实的牵线往返由命令行客户端在开发环境里测，手机网络上的由 WP9 的测量 App 测。
 - 丢包是一个一个独立地丢，真的网络常常一丢一串；NAT 只有这几种 Linux 的做法。真实手机网络的数据由测量 App 收回。
-- 一段私聊里，服务器不受坏线路的影响，所以经服务器的时间是最好的情形。服务器也在坏线路后面的，WP0 用整个 App 另外量过。
+- 一段私聊里，除了文件的内容，服务器不受坏线路的影响，所以经服务器的时间是最好的情形。服务器也在坏线路后面的，WP0 用整个 App 另外量过。
