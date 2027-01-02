@@ -51,3 +51,4 @@
 | [0038](0038-files-of-messages.md) | 图片、语音和文件：在手机上怎样存，经服务器怎样传 | 提议 |
 | [0039](0039-muted-conversations.md) | 免打扰：手机先记着，服务器上每个房间一条推送规则 | 提议 |
 | [0040](0040-work-that-waits-for-the-stores.md) | 要用 SDK 数据库的请求，开了头就一直有人推着走，不要了就丢掉 | 提议 |
+| [0041](0041-room-keys-that-a-phone-asks-for.md) | 换了手机以后读不出来的频道消息，向写的人要密钥 | 提议 |
