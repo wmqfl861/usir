@@ -79,16 +79,12 @@ const PARAMS = {
   salt: "AAECAwQFBgcICQoLDA0ODw",
   difficulty: 0,
 };
-const challenge = (
-  id = "c1",
-  params: Record<string, unknown> = PARAMS,
-  expires = NOW + 300_000,
-) => ({
+const challenge = (id = "c1", params: Record<string, unknown> = PARAMS) => ({
   v: 1,
   challenge_id: id,
   alg: "argon2id",
   params,
-  expires_ts: expires,
+  expires_ts: NOW + 600_000,
 });
 const started = (method: string, id = REAUTH_ID, resend = 60_000) => ({
   v: 1,
@@ -109,6 +105,8 @@ let server: Server;
 let replaced: string[];
 let left: string[];
 let now: number;
+/** What happens between two tries of the search. */
+let pause: () => Promise<void>;
 
 function show(language: "zh" | "en" = "zh", config: SiteConfig = CONFIG): void {
   const page = sitePages(config).find(
@@ -147,7 +145,7 @@ function open(
     leave: (url) => left.push(url),
     fetch: server.fetch,
     now: () => now,
-    pause: async () => {},
+    pause: () => pause(),
   });
   page.start();
   return page;
@@ -192,6 +190,7 @@ beforeEach(() => {
   replaced = [];
   left = [];
   now = NOW;
+  pause = async () => {};
 });
 afterEach(() => {
   expect(seen.sent).toEqual([]);
@@ -694,10 +693,17 @@ describe("an account with a login passphrase", () => {
 });
 
 describe("the proof of work", () => {
-  it("asks for a fresh challenge when one runs out during the search", async () => {
+  /** Nobody finds its solution, and each try takes a minute. */
+  const HARD = { ...PARAMS, difficulty: 32 };
+  const minute = async () => {
+    now += 60_000;
+  };
+
+  it("asks for a fresh challenge when the search takes too long", async () => {
     const page = open();
+    pause = minute;
     server
-      .answer("challenge", 200, challenge("old", PARAMS, NOW + 1_000))
+      .answer("challenge", 200, challenge("old", HARD))
       .answer("challenge", 200, challenge("new"))
       .answer("reauth/start", 200, started("email"));
     page.choose("email");
@@ -709,8 +715,9 @@ describe("the proof of work", () => {
 
   it("gives up after three", async () => {
     const page = open();
+    pause = minute;
     for (const id of ["a", "b", "c"]) {
-      server.answer("challenge", 200, challenge(id, PARAMS, NOW));
+      server.answer("challenge", 200, challenge(id, HARD));
     }
     page.choose("email");
     type("email-address", EMAIL);
@@ -718,6 +725,20 @@ describe("the proof of work", () => {
     expect(server.paths()).toEqual(["challenge", "challenge", "challenge"]);
     expect(text("problem")).toBe(zh.challengeFailed);
   });
+
+  it.each([3_600_000, -3_600_000])(
+    "is done on a computer whose clock is %i ms ahead",
+    async (ahead) => {
+      const page = open();
+      now = NOW + ahead;
+      server.answer("challenge", 200, challenge()).answer("reauth/start", 200, started("email"));
+      page.choose("email");
+      type("email-address", EMAIL);
+      await click(page, "email-send");
+      expect(server.paths()).toEqual(["challenge", "reauth/start"]);
+      expect(text("problem")).toBe("");
+    },
+  );
 
   it("refuses a challenge outside the contract instead of working on it", async () => {
     const page = open();

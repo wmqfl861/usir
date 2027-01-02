@@ -54,13 +54,14 @@ function show(
   server: FakeServer,
   { about, onSessionEnded = () => {} }: { about?: string; onSessionEnded?: () => void } = {},
 ) {
+  // This computer's clock, which is the real one, says something else.
+  server.now = () => NOW;
   render(
     <AccountsPage
       api={new AdminApi(server.fetch)}
       about={about}
       onNavigate={went}
       onSessionEnded={onSessionEnded}
-      now={() => NOW}
     />,
     root,
   );

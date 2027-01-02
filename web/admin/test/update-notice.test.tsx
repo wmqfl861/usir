@@ -89,7 +89,7 @@ describe("the overview's section", () => {
     ["no answer yet", NEVER, U.unknown],
     ["a server that does not look", { ...NEVER, checking: false }, U.unwatched],
   ] as const)("knows of %s", (_, updates, says) => {
-    render(<ServerVersion updates={{ value: updates }} />, root);
+    render(<ServerVersion updates={{ value: updates }} now={Date.now()} />, root);
     expect(text()).toContain(U.installed(1, "2026-12-23"));
     expect(text()).toContain(says);
     expect(root.querySelector("a")?.href).toBe(U.releasesUrl);
@@ -99,8 +99,9 @@ describe("the overview's section", () => {
 
   it("says so when the server has got no answer for days", () => {
     const at = (age: number) => {
-      const checked_ts = Date.now() - age;
-      render(<ServerVersion updates={{ value: { ...NEWEST, checked_ts } }} />, root);
+      const checked_ts = 1_800_000_000_000;
+      const updates = { value: { ...NEWEST, checked_ts } };
+      render(<ServerVersion updates={updates} now={checked_ts + age} />, root);
       return formatTime(checked_ts);
     };
     const recent = at(STALE_MS - 60_000);
@@ -110,9 +111,9 @@ describe("the overview's section", () => {
   });
 
   it("says when it is being read and when it cannot be", () => {
-    render(<ServerVersion updates={null} />, root);
+    render(<ServerVersion updates={null} now={0} />, root);
     expect(text()).toContain(C.loading);
-    render(<ServerVersion updates={{ failed: true }} />, root);
+    render(<ServerVersion updates={{ failed: true }} now={0} />, root);
     expect(text()).toContain(O.unavailable);
     expect(text()).not.toContain(C.loading);
   });

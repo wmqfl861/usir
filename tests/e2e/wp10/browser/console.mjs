@@ -10,15 +10,15 @@
 // the link leaves the address bar and the history before anything else, that the page
 // keeps no credentials (the cookie is HttpOnly, web storage stays empty, no request to hs1
 // carries a token) and talks only to /_usir/admin/v1, besides asking the directory, which
-// does not answer hs1's backend, what waits there; that a used or malformed link is
-// refused (the malformed one without a request), that logging out ends the session, that
-// the page cannot be framed, that a page under a sibling name cannot use the session, that
-// the first page names who else is logged in and its button ends every login, with the links
-// made before, as `usir-admin logout-operators` does, that the governance log has each of
-// these logins and logouts, that a browser that asks for English gets English, that the
-// content security policy is never violated and that it keeps a script from turning text into
-// markup, and how the files are served. Whoever else is in the backend of hs1 meanwhile is
-// logged out.
+// does not answer hs1's backend, what waits there; that the login lasts as long as on the
+// server, whatever the computer's clock says; that a used or malformed link is refused (the
+// malformed one without a request), that logging out ends the session, that the page cannot
+// be framed, that a page under a sibling name cannot use the session, that the first page
+// names who else is logged in and its button ends every login, with the links made before, as
+// `usir-admin logout-operators` does, that the governance log has each of these logins and
+// logouts, that a browser that asks for English gets English, that the content security
+// policy is never violated and that it keeps a script from turning text into markup, and how
+// the files are served. Whoever else is in the backend of hs1 meanwhile is logged out.
 // USIR_E2E_CHROMIUM names a Chromium to use instead of Playwright's own.
 // Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on any failure.
 
@@ -182,6 +182,20 @@ try {
     "a reload keeps the session and the page",
     page.url() === `${CONSOLE}accounts` && (await page.locator("main h2").textContent()) === "账号",
   );
+
+  // On a computer whose clock is ahead of the server's by more than a login lasts.
+  const ahead = await context.newPage();
+  await ahead.addInitScript(() => {
+    const now = Date.now;
+    Date.now = () => now() + 9 * 60 * 60 * 1000;
+  });
+  await ahead.goto(CONSOLE);
+  await ahead.getByText("服务器的时间和这台电脑的对不上").waitFor({ timeout: WAIT_MS });
+  check(
+    "a computer whose clock is hours ahead stays signed in, and the first page says so",
+    (await ahead.getByText("e2e 已登录").count()) === 1,
+  );
+  await ahead.close();
 
   // The same link again, in another tab: used already.
   const second = await context.newPage();

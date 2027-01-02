@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi, ApiError, segment } from "../src/api.ts";
 import { FakeServer } from "./fake.ts";
 
@@ -118,5 +118,72 @@ describe("AdminApi", () => {
   it("encodes path segments", () => {
     expect(segment("@u:hs1.usir.test")).toBe("%40u%3Ahs1.usir.test");
     expect(segment("!room/x")).toBe("!room%2Fx");
+  });
+});
+
+describe("the time by the server's clock", () => {
+  const SESSION = "/_usir/admin/v1/session";
+  const HOUR = 3_600_000;
+  /** Not a whole second, which is all that an answer tells. */
+  const NOW = Date.UTC(2027, 0, 2, 10, 30, 15, 700);
+  let server: FakeServer;
+  let api: AdminApi;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    server = new FakeServer();
+    server.answer("GET", SESSION, 200, { v: 1 });
+    api = new AdminApi(server.fetch);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is this computer's as long as the two may agree", async () => {
+    expect(api.now()).toBe(NOW);
+    await api.call("GET", "/session");
+    expect(api.ahead).toBe(0);
+    server.now = () => NOW;
+    await api.call("GET", "/session");
+    expect(api.ahead).toBe(0);
+
+    // The answer was written at its beginning, and comes half a minute later.
+    const letGo = server.hold("GET", SESSION);
+    const answer = api.call("GET", "/session");
+    vi.setSystemTime(NOW + 30_000);
+    letGo();
+    await answer;
+    expect(api.now()).toBe(NOW + 30_000);
+  });
+
+  it.each([9 * HOUR, 2_000, -2_000, -9 * HOUR])(
+    "is what its answers say when this computer's is %i ms ahead",
+    async (ahead) => {
+      server.now = () => NOW - ahead;
+      server.answer("GET", SESSION, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
+      await expect(api.call("GET", "/session")).rejects.toMatchObject({ status: 401 });
+      expect(Math.abs(api.now() - (NOW - ahead))).toBeLessThan(1_000);
+      expect(api.ahead).toBe(api.now() - NOW);
+
+      // Somebody puts this computer's clock right.
+      vi.setSystemTime(NOW - ahead);
+      await expect(api.call("GET", "/session")).rejects.toMatchObject({ status: 401 });
+      expect(Math.abs(api.ahead)).toBeLessThan(1_000);
+    },
+  );
+
+  it("does not change by an answer without a time, or none at all", async () => {
+    server.now = () => NOW - HOUR;
+    await api.call("GET", "/session");
+    const { ahead } = api;
+    expect(ahead).toBeLessThan(0);
+    server.now = null;
+    await api.call("GET", "/session");
+    server.answer("GET", SESSION, 200, { v: 1 }, { Date: "soon" });
+    await api.call("GET", "/session");
+    server.failNetwork("GET", SESSION);
+    await expect(api.call("GET", "/session")).rejects.toMatchObject({ status: 0 });
+    expect(api.ahead).toBe(ahead);
   });
 });

@@ -47,7 +47,6 @@ export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export interface Challenge {
   challengeId: string;
   params: ChallengeParams;
-  expiresTs: number;
 }
 
 export interface Started {
@@ -138,7 +137,6 @@ export class AuthApi {
     return {
       challengeId: text(body, "challenge_id"),
       params: params as unknown as ChallengeParams,
-      expiresTs: whole(body, "expires_ts"),
     };
   }
 
