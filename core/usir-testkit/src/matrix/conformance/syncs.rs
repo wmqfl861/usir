@@ -310,7 +310,10 @@ pub async fn a_mended_device_goes_on(harness: &dyn MatrixHarness) {
     second.crypto.recover(&key).await.expect("recover");
     let alice = harness.mend(alice).await;
     assert_eq!(alice.matrix.session(), session);
-    let items = alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    // For some minutes Synapse gives a first sync the answer that it gave the
+    // same request before. Nobody waits this long for one that has news.
+    let another = Duration::from_secs(10 * 60);
+    let items = alice.matrix.sync_once(another).await.expect("sync");
     assert_eq!(state_events(&items, &room, "m.room.create"), 1, "{items:?}");
     let messages = items.iter().filter_map(|item| timeline_event(item, &before));
     assert_eq!(messages.count(), 1, "{items:?}");

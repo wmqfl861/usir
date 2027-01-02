@@ -23,7 +23,7 @@ const NOTE: &str = "device.repair";
 
 /// How long whoever uses the login or the archive has to let go of them.
 /// Nothing goes on any more by then, so that takes no time.
-pub(super) const LETS_GO: Duration = Duration::from_secs(10);
+const LETS_GO: Duration = Duration::from_secs(10);
 
 /// What an archive has lost, and nobody can bring back.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
