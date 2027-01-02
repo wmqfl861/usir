@@ -12,6 +12,7 @@ tools/dev/env.sh reset   # 停止并删除全部数据、CA、TURN 密钥和模�
 tools/dev/env.sh admin hs1 link --name 我   # 后台的一次性登录链接，见下文
 USIR_DEV_LIMITS=baseline tools/dev/env.sh up   # 用配置基线的限速，见下文
 USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终结 TLS 的代理后面构建，见“目录服务”
+USIR_DEV_HS2_FROM=<另一份检出> tools/dev/env.sh up   # hs2 用那里的模块和设置，比如旧的一版（hs1 用 USIR_DEV_HS1_FROM）；先 reset
 ```
 
 ## 改了代码以后
