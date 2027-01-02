@@ -903,10 +903,16 @@ impl Run {
             Op::Accept(i, index, hides) => {
                 if let Some(chat) = self.pick(i, index) {
                     let can = !hides || self.phones[i].has_relay();
+                    let (id, peer) = (chat.id.clone(), peer_of(&chat).clone());
                     if can && chat.state == ChatState::Incoming {
-                        self.accepted.insert(chat.id.clone());
+                        self.accepted.insert(id.clone());
                     }
                     self.call(i, async move |engine| engine.accept(&chat.id, hides).await);
+                    // When that goes on, the chat can begin and be over before
+                    // the next look.
+                    if self.accepted.contains(&id) && self.phones[i].state(&id) == Some(ChatState::Incoming) {
+                        self.were_wanted[i].insert(peer);
+                    }
                 }
             }
             Op::Decline(i, index) => {
@@ -1557,13 +1563,16 @@ impl Run {
         let there = self.kept_messages(i, &ids);
         self.before_import[i].extend(there);
         self.before_import[i].extend(backup.before_import.iter().cloned());
+        // Then it looks at once what the server has of these chats.
+        let looks = self.world.has_synced(&self.phones[i]);
         let imported = self.world.import(&mut self.phones[i], rows, from);
         assert_eq!(imported.skipped, 0);
         self.hold(i);
         let (counted, held, user) = (imported.unsent, self.held[i].len() as u64, &self.phones[i].user);
-        // The import counts those of a chat that ended since the backup, too.
+        // The import counts those of a chat that ended since the backup, too,
+        // and those that turn out to be on the server.
         assert!(
-            if synced { counted >= held } else { counted == held },
+            if looks { counted >= held } else { counted == held },
             "{user}: {counted}, not {held}"
         );
     }
