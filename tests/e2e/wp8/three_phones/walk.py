@@ -169,6 +169,8 @@ class Walk:
         #: take back there, need not come then. When the server hears that it may come again, the
         #: walk does not know.
         self._have_blocked: set[tuple[str, str]] = set()
+        #: The same of before the last words. What was said until then does not come any more.
+        self._had_blocked: set[tuple[str, str]] = set()
         #: Whom Ada has made an admin, by the community and who it is, and whether they surely are
         #: one now: not before all know of it, and not any more once she has begun to dismiss them.
         self._admins: dict[tuple[str, str], bool] = {}
@@ -897,10 +899,28 @@ class Walk:
                 )
         for name in self._added:
             for who in self.world.phones:
+                since = time.monotonic()
                 eventually(
                     f"{who} is in {name}",
-                    lambda it=(who, self.world.places[name]): self._is_in(*it),
+                    lambda it=(who, self.world.places[name], since): self._gets_into(*it),
                 )
+
+    def _gets_into(self, who: str, place: Place, since: float) -> bool:
+        """Whether `who` is in a channel that Ada has added. Somebody who was let into the
+        encrypted community before that, and opened the app after it, waits for an admin to see to
+        that (#1741).
+        """
+        if self._is_in(who, place):
+            return True
+        if time.monotonic() - since > HEARS_IN:
+            self.say("ada sends", who, "what is left of the invitations, for", place.name)
+            user = self.world.users[who]
+            try:
+                self._phone("ada").call("invite to the rest", community=place.community, user=user)
+            except CoreError as error:
+                self.say(f"  {error}"[:400])
+            time.sleep(2)
+        return False
 
     # Who is in the communities
 
@@ -1164,7 +1184,7 @@ class Walk:
         if self._have_blocked:
             # The servers still have to hear that nobody is blocked any more.
             time.sleep(max(0, self._all_here_at + HEARS_IN - time.monotonic()))
-            self._have_blocked.clear()
+            self._had_blocked, self._have_blocked = self._have_blocked, set()
         for place in self._places():
             admins = [
                 who for community, who in sorted(self._admins) if community == place.community
@@ -1233,7 +1253,8 @@ class Walk:
         """Whether `who` need not be able to read what `by` wrote in `place` at that time."""
         # Whoever approves hands over the keys that they have seen in use, and sees nothing of
         # what those write whom they have blocked.
-        is_blocked = any(whom == by and blocker != who for blocker, whom in self._have_blocked)
+        blocks = self._have_blocked | self._had_blocked
+        is_blocked = any(whom == by and blocker != who for blocker, whom in blocks)
         was_outside = self._was_outside(place, who, at)
         return self._just_got_in(place, who, at) or (is_blocked and was_outside)
 
