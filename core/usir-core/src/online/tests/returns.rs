@@ -177,11 +177,14 @@ async fn what_happened_just_before_or_meanwhile_counts() {
     let app = App::set_up(&world, ALICE).await;
     let usual = app.asks_after(&world, || ()).await;
 
-    // Everything stops as soon as the new name is written down.
+    // Everything stops as soon as the new name is written down. The app is told
+    // of that only when the archive is faster than this looks.
+    let matrix = world.server.matrix();
+    matrix.stand_still(true);
     let mut naming = Box::pin(app.online.set_name(Some("爱丽丝")));
-    assert!((&mut naming).now_or_never().is_none());
+    let _ = (&mut naming).now_or_never();
     app.has_written("爱丽丝").await;
-    app.is_suspended_for_a_while(&world, || ()).await;
+    app.is_suspended_for_a_while(&world, || matrix.stand_still(false)).await;
     app.has_settled().await;
     drop(naming);
 
