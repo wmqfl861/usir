@@ -11,6 +11,7 @@
 # container (see there for what they cover). Exit status 0 when all pass.
 
 set -euo pipefail
+umask 077
 # Whatever language the machine is set to (install.sh says why).
 export LC_ALL=C.UTF-8
 
@@ -107,9 +108,25 @@ check() {
     synapse python -I -c "$(cat "$here/selfcheck.py")" "$@"
 }
 
+# The checks run inside the Synapse container (check execs into it). When that container is not
+# running, most often because the disk filled and Docker could not bring it back up, there is
+# nothing to check; tell the operator the one command that starts everything again, instead of
+# letting `docker compose exec` abort with its own terse "service synapse is not running".
+need_containers_running() {
+  local running
+  running=$("${compose[@]}" ps --services --filter status=running 2>/dev/null) || true
+  printf '%s\n' "$running" | grep -qxF synapse && return 0
+  echo "服务器的容器没有在运行，自检跑不了。" >&2
+  echo "磁盘满过以后 Docker 有时自己开不起来。在 $home 里把它们都启动起来：" >&2
+  echo >&2
+  echo "    cd $home && sudo docker compose up -d" >&2
+  exit 2
+}
+
 # First requests with made-up client addresses in every forwarding header, then
 # the checks, with the logs of every container (those requests' included) on
 # standard input: none of the addresses may turn up in them or in the database.
+need_containers_running
 check plant </dev/null
 ask_directory
 "${compose[@]}" logs --no-color 2>&1 | check

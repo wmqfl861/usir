@@ -1639,6 +1639,7 @@ copy_files() {
   install -m 0644 "$here/postgres/pg_hba.conf" "$HOME_DIR/config/pg_hba.conf"
   install -m 0755 "$here/selfcheck.sh" "$HOME_DIR/bin/selfcheck"
   install -m 0644 "$here/selfcheck.py" "$HOME_DIR/bin/selfcheck.py"
+  install -m 0755 "$here/restart-crashed.sh" "$HOME_DIR/bin/restart-crashed"
   install -m 0755 "$here/backup.sh" "$HOME_DIR/bin/backup"
   install -m 0644 "$here/copy_backup.py" "$HOME_DIR/bin/copy_backup.py"
   install -m 0755 "$here/logout-all.sh" "$HOME_DIR/bin/logout-all"
@@ -2192,6 +2193,41 @@ EOF
   [ ! -e "$BACKUP_CRON" ] || warn "$BACKUP_CRON 里也写着备份，这样一天会做两次。不要它了，就删掉这个文件"
 }
 
+# A few minutes apart, systemd starts again any container that Docker stopped on an error, most
+# often because the disk filled and Docker could not bring it back. Only those: a container an
+# operator stopped, or one that install.sh --restore is working on, exited cleanly and is left
+# alone (see bin/restart-crashed). Every server gets this; there is nothing to turn off.
+schedule_restart() {
+  local unit=$UNITS/usir-restart
+  cat >"$unit.service" <<EOF
+# Written by U社 install.sh, and written again by its next run.
+[Unit]
+Description=Start again the U社 containers in $HOME_DIR that stopped on an error
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=$HOME_DIR/bin/restart-crashed
+StandardOutput=append:/var/log/usir-restart.log
+StandardError=journal
+EOF
+  cat >"$unit.timer" <<EOF
+# Written by U社 install.sh, and written again by its next run.
+[Unit]
+Description=Watch for U社 containers in $HOME_DIR that stopped on an error
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=3min
+
+[Install]
+WantedBy=timers.target
+EOF
+  { systemctl daemon-reload && systemctl enable usir-restart.timer && systemctl restart usir-restart.timer; } \
+    >/dev/null 2>&1 || warn "出错停着的容器自动重启没有开起来。看为什么：sudo systemctl status usir-restart.timer"
+}
+
 # ---- Lines that lose packets --------------------------------------------------------
 
 SYSCTL=/etc/sysctl.d
@@ -2718,6 +2754,7 @@ main() {
   send_at_full_speed
   start
   schedule_backup
+  schedule_restart
   remove_old_images
   local status=0
   selfcheck || status=$?
