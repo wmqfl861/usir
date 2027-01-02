@@ -70,6 +70,10 @@ paths:
     owner: wp3
     consumers: [wp6, wp8, wp9]
     note: 频道里撤回和删除的通知，WP3 的 usir_core::channels 写，也只由它读；别的包知道它不是消息就行
+  - pattern: contracts/events/community/org.usir.community.key_request.schema.json
+    owner: wp3
+    consumers: [wp4, wp6]
+    note: 新手机向写消息的人要频道的房间密钥，WP3 的 usir-matrix 发，也只由它收；别的包听不到
   - pattern: contracts/events/dm/
     owner: wp5
     consumers: [wp1, wp3, wp8]

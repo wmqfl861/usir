@@ -1547,6 +1547,12 @@ pub trait MatrixGateway: Send + Sync {
     /// whose they are. They can be used by then: [`Self::look_again`] may
     /// open messages that waited for one of them, or say who sent them. One
     /// can come several times, also without any news.
+    ///
+    /// What this device lacks in the channels of communities
+    /// ([`KeyRule::Community`]) it asks the devices of whoever wrote it for, two
+    /// minutes after it got the message, and it answers the others that ask it
+    /// (`org.usir.community.key_request`). It does both beside its syncs, and
+    /// keeps the messages for that to itself.
     fn room_keys(&self) -> BoxStream<'static, Vec<(RoomId, RoomKeyId)>> {
         stream::pending().boxed()
     }

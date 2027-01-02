@@ -28,6 +28,7 @@ matrix-sdk 0.20.0 没有现成的挂钩。在加密房间里发消息（`Room::s
    - 自己的账号经交叉签名的设备总是收到。
    - `Community { space }` 的收件人，是既在频道里又在 `space` 里的账号，两边都是已加入的和被邀请的一样算，再去掉频道的创建者（建房事件的发送者和 `additional_creators`）。自己不在空间里时不能发，答 `USIR_MATRIX_OUTSIDE_COMMUNITY`；`invite_with_history` 邀请的人不在空间里，也答这个，不发邀请，也不交历史。所以邀请的次序是先空间、后频道。不属于社群的房间可以写它自己，收件人就是除创建者以外的全部成员。
    - 有人离开空间（自己退出、被移出、被拉黑）以后，这个社群每个频道的下一条消息用新的房间密钥，哪怕他还留在频道里。
+   - 写的时候该收到、却没有手机收的账号，以后换了手机可以来要，条件在 [0041](0041-room-keys-that-a-phone-asks-for.md)。
    - 创建者要经过证明：房间版本 12 的房间 ID 就是建房事件的哈希，`MatrixGateway::room_creation` 用服务器给的发送者、时间和内容重算一遍，对得上才给出（`core/usir-types/src/room_creation.rs`）。对不上的，或者别的版本的房间，答 `USIR_MATRIX_ROOM_CREATION_UNPROVEN`，不能设成 `Community`；`room_creator` 对这样的房间答不知道。被邀请、敲门的时候，带来的建房事件没有时间，核对不了：`room_creation` 答不知道，`room_creator` 照对方说的给，只用来决定要不要让用户看见。
    - 加不加密由规则决定，服务器说了不算。`Community` 和 `Direct` 的房间，服务器没有给出 `m.room.encryption` 时答 `USIR_MATRIX_ROOM_NOT_ENCRYPTED`，只拒绝这一条，下一条再问服务器。`Unencrypted` 的房间其实加密了（社群刚从自由加入改成审核时会这样），答 `USIR_MATRIX_KEY_RULE_MISSING`，换成别的规则以后再发。
    - 没有规则的房间发消息，不管加不加密都答 `USIR_MATRIX_KEY_RULE_MISSING`；私聊的对方当前的主密钥不是登记的那把时答 `USIR_MATRIX_PEER_KEY_CHANGED`。
