@@ -83,13 +83,18 @@ impl App {
     /// Until it only waits for news.
     async fn settles(&self, world: &World) {
         self.shows(Connection::Connected).await;
-        // The direct chats answer once they have read the archive, and then
-        // look after their push rule.
-        let nowhere = ConversationId::new("nowhere");
-        assert!(self.modules().await.chats.open(&nowhere).await.is_err());
+        self.has_begun_to_chat().await;
         for _ in 0..5 {
             time_goes_by(world, SECOND).await;
         }
+    }
+
+    /// Until the direct chats have read the archive, before which they answer
+    /// nobody, and have looked after their push rule.
+    async fn has_begun_to_chat(&self) {
+        let nowhere = ConversationId::new("nowhere");
+        assert!(self.modules().await.chats.open(&nowhere).await.is_err());
+        all_rest().await;
     }
 }
 
@@ -165,14 +170,17 @@ async fn nobody_asks_before_the_server_is_there_again() {
     app.settles(&world).await;
     app.stops(&world).await;
     world.server.set_reachable(false);
+    // Nobody counts a sync that fails like this, and another one may be due.
+    let silence = UsirError::network("nobody answers");
+    let matrix = world.server.matrix();
+    matrix.fail_syncs(&app.login().device_id, Some(silence));
     app.host.set_lifecycle(LifecycleState::Foreground);
     takes(&world, SECOND, app.shows(Connection::ServerUnreachable)).await;
+    app.has_begun_to_chat().await;
     let before = world.server.requests();
     drop(app.modules().await.user_is_at_keys());
     all_rest().await;
-    // See above.
-    let asked = world.server.requests() - before;
-    assert!(asked <= 1, "{asked}");
+    assert_eq!(world.server.requests(), before);
 }
 
 /// Nobody sees any more to what the user has done last when they go.
