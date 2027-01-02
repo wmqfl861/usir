@@ -64,14 +64,21 @@ async fn tell(
     };
     drop(places);
     // From before the first look, which so misses nothing.
-    let updates = modules.communities.updates();
-    let engine = modules.communities.engine().await;
-    let space = community.space_id;
+    let (communities, space) = (modules.communities.clone(), community.space_id);
+    let updates = communities.updates();
+    let engine = communities.engine().await;
     let messages = Messages::of(Present::AtWork(modules), place, phone.clone()).await?;
     let (others, ours) = (Update::Pinned(space.clone()), messages.conversation().clone());
     // What it brings is a change of the archive.
     let (wanted, wants) = mpsc::unbounded();
-    let search = wants.then(|events| look_for(events, &engine, &space, &messages, &phone));
+    let search = wants.then(|events| {
+        let (communities, space) = (communities.clone(), space.clone());
+        let (messages, its_phone) = (messages.clone(), phone.clone());
+        phone.has_go_on(async move {
+            let engine = communities.engine().await;
+            look_for(events, &engine, &space, &messages, &its_phone).await;
+        })
+    });
     let mut asked_for = HashSet::new();
     let mut news = select_all([
         updates
@@ -85,7 +92,7 @@ async fn tell(
             .map(drop)
             .boxed(),
         messages.news().map(drop).boxed(),
-        search.filter_map(|()| ready(None)).boxed(),
+        search.filter_map(|_| ready(None)).boxed(),
     ]);
     loop {
         let (list, mut missing) = loop {

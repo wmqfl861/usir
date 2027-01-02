@@ -151,8 +151,8 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem;
 use std::ops::{Deref, DerefMut};
-use std::pin::pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::pin::{Pin, pin};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -163,6 +163,8 @@ use futures::future::{Either, select};
 use futures::stream::{self, BoxStream};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
+use tokio::sync::futures::Notified;
+use tokio::task::yield_now;
 use usir_types::canonical_json;
 use usir_types::crypto::{
     CrossSigningReset, KeyRotationChain, KeyRotationPrepared, MessageKey, OldKeyBackups, OwnCrossSigning,
@@ -291,6 +293,8 @@ pub struct FakeMatrix {
     server: Arc<Mutex<Server>>,
     /// Tells the syncs that wait for news when something has changed.
     changed: Arc<Notify>,
+    /// See [`Self::have_stores_take_turns`].
+    stores_take_turns: Arc<AtomicBool>,
 }
 
 /// The server, while somebody works with it.
@@ -2822,6 +2826,7 @@ impl FakeMatrix {
                 derivations: Cell::new(0),
             })),
             changed: Arc::default(),
+            stores_take_turns: Arc::default(),
         }
     }
 
@@ -2857,11 +2862,21 @@ impl FakeMatrix {
         client
     }
 
+    /// Test control: from now on what a device has stored is there for one call
+    /// at a time, in the order in which they ask for it, as the stores of
+    /// matrix-sdk are. A call keeps its turn when nobody polls it any more, and
+    /// then every other one of the device waits for ever. So with this a test
+    /// shows who holds on to a call, and does something else meanwhile.
+    pub fn have_stores_take_turns(&self) {
+        self.stores_take_turns.store(true, Ordering::SeqCst);
+    }
+
     /// A client for one device, not logged in yet.
     pub fn client(&self) -> FakeMatrixClient {
         FakeMatrixClient {
             server: self.clone(),
             given_up: Arc::default(),
+            stores: Arc::default(),
             state: Arc::new(Mutex::new(ClientState {
                 session: None,
                 subscribers: Subscribers::new(),
@@ -3527,6 +3542,8 @@ pub struct FakeMatrixClient {
     server: FakeMatrix,
     /// Tells a sync that waits for news not to.
     given_up: Arc<Notify>,
+    /// Whose turn it is at what the device has stored.
+    stores: Arc<tokio::sync::Mutex<()>>,
     state: Arc<Mutex<ClientState>>,
 }
 
@@ -3569,6 +3586,15 @@ fn reset_not_started() -> UsirError {
 impl FakeMatrixClient {
     fn lock(&self) -> MutexGuard<'_, ClientState> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// A call reads or writes what the device has stored, which takes a
+    /// moment ([`FakeMatrix::have_stores_take_turns`]).
+    async fn use_stores(&self) {
+        if self.server.stores_take_turns.load(Ordering::SeqCst) {
+            let _turn = self.stores.lock().await;
+            yield_now().await;
+        }
     }
 
     /// The logged-in account and device, checked against the server.
@@ -3630,10 +3656,9 @@ impl FakeMatrixClient {
     }
 
     /// Waits at most `timeout`, by the clock of the server, until that has
-    /// news.
-    async fn wait_for_news(&self, timeout: Duration) -> Result<()> {
+    /// news, and not once the sync is `given_up`.
+    async fn wait_for_news(&self, timeout: Duration, given_up: Pin<&mut Notified<'_>>) -> Result<()> {
         let clock = self.server.clock();
-        let given_up = pin!(self.given_up.notified());
         let mut waited = select(clock.sleep(timeout), given_up);
         loop {
             // Counts from before the look at the server.
@@ -3642,14 +3667,7 @@ impl FakeMatrixClient {
                 return Ok(());
             }
             match select(&mut waited, changed).await {
-                Either::Left((Either::Left(_), _)) => return Ok(()),
-                Either::Left((Either::Right(_), _)) => {
-                    return Err(UsirError::new(
-                        ErrorKind::Cancelled,
-                        codes::CANCELLED,
-                        "the sync was given up",
-                    ));
-                }
+                Either::Left(_) => return Ok(()),
                 Either::Right(_) => {}
             }
         }
@@ -3659,6 +3677,7 @@ impl FakeMatrixClient {
 #[async_trait]
 impl MatrixGateway for FakeMatrixClient {
     async fn login_with_token(&self, token: &str, device_id: &DeviceId) -> Result<Session> {
+        self.use_stores().await;
         if self.server.lock().network.slow_to_log_in {
             return std::future::pending().await;
         }
@@ -3690,6 +3709,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn restore_session(&self, session: Session) -> Result<()> {
+        self.use_stores().await;
         // As the real client when it starts: the upload goes to the version
         // whose key the device holds. Whether the login still counts, only
         // the next request shows.
@@ -3713,6 +3733,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn log_out(&self) -> Result<()> {
+        self.use_stores().await;
         let session = self.session().ok_or_else(UsirError::no_session)?;
         // A token that has ended is still good for this.
         self.server.over_network(|| {
@@ -3723,6 +3744,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn logged_in_devices(&self) -> Result<Vec<LoggedInDevice>> {
+        self.use_stores().await;
         self.server.over_network(|| {
             let server = self.server.lock();
             let (user, _) = self.me(&server)?;
@@ -3737,6 +3759,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn remove_device(&self, device: &DeviceId) -> Result<DeviceRemoval> {
+        self.use_stores().await;
         self.server.over_network(|| {
             let mut server = self.server.lock();
             let (user, _) = self.me(&server)?;
@@ -3751,6 +3774,7 @@ impl MatrixGateway for FakeMatrixClient {
         uia_session: &str,
         credential: &ReauthCredential,
     ) -> Result<()> {
+        self.use_stores().await;
         self.server.over_network(|| {
             let mut server = self.server.lock();
             let (user, _) = self.me(&server)?;
@@ -3761,11 +3785,23 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
+        // Like the real client, it can be given up from now on until it has
+        // the answer.
+        let mut given_up = pin!(self.given_up.notified());
+        self.use_stores().await;
         let session = self.session().ok_or_else(UsirError::no_session)?;
         if let Some(error) = self.server.lock().syncs_fail.get(&session.device_id) {
             return Err(error.clone());
         }
-        self.wait_for_news(timeout).await?;
+        self.wait_for_news(timeout, given_up.as_mut()).await?;
+        self.use_stores().await;
+        if given_up.enable() {
+            return Err(UsirError::new(
+                ErrorKind::Cancelled,
+                codes::CANCELLED,
+                "the sync was given up",
+            ));
+        }
         let mut server = self.server.lock();
         // Whoever does not get the answer asks for the same again.
         server.network.bring_answer()?;
@@ -3865,6 +3901,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn taken(&self, position: SyncPosition) -> Result<()> {
+        self.use_stores().await;
         let session = self.session().ok_or_else(UsirError::no_session)?;
         let me = (session.user_id, session.device_id);
         self.server.lock().take_given(&me, position);
@@ -3885,6 +3922,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (user, device) = self.in_good_standing(&server)?;
         let room_id = server.create_room(&user, Some(&device), request)?;
@@ -3893,6 +3931,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn invite(&self, room: &RoomId, user: &UserId) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
         server.invite_member(room, &me, user)?;
@@ -3907,6 +3946,7 @@ impl MatrixGateway for FakeMatrixClient {
         since: Timestamp,
         signed_by: Option<&MasterKey>,
     ) -> Result<()> {
+        self.use_stores().await;
         let rule = self.lock().key_rules.get(room).cloned();
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
@@ -3946,6 +3986,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn join(&self, room: &RoomId) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
         server.not_deserted(room, &me, &[])?;
@@ -3967,6 +4008,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn leave(&self, room: &RoomId) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let holder = self.me(&server)?;
         if server.deleted_rooms.contains_key(room) || server.not_lost(room, &holder.0).is_err() {
@@ -3989,6 +4031,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
         server.not_deserted(room, &me, via)?;
@@ -4022,6 +4065,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.in_good_standing(&server)?;
         server.not_deserted(room, &me, via)?;
@@ -4038,6 +4082,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn kick(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, _) = self.in_good_standing(&server)?;
         server.not_lost_to_moderators(room, &me)?;
@@ -4051,6 +4096,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn ban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, _) = self.in_good_standing(&server)?;
         server.require_power_over(room, &me, user, "ban")?;
@@ -4058,6 +4104,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn unban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, _) = self.in_good_standing(&server)?;
         server.not_lost_to_moderators(room, &me)?;
@@ -4069,6 +4116,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
+        self.use_stores().await;
         let rule = self.lock().key_rules.get(room).cloned();
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
@@ -4097,6 +4145,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn look_again(&self, event: &RoomEvent) -> Result<RoomEvent> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         server.require_known(&event.room_id, &me.0, &me.1)?;
@@ -4132,6 +4181,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
+        self.use_stores().await;
         let rule = self.lock().key_rules.get(room).cloned();
         let mut server = self.server.lock();
         server.network.reach()?;
@@ -4223,6 +4273,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let me = self.me(&server)?;
         server.not_lost(room, &me.0)?;
@@ -4243,6 +4294,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn state_events(&self, room: &RoomId, event_type: &str) -> Result<Vec<RoomEvent>> {
+        self.use_stores().await;
         // The real client reads a database, and others go on meanwhile.
         tokio::task::yield_now().await;
         let mut server = self.server.lock();
@@ -4272,6 +4324,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let me = self.me(&server)?;
         let is_out = matches!(
@@ -4325,12 +4378,14 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn room_creation(&self, room: &RoomId) -> Result<Option<RoomCreation>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let me = self.me(&server)?;
         server.creation(&me, room)
     }
 
     async fn room_creator(&self, room: &RoomId) -> Result<Option<UserId>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let me = self.me(&server)?;
         match server.creation(&me, room) {
@@ -4354,6 +4409,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         server.note_reader(&me, room);
@@ -4378,6 +4434,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn complete_members(&self, room: &RoomId) -> Result<Vec<Member>> {
+        self.use_stores().await;
         {
             let mut server = self.server.lock();
             let me = self.me(&server)?;
@@ -4391,6 +4448,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         if server.membership(room, &me)?.is_none() {
@@ -4430,6 +4488,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> Result<EventId> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let holder = self.me(&server)?;
         server.not_gone(room, &holder)?;
@@ -4459,6 +4518,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
+        self.use_stores().await;
         Ok(self.send(room, None, event_type, content).await?.event_id)
     }
 
@@ -4469,10 +4529,12 @@ impl MatrixGateway for FakeMatrixClient {
         event_type: &str,
         content: Value,
     ) -> Result<SentMessage> {
+        self.use_stores().await;
         self.send(room, Some(id), event_type, content).await
     }
 
     async fn own_room_keys(&self, room: &RoomId) -> Result<Vec<RoomKeyId>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let me = self.me(&server)?;
         server.require_known(room, &me.0, &me.1)?;
@@ -4482,28 +4544,34 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {
+        self.use_stores().await;
         self.delete(room, event).await
     }
 
     async fn nudge(&self, room: &RoomId) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, _) = self.in_good_standing(&server)?;
         server.nudge(room, &me)
     }
 
     async fn reserve_media(&self) -> Result<MediaUri> {
+        self.use_stores().await;
         self.reserve()
     }
 
     async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
+        self.use_stores().await;
         self.upload(to, media_type, size, bytes).await
     }
 
     async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
+        self.use_stores().await;
         self.download(from).await
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         server.has_keys_of(&me.0, user)?;
@@ -4518,6 +4586,7 @@ impl MatrixGateway for FakeMatrixClient {
         signed_by: &MasterKey,
         content: Value,
     ) -> Result<ToDeviceReport> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         if let Some(user) = target_account(targets)? {
@@ -4551,6 +4620,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn room_account_data(&self, room: &RoomId, event_type: &str) -> Result<Option<Value>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         let key = (room.clone(), event_type.to_owned());
@@ -4563,6 +4633,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, _) = self.in_good_standing(&server)?;
         if server.room(room).is_err() {
@@ -4576,20 +4647,24 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, _) = self.me(&server)?;
         server.set_account_data(&me, room, event_type, content)
     }
 
     async fn ignore_list(&self) -> Result<Option<BTreeSet<UserId>>> {
+        self.use_stores().await;
         self.synced_ignore_list()
     }
 
     async fn set_ignore_list(&self, users: &BTreeSet<UserId>) -> Result<()> {
+        self.use_stores().await;
         self.write_ignore_list(users)
     }
 
     async fn set_global_name(&self, name: Option<&str>) -> Result<()> {
+        self.use_stores().await;
         let (me, _) = self.in_good_standing(&self.server.lock())?;
         if name.is_some_and(|name| name.chars().count() > MAX_NAME_CHARS) {
             return Err(UsirError::new(
@@ -4606,6 +4681,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn set_global_avatar(&self, uri: Option<&MediaUri>) -> Result<()> {
+        self.use_stores().await;
         let (me, _) = self.in_good_standing(&self.server.lock())?;
         self.server.over_network(|| {
             self.server.lock().may_change(&me, |account| account.avatar.is_some())?;
@@ -4614,6 +4690,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {
+        self.use_stores().await;
         let server = self.server.lock();
         server.network.reach()?;
         self.me(&server)?;
@@ -4627,6 +4704,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, _) = self.in_good_standing(&server)?;
         if matches!(field, "displayname" | "avatar_url") {
@@ -4668,6 +4746,7 @@ impl MatrixGateway for FakeMatrixClient {
 #[async_trait]
 impl CryptoGateway for FakeMatrixClient {
     async fn bootstrap_cross_signing(&self) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         let (master_key, is_new) = match server.master_key(&me) {
@@ -4693,6 +4772,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
+        self.use_stores().await;
         let server = self.server.lock();
         server.network.reach()?;
         self.own_identity(&server)
@@ -4701,11 +4781,13 @@ impl CryptoGateway for FakeMatrixClient {
     /// This device sees another identity of the account at once, the real
     /// client with its next sync or question.
     async fn held_master_key(&self) -> Result<Option<MasterKey>> {
+        self.use_stores().await;
         let own = self.own_identity(&self.server.lock())?;
         Ok(own.master_key.filter(|_| own.has_private_keys))
     }
 
     async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let (me, device) = self.me(&server)?;
         let device = server.account(&me)?.devices.get(&device);
@@ -4713,6 +4795,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn sign_with_device_key(&self, message: &str) -> Result<[u8; 64]> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         let device = server.device_mut(&me).ok_or_else(UsirError::no_session)?;
@@ -4720,6 +4803,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn own_device_signing_key(&self, device: &DeviceId) -> Result<Option<[u8; 32]>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         let device = server.account(&me)?.devices.get(device);
@@ -4734,6 +4818,7 @@ impl CryptoGateway for FakeMatrixClient {
         events: &[EventId],
         is_shown: &(dyn for<'e> Fn(&'e RoomEvent) -> bool + Send + Sync),
     ) -> Result<Vec<MessageKey>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let holder = self.me(&server)?;
         let mut keys = Vec::with_capacity(events.len());
@@ -4769,12 +4854,14 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn export_private_keys(&self) -> Result<PrivateKeys> {
+        self.use_stores().await;
         let server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.export_private_keys(&me, &device)
     }
 
     async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         self.lock().verifications.give_up(&mut server, &me);
@@ -4782,6 +4869,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn export_room_keys(&self) -> Result<BoxStream<'static, Value>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let holder = self.me(&server)?;
         let room_keys = server.export_room_keys(&holder);
@@ -4789,12 +4877,14 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn import_room_keys(&self, room_keys: Vec<Value>) -> Result<RoomKeysImported> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let holder = self.me(&server)?;
         Ok(server.import_room_keys(&holder, &room_keys))
     }
 
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         server.has_keys_of(&me.0, user)?;
@@ -4811,6 +4901,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        self.use_stores().await;
         {
             let server = self.server.lock();
             server.network.reach()?;
@@ -4828,24 +4919,28 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn recovery_state(&self) -> Result<RecoveryState> {
+        self.use_stores().await;
         let server = self.server.lock();
         let (me, device) = self.me(&server)?;
         Ok(server.recovery_state(&me, &device))
     }
 
     async fn default_recovery_key(&self) -> Result<Option<RecoveryKeyCheck>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         Ok(server.default_recovery_key(&me))
     }
 
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         Ok(server.default_key_id(&me))
     }
 
     async fn recovery_note(&self) -> Result<Option<RecoveryNote>> {
+        self.use_stores().await;
         let server = self.server.lock();
         server.network.reach()?;
         let (me, _) = self.me(&server)?;
@@ -4853,6 +4948,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn set_recovery_note(&self, note: &RecoveryNote) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         server.network.reach()?;
         let (me, _) = self.me(&server)?;
@@ -4861,26 +4957,31 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        self.use_stores().await;
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         server.opens_recovery_key(&me, secret)
     }
 
     async fn opens(&self, secret: &RecoverySecret, check: &RecoveryKeyCheck) -> Result<bool> {
+        self.use_stores().await;
         self.server.lock().opens(secret, check)
     }
 
     async fn recovery_key_check(&self, secret: &RecoverySecret) -> Result<RecoveryKeyCheck> {
+        self.use_stores().await;
         self.server.lock().check_for(secret)
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.enable_recovery(&me, &device, secret)
     }
 
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         self.lock().verifications.give_up(&mut server, &me);
@@ -4888,12 +4989,14 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn change_recovery_secret(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.change_recovery_secret(&me, &device, current, new)
     }
 
     async fn request_verification(&self) -> Result<Arc<dyn DeviceVerification>> {
+        self.use_stores().await;
         self.request_verification_now()
     }
 
@@ -4902,14 +5005,17 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn accept_verification(&self, id: &str) -> Result<Arc<dyn DeviceVerification>> {
+        self.use_stores().await;
         self.accept_verification_now(id)
     }
 
     async fn decline_verification(&self, id: &str) -> Result<()> {
+        self.use_stores().await;
         self.decline_verification_now(id)
     }
 
     async fn restore_room_keys_from_backup(&self) -> Result<u64> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.network.reach()?;
@@ -4917,6 +5023,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn restore_room_keys_with(&self, secret: &RecoverySecret) -> Result<u64> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.network.reach()?;
@@ -4924,12 +5031,14 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.reset_key_backup(&me, &device, recovery)
     }
 
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
+        self.use_stores().await;
         let server = self.server.lock();
         server.network.reach()?;
         let (me, _) = self.me(&server)?;
@@ -4937,12 +5046,14 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.set_app_secret(&me, &device, recovery, name, value)
     }
 
     async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.master_secret(&me, &device, recovery)
@@ -4954,12 +5065,14 @@ impl CryptoGateway for FakeMatrixClient {
         new: &RecoverySecret,
         chain: &canonical_json::Value,
     ) -> Result<KeyRotationPrepared> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.prepare_key_rotation(&me, &device, current, new, chain)
     }
 
     async fn key_rotation_chain(&self, recovery: &RecoverySecret) -> Result<KeyRotationChain> {
+        self.use_stores().await;
         let server = self.server.lock();
         server.network.reach()?;
         let (me, _) = self.me(&server)?;
@@ -4967,6 +5080,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn pause_for_key_rotation(&self) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         server.pause_for_key_rotation(&me.0, &me.1)?;
@@ -4975,6 +5089,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn resume_after_key_rotation(&self) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.resume_after_key_rotation(&me, &device)
@@ -4987,24 +5102,28 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn abandon_key_rotation(&self, new: &RecoverySecret) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.abandon_key_rotation(&me, &device, new)
     }
 
     async fn set_default_recovery_key(&self, new: &RecoverySecret) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, _) = self.me(&server)?;
         server.set_default_recovery_key(&me, new)
     }
 
     async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, _) = self.me(&server)?;
         server.create_default_recovery_key(&me, secret)
     }
 
     async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         let master_key = server.new_master_key();
@@ -5017,6 +5136,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn submit_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let device = self.me(&server)?;
         self.lock().verifications.give_up(&mut server, &device);
@@ -5039,6 +5159,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let device = self.me(&server)?;
         self.lock().verifications.give_up(&mut server, &device);
@@ -5060,12 +5181,14 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn store_cross_signing_keys(&self, recovery: &RecoverySecret, master_key: &MasterKey) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.store_cross_signing_keys(&me, &device, recovery, master_key)
     }
 
     async fn discard_outbound_room_keys(&self) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         server.renew_room_keys(&me);
@@ -5073,6 +5196,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn finish_key_rotation(&self, recovery: &RecoverySecret) -> Result<OldKeyBackups> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.finish_key_rotation(&me, &device, recovery)
@@ -5082,12 +5206,14 @@ impl CryptoGateway for FakeMatrixClient {
 #[async_trait]
 impl Pushers for FakeMatrixClient {
     async fn pushers(&self) -> Result<Vec<Pusher>> {
+        self.use_stores().await;
         let server = self.server.lock();
         let (user, _) = self.me(&server)?;
         Ok(server.pushers_of(&user))
     }
 
     async fn set_pusher(&self, pusher: &Pusher) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (user, device) = self.me(&server)?;
         for account in server.accounts.values_mut() {
@@ -5099,6 +5225,7 @@ impl Pushers for FakeMatrixClient {
     }
 
     async fn remove_pusher(&self, app_id: &str, pushkey: &str) -> Result<()> {
+        self.use_stores().await;
         let mut server = self.server.lock();
         let (user, _) = self.me(&server)?;
         server.accounts.entry(user).or_default().end_push(app_id, pushkey);

@@ -66,6 +66,24 @@ async fn a_community_shows_before_the_server_has_its_members() {
     }
 }
 
+/// The server answers just when the device looks at what it has itself, which
+/// it does for one at a time. Nobody waits for the one that is not needed any
+/// more.
+#[tokio::test]
+async fn a_community_shows_as_soon_as_the_server_says_what_it_is() {
+    let c = Community::new("open").await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    c.server.have_stores_take_turns();
+    let clock = c.clock.clone();
+    let answers = async move { clock.sleep(LOOK_AGAIN).await };
+    *knobs.state_waits_for.lock().unwrap() = Some(answers.boxed());
+    let start = c.clock.now();
+    with_time(&c.clock, bob.engine.join(c.here())).await.unwrap();
+    assert_eq!(c.clock.now().saturating_duration_since(start), LOOK_AGAIN);
+    assert_eq!(bob.view(&c).name, "读书会");
+    assert_eq!(listed(&bob, &c), 2, "and the owner");
+}
+
 /// What the device still has of an earlier stay is not what the community is
 /// now.
 #[tokio::test]
