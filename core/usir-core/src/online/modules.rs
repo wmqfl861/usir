@@ -306,7 +306,7 @@ impl AtWork {
             }
         });
         others.spawn({
-            let driver = channels::Driver::new(channels.clone(), &login, contact.subscribe(), work);
+            let driver = channels::Driver::new(channels.clone(), &login, contact.subscribe(), work, course);
             let turn = turn.clone();
             async move {
                 if turn.comes().await {
