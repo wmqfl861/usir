@@ -717,11 +717,11 @@ abstract class AccountLocalizations {
   /// **'App 要停几秒钟'**
   String get accountRepairRests;
 
-  /// Below accountRepairRests.
+  /// Below accountRepairRests; whether this phone is still logged in.
   ///
   /// In zh, this message translates to:
-  /// **'这段时间不收发消息，还没发出去的，修好以后接着发。记录很多的话，要久一点。'**
-  String get accountRepairRestsText;
+  /// **'{login, select, here{这段时间不收发消息，还没发出去的，修好以后接着发。记录很多的话，要久一点。} other{记录很多的话，要久一点。}}'**
+  String accountRepairRestsText(String login);
 
   /// Third of the things to know before accountRepairGo: what the phone is logged in with can be damaged as well.
   ///
@@ -732,7 +732,7 @@ abstract class AccountLocalizations {
   /// Below accountRepairLogIn; by the kind of account.
   ///
   /// In zh, this message translates to:
-  /// **'{kind, select, key{密钥还在这台手机上，点一下就行。} other{重新登录以后，要用恢复密钥或者备份文件，才能接着收发加密的消息。}}'**
+  /// **'{kind, select, key{密钥还在这台手机上，点一下就行。} other{重新登录以后，要用恢复密钥、恢复密码或者备份文件，才能接着收发加密的消息。}}'**
   String accountRepairLogInText(String kind);
 
   /// Title of a warning before accountRepairGo: the account has no recovery key. recoveryHeading is the button that goes with it.
@@ -768,7 +768,7 @@ abstract class AccountLocalizations {
   /// Below accountRepaired when nothing was lost.
   ///
   /// In zh, this message translates to:
-  /// **'聊天记录都在，接着用就行。'**
+  /// **'聊天记录一条也没有少。'**
   String get accountRepairedAll;
 
   /// Below accountRepaired: how many messages were lost.
@@ -792,7 +792,7 @@ abstract class AccountLocalizations {
   /// Below accountLogInAgainHeading on the page with accountRepaired.
   ///
   /// In zh, this message translates to:
-  /// **'手机上的登录信息在坏掉的那一部分里。登录以后，留下来的聊天记录接着用。'**
+  /// **'登录以后，留下来的聊天记录接着用。'**
   String get accountRepairedLogIn;
 
   /// Error: accountRepair was stopped because the app went to the background.
@@ -804,7 +804,7 @@ abstract class AccountLocalizations {
   /// Error: no space for accountRepair.
   ///
   /// In zh, this message translates to:
-  /// **'手机的存储空间不够，什么也没有变。修复要先抄出一份新的，和现在的记录差不多大。请清理出一些空间再试。'**
+  /// **'手机的存储空间不够了，什么也没有变。修复要先抄出一份新的，和现在的记录差不多大。请腾出一些地方再试。'**
   String get accountRepairNoSpace;
 
   /// Error: accountRepair cannot help. accountArchiveStartOver is on the page before.

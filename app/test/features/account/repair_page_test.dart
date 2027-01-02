@@ -81,7 +81,7 @@ void main() {
       ..authApi.losses = const ArchiveLosses(messages: 1, settings: false);
     await startApp(tester, core);
     await tapOn(tester, _strip);
-    expect(find.textContaining('用恢复密钥或者备份文件'), findsOneWidget);
+    expect(find.textContaining('用恢复密钥、恢复密码或者备份文件'), findsOneWidget);
     expect(key('repair.recovery'), findsNothing);
 
     // Nobody leaves it by accident, and stopping it changes nothing.
@@ -116,7 +116,7 @@ void main() {
     await tapOn(tester, _go);
     // The tabs are there by now, below the last word about it.
     expect(core.session.value.phase, SessionPhase.signedIn);
-    expect(find.text('聊天记录都在，接着用就行。'), findsOneWidget);
+    expect(find.text('聊天记录一条也没有少。'), findsOneWidget);
     await tapOn(tester, _done);
     expect(find.byType(HomeTabs), findsOneWidget);
   });
@@ -150,6 +150,8 @@ void main() {
     await tapOn(tester, _strip);
     expect(find.text('读不出来的找不回来'), findsOneWidget);
     expect(find.text('可能要重新登录一次'), findsNothing);
+    // Nor of messages that go out afterwards.
+    expect(find.text('记录很多的话，要久一点。'), findsOneWidget);
     expect(key('repair.recovery'), findsNothing);
   });
 

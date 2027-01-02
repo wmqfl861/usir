@@ -422,11 +422,16 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String get accountRepairLostText => 'The damaged messages do not come back.';
 
   @override
-  String get accountRepairRests => 'The app stops for some seconds';
+  String get accountRepairRests => 'The app pauses for some seconds';
 
   @override
-  String get accountRepairRestsText =>
-      'No messages come or go meanwhile. What has not been sent yet goes out afterwards. With very many messages it takes longer.';
+  String accountRepairRestsText(String login) {
+    String _temp0 = intl.Intl.selectLogic(login, {
+      'here': 'No messages come or go meanwhile. What has not been sent yet goes out afterwards. With very many messages it takes longer.',
+      'other': 'With very many messages it takes longer.',
+    });
+    return '$_temp0';
+  }
 
   @override
   String get accountRepairLogIn => 'You may have to log in again';
@@ -435,7 +440,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String accountRepairLogInText(String kind) {
     String _temp0 = intl.Intl.selectLogic(kind, {
       'key': 'The key is still on this phone, so one tap is enough.',
-      'other': 'To go on with encrypted messages after that, you need your recovery key or a backup file.',
+      'other': 'To go on with encrypted messages after that, you need your recovery key, your recovery password or a backup file.',
     });
     return '$_temp0';
   }
@@ -479,7 +484,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountRepairedLogIn =>
-      'What this phone was logged in with was in the damaged part. Once you have logged in, you go on with the messages that are here.';
+      'Once you have logged in, you go on with the messages that are here.';
 
   @override
   String get accountRepairSuspended =>
@@ -487,7 +492,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountRepairNoSpace =>
-      'This phone is out of space, and nothing has changed. Repairing first writes a new file about as large as your messages are now. Free some space and try again.';
+      'This phone is out of storage, and nothing has changed. Repairing first writes a new file about as large as your messages are now. Free up some space and try again.';
 
   @override
   String get accountRepairNothing =>

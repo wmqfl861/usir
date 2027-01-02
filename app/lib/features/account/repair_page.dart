@@ -112,14 +112,16 @@ class _RepairPageState extends State<RepairPage> {
           Section(
             children: [
               SectionRow(
-                leading: const Icon(Icons.heart_broken_outlined),
+                leading: const Icon(Icons.comments_disabled_outlined),
                 title: texts.accountRepairLost,
                 subtitle: texts.accountRepairLostText,
               ),
               SectionRow(
                 leading: const Icon(Icons.hourglass_empty),
                 title: texts.accountRepairRests,
-                subtitle: texts.accountRepairRestsText,
+                subtitle: texts.accountRepairRestsText(
+                  mayBeLoggedIn ? 'here' : 'none',
+                ),
               ),
               if (mayBeLoggedIn)
                 SectionRow(

@@ -391,7 +391,13 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountRepairRests => 'App 要停几秒钟';
 
   @override
-  String get accountRepairRestsText => '这段时间不收发消息，还没发出去的，修好以后接着发。记录很多的话，要久一点。';
+  String accountRepairRestsText(String login) {
+    String _temp0 = intl.Intl.selectLogic(login, {
+      'here': '这段时间不收发消息，还没发出去的，修好以后接着发。记录很多的话，要久一点。',
+      'other': '记录很多的话，要久一点。',
+    });
+    return '$_temp0';
+  }
 
   @override
   String get accountRepairLogIn => '可能要重新登录一次';
@@ -400,7 +406,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String accountRepairLogInText(String kind) {
     String _temp0 = intl.Intl.selectLogic(kind, {
       'key': '密钥还在这台手机上，点一下就行。',
-      'other': '重新登录以后，要用恢复密钥或者备份文件，才能接着收发加密的消息。',
+      'other': '重新登录以后，要用恢复密钥、恢复密码或者备份文件，才能接着收发加密的消息。',
     });
     return '$_temp0';
   }
@@ -422,7 +428,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountRepaired => '修好了';
 
   @override
-  String get accountRepairedAll => '聊天记录都在，接着用就行。';
+  String get accountRepairedAll => '聊天记录一条也没有少。';
 
   @override
   String accountRepairedLost(int count) {
@@ -436,7 +442,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountRepairedSettingsText => '有些设置可能回到了最初的样子，比如拉黑的人、通知和隐私。';
 
   @override
-  String get accountRepairedLogIn => '手机上的登录信息在坏掉的那一部分里。登录以后，留下来的聊天记录接着用。';
+  String get accountRepairedLogIn => '登录以后，留下来的聊天记录接着用。';
 
   @override
   String get accountRepairSuspended =>
@@ -444,7 +450,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountRepairNoSpace =>
-      '手机的存储空间不够，什么也没有变。修复要先抄出一份新的，和现在的记录差不多大。请清理出一些空间再试。';
+      '手机的存储空间不够了，什么也没有变。修复要先抄出一份新的，和现在的记录差不多大。请腾出一些地方再试。';
 
   @override
   String get accountRepairNothing => '这份记录一点也读不出来，修不好了。返回以后，可以从头再来。';
