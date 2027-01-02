@@ -7,10 +7,10 @@
 //! [`Engine`] is the handle that the app's calls go through; [`Runner`] owns
 //! the state and does the work, one input at a time: calls, sync items (C2),
 //! identity events, and the outcomes of the network steps it started. Steps
-//! that need the network never hold up the others. Everything the user
-//! decided is in the archive before the network hears of it, and what is
-//! still owed to the network is tried until it goes through, after a restart
-//! too.
+//! that need the network never hold up the others, and go on while it waits
+//! for something itself. Everything the user decided is in the archive before
+//! the network hears of it, and what is still owed to the network is tried
+//! until it goes through, after a restart too.
 //!
 //! The rules:
 //!
@@ -186,6 +186,7 @@
 //!   the small versions of images; what was on its way from the peer's phone
 //!   goes on from the server by itself.
 
+mod besides;
 mod calls;
 mod channels;
 mod clock;
@@ -223,7 +224,7 @@ use std::sync::Arc;
 
 use futures::channel::{mpsc, oneshot};
 use futures::future::{BoxFuture, join_all};
-use futures::stream::{BoxStream, Fuse, FuturesUnordered, StreamExt};
+use futures::stream::{BoxStream, Fuse, StreamExt};
 use futures::{FutureExt, select_biased};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -246,7 +247,8 @@ use crate::codes;
 use crate::delivery::DeliveryConfig;
 #[cfg(doc)]
 use crate::delivery::{Delivery, MAX_CONTENT_LEN};
-use channels::{ChannelStep, Happened};
+use besides::Besides;
+use channels::Happened;
 use files::Files;
 use jobs::Done;
 use moving::Moving;
@@ -490,9 +492,8 @@ impl Engine {
             signals: deps.signaling.subscribe().fuse(),
             network: deps.connectivity.subscribe().fuse(),
             lifecycle: deps.lifecycle.subscribe().fuse(),
-            jobs: FuturesUnordered::new(),
+            besides: Besides::default(),
             files,
-            channels: FuturesUnordered::new(),
             core: Core::new(deps, session, news, moving.clone()),
         };
         let engine = Self {
@@ -916,9 +917,8 @@ pub struct Runner {
     signals: Fuse<BoxStream<'static, IncomingSignal>>,
     network: Fuse<BoxStream<'static, NetworkState>>,
     lifecycle: Fuse<BoxStream<'static, LifecycleState>>,
-    jobs: FuturesUnordered<Job>,
+    besides: Besides,
     files: mpsc::UnboundedReceiver<News>,
-    channels: FuturesUnordered<ChannelStep>,
 }
 
 enum Input {
@@ -948,6 +948,31 @@ enum Input {
     Closed,
 }
 
+impl Core {
+    async fn on_input(&mut self, input: Input) {
+        match input {
+            Input::Settings => self.settings_due = true,
+            Input::Command(command) => self.on_command(command).await,
+            Input::Done(done) => self.on_done(done).await,
+            Input::Identity(event) => self.on_identity(event).await,
+            Input::Item(item) => self.on_item(item).await,
+            Input::Keys(keys) => self.on_room_keys(keys),
+            Input::Signal(signal) => self.on_signal(*signal).await,
+            Input::File(news) => self.on_file(news),
+            Input::Updated(messages) => self.on_updated(messages).await,
+            Input::Channel(Some(happened)) => self.on_channel(happened).await,
+            Input::Synced(saved) => self.on_synced(saved).await,
+            Input::Network(state) => self.on_network(state),
+            Input::Lifecycle(state) => self.on_foreground(state == LifecycleState::Foreground),
+            Input::Channel(None) | Input::Due => {}
+            Input::Closed => {
+                self.hang_up_all();
+                join_all(self.loose_ends.take()).await;
+            }
+        }
+    }
+}
+
 impl Runner {
     /// Reads the chats from the archive and works until every [`Engine`] is
     /// gone. Fails when the archive cannot be read. The future may move
@@ -959,35 +984,16 @@ impl Runner {
     async fn work(mut self) -> Result<()> {
         self.core.load().await?;
         loop {
-            self.core.settle().await;
-            self.jobs.extend(self.core.start_jobs().await);
-            self.channels.extend(self.core.channel_steps());
+            self.besides.go_on_during(self.core.settle()).await;
+            let jobs = self.besides.go_on_during(self.core.start_jobs()).await;
+            self.besides.jobs.extend(jobs);
+            self.besides.channels.extend(self.core.channel_steps());
             let input = self.next_of_concern().await;
             self.core.mind_the_clock();
-            match input {
-                Input::Settings => self.core.settings_due = true,
-                Input::Command(command) => self.core.on_command(command).await,
-                Input::Done(done) => self.core.on_done(done).await,
-                Input::Identity(event) => self.core.on_identity(event).await,
-                Input::Item(item) => self.core.on_item(item).await,
-                Input::Keys(keys) => self.core.on_room_keys(keys),
-                Input::Signal(signal) => self.core.on_signal(*signal).await,
-                Input::File(news) => self.core.on_file(news),
-                Input::Updated(messages) => self.core.on_updated(messages).await,
-                Input::Channel(happened) => {
-                    if let Some(happened) = happened {
-                        self.core.on_channel(happened).await;
-                    }
-                }
-                Input::Synced(saved) => self.core.on_synced(saved).await,
-                Input::Network(state) => self.core.on_network(state),
-                Input::Lifecycle(state) => self.core.on_foreground(state == LifecycleState::Foreground),
-                Input::Due => {}
-                Input::Closed => {
-                    self.core.hang_up_all();
-                    join_all(self.core.loose_ends.take()).await;
-                    return Ok(());
-                }
+            let is_last = matches!(input, Input::Closed);
+            self.besides.go_on_during(self.core.on_input(input)).await;
+            if is_last {
+                return Ok(());
             }
         }
     }
@@ -1022,7 +1028,7 @@ impl Runner {
             // Before the message that the user sends right after it.
             () = self.settings.select_next_some() => Input::Settings,
             command = self.commands.next() => command.map_or(Input::Closed, Input::Command),
-            done = self.jobs.select_next_some() => Input::Done(done),
+            done = self.besides.jobs.select_next_some() => Input::Done(done),
             item = self.items.select_next_some() => Input::Item(item),
             keys = self.keys.select_next_some() => Input::Keys(keys),
             // An offer of the peer comes before the answer that it gave
@@ -1031,7 +1037,7 @@ impl Runner {
             // Before the end of the channel that it came on.
             news = self.files.select_next_some() => Input::File(news),
             messages = self.updates.select_next_some() => Input::Updated(messages),
-            happened = self.channels.select_next_some() => Input::Channel(happened),
+            happened = self.besides.channels.select_next_some() => Input::Channel(happened),
             // After the items that the sync brought.
             saved = self.syncs.select_next_some() => Input::Synced(saved),
             state = self.network.select_next_some() => Input::Network(state),

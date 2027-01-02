@@ -2,8 +2,11 @@
 
 //! What the app shows on two phones of an account that are side by side.
 
+use std::time::Duration;
+
+use usir_core::SystemClock;
 use usir_types::error::codes;
-use usir_types::{ErrorKind, UserId};
+use usir_types::{Clock, ErrorKind, UserId};
 
 use super::*;
 use crate::api::security::SecurityApi;
@@ -115,6 +118,14 @@ async fn the_app_hears_why_it_cannot_start() {
     old_api.decline_verification("1".to_owned()).await.unwrap();
     drop(new_api.start_verification().await.unwrap());
     old.auth.log_out(true).await.unwrap();
+    // Nobody waits for the server to hear of it.
+    let server = new.core.account.state().login.unwrap().device.matrix;
+    for _ in 0..2000 {
+        if server.logged_in_devices().await.unwrap().len() == 1 {
+            break;
+        }
+        SystemClock.sleep(Duration::from_millis(5)).await;
+    }
     let alone = new_api.start_verification().await.map(drop);
     assert_eq!(alone.unwrap_err().kind, ErrorKind::NotFound);
 }

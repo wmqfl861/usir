@@ -69,7 +69,8 @@ impl World {
                 SystemClock.sleep(Duration::from_millis(5)).await;
             }
         };
-        let settled = self.meanwhile(Duration::from_secs(1), settled);
+        // By more at a time, what a phone has itself would take it too long.
+        let settled = self.meanwhile(Duration::from_millis(100), settled);
         let settled = timeout(&SystemClock, Duration::from_secs(20), settled).await;
         settled.expect("the server does not hear of the pictures");
     }

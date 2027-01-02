@@ -504,6 +504,7 @@ pub(crate) mod tests {
         pub(crate) fn new() -> Self {
             let clock = ManualClock::default();
             let matrix = FakeMatrix::with_clock(SERVER, Arc::new(clock.clone()));
+            matrix.have_stores_take_turns();
             let nearby = FakeLocalNetwork::new(Arc::new(clock.clone()), Arc::new(SeededRng::new(0)));
             let world = Self {
                 clock,
