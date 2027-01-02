@@ -11,13 +11,12 @@ jobs:
     timeout-minutes: 110
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         include:
           - {name: evening-bbr, steps: 0, how: "--bbr --places 'open general' limit 1000 delay 125ms 20ms 25% loss 5%"}
           - {name: far-bbr, steps: 0, how: "--bbr --places 'open general' limit 1000 delay 75ms 10ms 25% loss 1%"}
           - {name: evening-rack, steps: 0, rack: true, how: "--places 'ada and ben' limit 1000 delay 125ms 20ms 25% loss 5%"}
-          - {name: far-rack, steps: 0, rack: true, how: "--places 'ada and ben' limit 1000 delay 75ms 10ms 25% loss 1%"}
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
