@@ -34,11 +34,13 @@ The sweep runs in the background after an entry is added to either list and once
 day. It is safe to run again: the pages are offsets, so a room created meanwhile can be
 seen twice, or missed until the next run. A request while it runs makes it go round once
 more. It logs counts only, never rooms or accounts. Users who left or were removed are
-not brought back when the entry is removed.
+not brought back when the entry is removed; so it looks again before each of them, and
+those who are still there when an operator takes a mistake back stay.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -178,27 +180,43 @@ class Sweep:
             return
         if communities is not None and await communities.blocks_now(room_id):
             members = await self._admin.room_members(room_id)
-            await self._leave_all(room_id, members, USIR_GOVERNANCE_COMMUNITY_BLOCKED, result)
+            await self._leave_all(
+                room_id,
+                members,
+                USIR_GOVERNANCE_COMMUNITY_BLOCKED,
+                functools.partial(communities.blocks_now, room_id),
+                result,
+            )
             return
         if not servers or creator is None:
             return
-        if self._is_blocked(server_of(creator)):
-            members = await self._admin.room_members(room_id)
-        elif self._is_mine(creator):
-            members = await self._admin.room_members(room_id)
-            if not any(self._is_blocked(server_of(m)) for m in members):
-                return
+        if self._is_mine(creator):
+            others = members = await self._admin.room_members(room_id)
+        elif self._is_blocked(server_of(creator)):
+            others, members = [creator], await self._admin.room_members(room_id)
         else:
             return
-        await self._leave_all(room_id, members, USIR_GOVERNANCE_SERVER_BLOCKED, result)
+
+        async def blocked() -> bool:
+            return any(self._is_blocked(server_of(user_id)) for user_id in others)
+
+        await self._leave_all(room_id, members, USIR_GOVERNANCE_SERVER_BLOCKED, blocked, result)
 
     async def _leave_all(
-        self, room_id: str, members: list[str], errcode: str, result: SweepResult
+        self,
+        room_id: str,
+        members: list[str],
+        errcode: str,
+        blocked: Callable[[], Awaitable[bool]],
+        result: SweepResult,
     ) -> None:
-        """This server's members leave; ``errcode`` says why in the event."""
+        """This server's members leave, as long as it is ``blocked``; ``errcode`` says why in
+        the event."""
         for user_id in members:
             if not self._is_mine(user_id):
                 continue
+            if not await blocked():
+                return
             try:
                 await self._leave(user_id, room_id, errcode)
             except Exception as e:  # one room that cannot be left must not stop the rest
