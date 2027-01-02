@@ -85,7 +85,7 @@ impl App {
     }
 
     /// The login ends for `reason`, and the messages stay.
-    async fn login_ends(&self, world: &World, reason: Reason) {
+    pub(super) async fn login_ends(&self, world: &World, reason: Reason) {
         let Login { device, .. } = self.login();
         match reason {
             Reason::LoggedOut => self.account.log_out(true).await.unwrap(),

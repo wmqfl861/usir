@@ -958,7 +958,7 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
               <th>{D.categoryKey}</th>
               <th>{D.categoryZh}</th>
               <th>{D.categoryEn}</th>
-              <th />
+              <td />
             </tr>
           </thead>
           <tbody>

@@ -66,18 +66,22 @@ pub(super) async fn with_everything<'a>(setup: &Setup<'a, RealIdentityHarness>, 
 }
 
 /// What the user gives for it: a key identity needs nothing.
-fn given(is_key: bool) -> Option<&'static str> {
+pub(super) fn given(is_key: bool) -> Option<&'static str> {
     (!is_key).then_some(NEXT)
 }
 
 /// A reset that waits for the second verification, and that.
-struct Verified {
+pub(super) struct Verified {
     pending: PendingReset,
     credential: ReauthCredential,
 }
 
 /// The user has begun on `phone`, and passed the second verification.
-async fn verified(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, given: Option<&str>) -> Result<Verified> {
+pub(super) async fn verified(
+    setup: &Setup<'_, RealIdentityHarness>,
+    phone: &Real<'_>,
+    given: Option<&str>,
+) -> Result<Verified> {
     let ResetStarted::NeedsReauth(pending) = phone.identity.start_reset(given).await? else {
         panic!("the account has an identity");
     };
@@ -109,7 +113,12 @@ fn keeps_no_secret(phone: &Real<'_>) -> bool {
 
 /// The user goes on with what they were `verified` for, and the connection of
 /// the phone breaks at the request that comes after `last`.
-async fn breaks_after(harness: &RealIdentityHarness, phone: &Real<'_>, verified: &Verified, last: &'static str) {
+pub(super) async fn breaks_after(
+    harness: &RealIdentityHarness,
+    phone: &Real<'_>,
+    verified: &Verified,
+    last: &'static str,
+) {
     for answered in 1..20 {
         harness.network.requests();
         harness.network.break_after(answered, false);
@@ -188,7 +197,12 @@ pub(super) fn is_another(setup: &Setup<'_, RealIdentityHarness>, before: &Before
 /// `phone` has started over since `before`: what the user has brings
 /// everything back, and nothing from before is good for what is new, also in
 /// a room where this phone wrote before.
-async fn has_started_over(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, before: &Before<'_>, what: &str) {
+pub(super) async fn has_started_over(
+    setup: &Setup<'_, RealIdentityHarness>,
+    phone: &Real<'_>,
+    before: &Before<'_>,
+    what: &str,
+) {
     let user = phone.user_id();
     assert!(is_another(setup, before), "{what}");
     assert!(!phone.identity.is_half_reset().await.expect(what), "{what}");
@@ -234,7 +248,12 @@ pub(super) async fn is_as_before(setup: &Setup<'_, RealIdentityHarness>, before:
 /// The phone has a new identity, and the app was closed before what the user
 /// gave for it was in use. They are told at once that nothing brings the
 /// account back, and anything else than what they had before will do.
-async fn asks_again(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, before: &Before<'_>, what: &str) {
+pub(super) async fn asks_again(
+    setup: &Setup<'_, RealIdentityHarness>,
+    phone: &Real<'_>,
+    before: &Before<'_>,
+    what: &str,
+) {
     for looks in [false, true] {
         if looks {
             phone.identity.look_at_recovery().await.expect(what);

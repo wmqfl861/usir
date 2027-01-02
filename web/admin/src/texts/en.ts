@@ -802,6 +802,15 @@ export const CONDITION_TEXT = {
   title: "Disk, backups and certificates",
   hint: "When the disk is filling up, no backup was made for days or none went to the cloud storage, or a certificate was not renewed in time, the top of this page says so. If the installation has your email address and a mail server, you get an email, too.",
   how: "What to do",
+  clocks: "The server's clock and this computer's do not agree",
+  clocksSay: (server: string, here: string) =>
+    `It is ${server} on the server, and ${here} on this computer.`,
+  clocksWhy:
+    "First look at the date, the time and the time zone of this computer. If these are right, the server's clock is wrong: messages then show the wrong time, people may not get in with their Google or Apple account, and content is deleted too early or too late.",
+  clockRun: "Run this on the server, so that it sets its clock by itself:",
+  clockCommand: "sudo timedatectl set-ntp true",
+  clockHint:
+    "If it says “NTP not supported”, run sudo apt install systemd-timesyncd first. Open this page again after a minute or two: once the clocks agree, this notice goes away.",
   disk: (free: string, total: string) => `The disk has ${free} left of ${total}.`,
   diskFull: "The disk is almost full.",
   diskFullWhy:

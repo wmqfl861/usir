@@ -57,37 +57,42 @@ class Knocks:
 
     async def settle(
         self, space_id: str, users: set[str] | None, members: Mapping[str, StateEvent]
-    ) -> None:
+    ) -> set[str]:
         """Erase the answers of those of these users (None: of everyone) who do not wait any
-        more. ``members``: their member events in the space, as they were a moment ago."""
+        more, and return whose could not be erased. ``members``: their member events in the
+        space, as they were a moment ago."""
         noted = await self._store.answers(space_id)
         for user_id, event in members.items():
             if _answered(event) and event.event_id not in noted:
                 await self._store.note_answer(space_id, user_id, event.event_id)
         theirs = {e: user_id for e, user_id in noted.items() if users is None or user_id in users}
         if not theirs:
-            return
+            return set()
         keys = [(MEMBER, user_id) for user_id in sorted(set(theirs.values()))]
         now = await self._rooms.state(space_id, keys)
         waiting = {event.event_id for event in now.values()}
-        for event_id in sorted(theirs.keys() - waiting):
-            await self._erase(space_id, event_id)
+        return await self._erase(space_id, {e: theirs[e] for e in sorted(theirs.keys() - waiting)})
 
-    async def clear(self, space_id: str) -> None:
-        """The community is dissolved: nobody is let in any more."""
-        for event_id in await self._store.answers(space_id):
-            await self._erase(space_id, event_id)
+    async def clear(self, space_id: str) -> set[str]:
+        """The community is dissolved: nobody is let in any more. Returns whose answer could
+        not be erased."""
+        return await self._erase(space_id, await self._store.answers(space_id))
 
-    async def _erase(self, space_id: str, event_id: str) -> None:
-        event = (await self._rooms.events([event_id])).get(event_id)
-        if event is not None and _answered(event):
-            try:
-                await self._rooms.redact(self._service, space_id, event_id)
-            except ActionFailed as e:
-                logger.warning("could not erase an answer: %s", e)
-                return
-            logger.info("erased the answer of an application that is over")
-        await self._store.forget_answer(event_id)
+    async def _erase(self, space_id: str, answers: Mapping[str, str]) -> set[str]:
+        """``answers``: by whom is each of these events."""
+        left = set()
+        for event_id, user_id in answers.items():
+            event = (await self._rooms.events([event_id])).get(event_id)
+            if event is not None and _answered(event):
+                try:
+                    await self._rooms.redact(self._service, space_id, event_id)
+                except ActionFailed as e:
+                    logger.warning("could not erase an answer: %s", e)
+                    left.add(user_id)
+                    continue
+                logger.info("erased the answer of an application that is over")
+            await self._store.forget_answer(event_id)
+        return left
 
     async def redacted(self, event: Any) -> None:
         """A redaction in any room, once stored (``on_new_event``)."""

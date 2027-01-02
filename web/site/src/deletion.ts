@@ -129,10 +129,12 @@ const PANELS: readonly Panel[] = [
 /** What was being done when an error came, for the words that explain it. */
 export type Stage = "start" | "verify" | "deactivate";
 
-/** Fresh challenges asked for when one expires during the proof of work. */
+/** Challenges that the page looks for a solution of, one after the other. */
 const CHALLENGE_ROUNDS = 3;
-/** A solution is sent this long before its challenge expires, at the latest. */
-const CHALLENGE_MARGIN_MS = 5_000;
+/** So long it looks for the solution of one. The server takes it for ten minutes, but when these
+ * are over the page cannot tell: on a computer whose clock is ahead, every challenge seems to
+ * have expired long ago. */
+const SEARCH_MS = 5 * 60_000;
 
 export class DeletionPage {
   private readonly doc: Document;
@@ -258,18 +260,18 @@ export class DeletionPage {
     this.setStatus("");
   }
 
-  /** Solves a fresh challenge; asks for another when one runs out meanwhile. */
+  /** Solves a fresh challenge; asks for another when that takes too long. */
   private async proofOfWork(
     method: "email" | "phone",
   ): Promise<{ challengeId: string; solution: string }> {
     for (let round = 1; ; round += 1) {
       const challenge = await this.api.challenge(method);
-      const deadline = challenge.expiresTs - CHALLENGE_MARGIN_MS;
+      const until = this.env.now() + SEARCH_MS;
       this.setStatus(this.words.working(0));
       try {
         const solution = await solve(challenge.params, {
           onTry: (n) => this.setStatus(this.words.working(n)),
-          stopped: () => this.env.now() >= deadline,
+          stopped: () => this.env.now() >= until,
           ...(this.env.pause === undefined ? {} : { pause: this.env.pause }),
         });
         return { challengeId: challenge.challengeId, solution };

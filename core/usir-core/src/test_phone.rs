@@ -616,6 +616,32 @@ pub(crate) async fn has_note(account: &Account) -> bool {
     archive.setting(NOTE).await.unwrap() == Some(json!("hello"))
 }
 
+/// The operator has everybody log in again, and the phone of `account` hears
+/// of it. Answers which device it was.
+pub(crate) async fn login_expires(world: &World, account: &Account) -> DeviceId {
+    let login = account.state().login.unwrap();
+    let user = login.device.matrix.session().unwrap().user_id;
+    world.server.matrix().expire_logins(&user);
+    let refusal = login.server.takeover().await.unwrap_err();
+    account.refused(&login.device_id, &refusal).await;
+    assert_eq!(stands(account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
+    login.device_id
+}
+
+/// The devices that this phone was before, and whether each of them can still
+/// be opened. It does not need them after that.
+pub(crate) async fn is_done_with_before(account: &Account) -> Vec<(DeviceId, bool)> {
+    let present = account.state().login.unwrap().device_id;
+    let mut before = Vec::new();
+    for device in account.devices_before(&present).await.unwrap() {
+        let opens = account.open_before(&device).await.unwrap().is_some();
+        account.forget_before(&device).await.unwrap();
+        before.push((device, opens));
+    }
+    assert_eq!(account.devices_before(&present).await.unwrap(), []);
+    before
+}
+
 /// The devices that the server has for the account of `login`.
 pub(crate) async fn devices_of(login: &Login) -> Vec<DeviceId> {
     let devices = login.device.matrix.logged_in_devices().await.unwrap();

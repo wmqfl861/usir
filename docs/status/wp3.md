@@ -41,7 +41,7 @@
 - 存档：`core/usir-store/src/archive/repair.rs`，不经过 SQLite，一页一页自己读。测试把每一页各弄坏一次，也随机弄坏，丢的只是坏页上的：`core/usir-store/tests/repair.rs` 的 `each_damaged_page_loses_only_what_stood_on_it`、`whatever_is_lost_the_rest_is_as_it_was`；中途 App 没了的 `the_app_may_end_at_any_moment`。
 - 账号和整个 App：`core/usir-core/src/account/repair.rs`、`online/repairing.rs`。整理的时候别的都停下，App 看到的会话状态不变。测试：小账号的存档有 20 页，每一页各弄坏一次，账号都接着用（`account/repair/tests.rs` 的 `whatever_page_is_lost_the_account_goes_on`），和另一台手机在私聊和频道里接着说话（`online/tests/repairing.rs` 的 `a_talk_goes_on_after_a_repair`）。
 - C1：`AuthApi` 的 `archive_state`、`repair_archive`、`mark_losses_seen`。界面是 `app/lib/features/account/repair_page.dart`。
-- 还不能的：丢了的频道消息，服务器上还有的也不会自己取回来；重新登录以后，普通账号要用恢复密钥、恢复密码或者备份文件才能接着私聊，虽然原来的加密库是好的。
+- 还不能的：丢了的频道消息，服务器上还有的也不会自己取回来。整理以后要重新登录的，手机自己接着用原来的加密密钥（PR #1704）。
 
 登录已经结束的手机上，频道也能标成看过（PR #1584；私聊在 #1203 里做了）。退出登录、换到别的手机或者账号被停以后，留在手机上的消息还能看，以前看过了也一直显示未读。写进存档的是 `core/usir-core/src/channels/seen.rs`，和登录着的时候同一套规则：自己写的、还没有排好位置的那条，不当作看到了那里。测试：`core/usir-core/src/channels/tests/sending/writing.rs` 的 `what_waits_can_be_marked_as_seen_without_a_login`，从 App 调的 `core/usir-ffi/src/conversation/channel/tests/flows.rs` 的 `what_waits_can_be_marked_as_read_when_the_login_is_over`。
 
@@ -83,7 +83,7 @@
 
 对方换了手机，私聊马上知道；对方的服务器连不上，不再说成“没有加密身份”（PR #1169）。
 
-- 私聊的对方换了设备，同步说一声（C2 `SyncItem::PeerDevices`），社群里几千个人的不说。身份把它变成 `IdentityEvent::DevicesChanged`，私聊的引擎本来就在等这个：马上看对方的新手机，没有回答的请求再发给它一次。
+- 私聊的对方换了设备，同步说一声（C2 `SyncItem::PeerDevices`），社群里几千个人的不说。身份把它变成 `IdentityEvent::DevicesChanged`，私聊的引擎本来就在等这个：马上看对方的新手机，没有回答的请求再发给它一次。对方在 App 关着时换的也会说：打开以后，同步常常比各个私聊先开始，那时还不知道这个人是谁的对方，就先记着，私聊的规则提到这个人以后的下一次同步再说（PR #1708）。
 - 问别人的身份时，自己的服务器会说哪几台服务器没有回应，SDK 丢掉了这一段，所以看起来和“没有设置加密”一样。现在答 `USIR_MATRIX_OTHER_SERVER_UNREACHABLE`，可以重试：App 说对方的服务器没有回应，私聊的请求留着，过一会儿再发。
 - 剩下的：对方没有进过私聊的房间、又没有共同的社群时，没有谁告诉我们他换了手机，私聊的引擎每天看一次照旧（WP5）。
 - 测试：`core/usir-testkit/src/matrix/conformance.rs` 的 `new_phones_of_the_peer_are_noticed` 和 `an_account_whose_server_does_not_answer_is_unknown`（假的和真的都跑），`core/usir-matrix/tests/requests.rs`（回答里只有一半的各种情形），`core/usir-dm/tests/engine/requests.rs` 的 `a_chat_waits_for_the_other_server`，`core/usir-core/src/online/tests/modules.rs` 的 `a_request_reaches_the_peers_new_phone`（整个 App）。

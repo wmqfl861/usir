@@ -117,11 +117,11 @@ export function App({ api, directory, window }: AppProps) {
     if (state.kind !== "signed-in") {
       return;
     }
-    // The session ends on the server at expires_ts; show it here too.
-    const left = Math.max(0, state.session.expiresTs - Date.now());
+    // The session ends on the server at expires_ts, by the clock there; show it here too.
+    const left = Math.max(0, state.session.expiresTs - api.now());
     const timer = window.setTimeout(() => signOut("sessionEnded"), Math.min(left, 2 ** 31 - 1));
     return () => window.clearTimeout(timer);
-  }, [state, window]);
+  }, [api, state, window]);
 
   const signedIn = state.kind === "signed-in";
   useEffect(() => {

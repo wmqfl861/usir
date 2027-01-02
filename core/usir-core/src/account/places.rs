@@ -221,11 +221,14 @@ impl Places {
     pub(super) async fn sweep(&self, file: &AccountFile) -> Result<()> {
         let mut result = Ok(());
         for place in self.all().await? {
-            let named = file.account.as_ref().and_then(|entry| match place.kind {
-                Kind::Archive => Some(&entry.archive),
-                Kind::Device => entry.device.as_ref().map(|device| &device.stores),
+            let is_named = file.account.as_ref().is_some_and(|entry| match place.kind {
+                Kind::Archive => entry.archive == place.slot,
+                Kind::Device => {
+                    let mut devices = entry.device.iter().chain(&entry.before);
+                    devices.any(|device| device.stores == place.slot)
+                }
             });
-            if named != Some(&place.slot) {
+            if !is_named {
                 result = result.and(self.remove(&place).await);
             }
         }

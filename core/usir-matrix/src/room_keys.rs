@@ -185,10 +185,8 @@ struct AllKeys {
 impl AllKeys {
     async fn next(&mut self) -> Result<Option<Value>, CryptoStoreError> {
         loop {
-            while let Some(session) = self.sessions.pop() {
-                if let Ok(room_key) = serde_json::to_value(session.export().await) {
-                    return Ok(Some(room_key));
-                }
+            if let Some(session) = self.sessions.pop() {
+                return Ok(Some(serde_json::to_value(session.export().await)?));
             }
             if let Some(room) = self.rooms.get(self.at) {
                 self.sessions = self.store.get_inbound_group_sessions_by_room_id(room).await?;

@@ -42,6 +42,7 @@ mod reports;
 mod tests;
 
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -472,6 +473,12 @@ impl FakeServer {
     /// others.
     pub fn lose_answer_after(&self, answered: u32) {
         self.matrix.lose_answer_after(answered);
+    }
+
+    /// Test control: once as many more of these requests have got to it, the
+    /// server cannot be reached until [`Self::set_reachable`] says so.
+    pub fn set_unreachable_after(&self, requests: NonZeroU32) {
+        self.matrix.set_unreachable_after(requests);
     }
 
     /// Test control: while it is `slow`, a takeover that is completed is over

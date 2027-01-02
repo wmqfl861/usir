@@ -297,6 +297,7 @@ describe("the overview", () => {
 
     await page.shows(O.methodsOn("邮箱、Google、密钥身份"));
     expect(root.textContent).toContain(O.inviteRequired);
+    expect(root.querySelector(".registration")?.textContent).not.toContain(O.unavailable);
   });
 
   it("says when no method is on, a switch it lacks counting as off", async () => {
@@ -453,6 +454,42 @@ describe("the overview", () => {
     show(server, () => {}, ended);
 
     await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+  });
+});
+
+describe("the clocks of the server and of this computer", () => {
+  const T = CONDITION_TEXT;
+  const NOW = Date.UTC(2027, 0, 2, 10, 30);
+  const MINUTE = 60_000;
+  const notice = () => root.querySelector(`[aria-label="${T.clocks}"]`);
+
+  /** The overview where the server's clock is so far ahead. */
+  async function shown(ahead: number): Promise<void> {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const server = new FakeServer();
+    server.now = () => NOW + ahead;
+    answerAll(server, { email: true });
+    render(null, root);
+    show(server);
+    await page.shows(O.methodsOn("邮箱"));
+  }
+
+  it("are no matter as long as they agree, more or less", async () => {
+    for (const ahead of [0, 4 * MINUTE, -4 * MINUTE]) {
+      await shown(ahead);
+      expect(notice()).toBeNull();
+    }
+  });
+
+  it("are both shown when they do not, with what to do on the server", async () => {
+    for (const ahead of [6 * MINUTE, -9 * 60 * MINUTE, 400 * 24 * 60 * MINUTE]) {
+      await shown(ahead);
+      expect(notice()?.textContent).toContain(
+        T.clocksSay(formatTime(NOW + ahead), formatTime(NOW)),
+      );
+      expect(notice()?.textContent).toContain(T.clocksWhy);
+      expect(notice()?.querySelector("details pre")?.textContent).toBe(T.clockCommand);
+    }
   });
 });
 

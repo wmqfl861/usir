@@ -92,6 +92,23 @@ impl Recipients {
             Self::Peer { .. } => None,
         }
     }
+
+    /// The other side of the direct chat that this is.
+    fn peer(&self) -> Option<&OwnedUserId> {
+        match self {
+            Self::Peer { peer, .. } => Some(peer),
+            Self::Community { .. } => None,
+        }
+    }
+}
+
+/// The rule of each room, without recipients where that is
+/// [`KeyRule::Unencrypted`].
+type Rooms = HashMap<OwnedRoomId, (KeyRule, Option<Recipients>)>;
+
+/// The accounts that the rules of direct chats among `rooms` name.
+fn peers_in(rooms: &Rooms) -> impl Iterator<Item = &OwnedUserId> {
+    rooms.values().filter_map(|(_, recipients)| recipients.as_ref()?.peer())
 }
 
 /// Whether an event that `sender` sent to a room with `rule` may reach
@@ -142,8 +159,7 @@ impl std::error::Error for Refusal {}
 #[derive(Debug, Default)]
 pub(crate) struct KeyRules {
     own_user: RwLock<Option<OwnedUserId>>,
-    /// A rule without recipients is [`KeyRule::Unencrypted`].
-    rooms: RwLock<HashMap<OwnedRoomId, (KeyRule, Option<Recipients>)>>,
+    rooms: RwLock<Rooms>,
     /// The last refusal of each room, until the sender takes it.
     refusals: Mutex<HashMap<OwnedRoomId, Refusal>>,
     /// For each channel, the ID of the room key on its way and the accounts
@@ -154,6 +170,10 @@ pub(crate) struct KeyRules {
     /// The peers of direct chats whose devices changed since the last call of
     /// [`Self::take_changed_peers`].
     changed_peers: Mutex<BTreeSet<OwnedUserId>>,
+    /// The other accounts whose devices changed since the start: a rule can
+    /// name one of them yet. The app sets those of its chats while the first
+    /// sync is on its way already.
+    changed_others: Mutex<HashSet<OwnedUserId>>,
     pause: Arc<RotationPause>,
 }
 
@@ -175,10 +195,16 @@ impl KeyRules {
         read(&self.own_user).clone()
     }
 
-    /// Sets the rule of `room`.
+    /// Sets the rule of `room`. When that is the first to name a peer whose
+    /// devices have changed since the start, the peer counts as changed now.
     pub(crate) fn set(&self, room: OwnedRoomId, rule: KeyRule, recipients: Option<Recipients>) {
         lock(&self.in_space).remove(&room);
-        write(&self.rooms).insert(room, (rule, recipients));
+        let peer = recipients.as_ref().and_then(Recipients::peer).cloned();
+        let mut rooms = write(&self.rooms);
+        rooms.insert(room, (rule, recipients));
+        if let Some(peer) = peer.filter(|peer| lock(&self.changed_others).remove(peer)) {
+            lock(&self.changed_peers).insert(peer);
+        }
     }
 
     /// Leaves `room` without a rule and returns the one it had.
@@ -216,17 +242,18 @@ impl KeyRules {
 
     /// The accounts that the rules of direct chats name.
     pub(crate) fn peers(&self) -> HashSet<OwnedUserId> {
-        let rooms = read(&self.rooms);
-        let peers = rooms.values().filter_map(|(_, recipients)| match recipients {
-            Some(Recipients::Peer { peer, .. }) => Some(peer.clone()),
-            Some(Recipients::Community { .. }) | None => None,
-        });
-        peers.collect()
+        peers_in(&read(&self.rooms)).cloned().collect()
     }
 
-    /// Notes that the devices of `peers` changed.
-    pub(crate) fn note_changed_peers(&self, peers: BTreeSet<OwnedUserId>) {
-        lock(&self.changed_peers).extend(peers);
+    /// Notes that the devices of `accounts` changed, whether a rule names them
+    /// or not.
+    pub(crate) fn note_changed(&self, accounts: BTreeSet<OwnedUserId>) {
+        // Nobody sets a rule in the middle of this.
+        let rooms = read(&self.rooms);
+        let peers: HashSet<&OwnedUserId> = peers_in(&rooms).collect();
+        let (named, others): (Vec<_>, Vec<_>) = accounts.into_iter().partition(|account| peers.contains(account));
+        lock(&self.changed_peers).extend(named);
+        lock(&self.changed_others).extend(others);
     }
 
     /// The peers noted since the last call.
@@ -599,7 +626,7 @@ pub(crate) mod tests {
     /// A new device of `user` with a new cross-signing identity, as a keys
     /// query shows it to others.
     pub(crate) struct Published {
-        device_id: OwnedDeviceId,
+        pub(crate) device_id: OwnedDeviceId,
         pub(crate) master: Value,
         pub(crate) self_signing: Value,
         /// Signed by the device itself and by the self-signing key.

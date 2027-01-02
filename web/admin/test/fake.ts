@@ -24,6 +24,8 @@ export class FakeServer {
   readonly #answers = new Map<string, Answer>();
   readonly #queued = new Map<string, Answer[]>();
   readonly #held = new Map<string, Promise<void>>();
+  /** The time on its clock, which then comes with every answer. */
+  now: (() => number) | null = null;
 
   answer(
     method: string,
@@ -77,7 +79,9 @@ export class FakeServer {
     if (typeof answer === "function") {
       return answer();
     }
-    const { status, body: payload, headers = {} } = answer;
+    const date = this.now && { Date: new Date(this.now()).toUTCString() };
+    const { status, body: payload } = answer;
+    const headers = { ...date, ...answer.headers };
     if (payload instanceof Uint8Array) {
       return new Response(payload as Uint8Array<ArrayBuffer>, { status, headers });
     }

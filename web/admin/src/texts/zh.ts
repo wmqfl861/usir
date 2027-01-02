@@ -683,6 +683,14 @@ export const CONDITION_TEXT = {
   title: "磁盘、备份和证书",
   hint: "磁盘快满了、几天没有做成备份或者没有存到云存储、证书该续的时候没有续上，都会写在这一页的最上面；安装时留了邮箱、设了邮件服务器的，也会收到邮件。",
   how: "怎样处理",
+  clocks: "服务器的时间和这台电脑的对不上",
+  clocksSay: (server: string, here: string) => `服务器上是 ${server}，这台电脑上是 ${here}。`,
+  clocksWhy:
+    "先看看这台电脑的日期、时间和时区。电脑没有错，就是服务器的时间不准：消息上写的时间会不对，用 Google、Apple 账号可能登录不了，到期的内容也会早删或者晚删。",
+  clockRun: "在服务器上运行下面这条，让它自己校准时间：",
+  clockCommand: "sudo timedatectl set-ntp true",
+  clockHint:
+    "它说 NTP not supported 的话，先运行 sudo apt install systemd-timesyncd。过一两分钟再打开这一页，两边对得上了，这个提示就没有了。",
   disk: (free: string, total: string) => `磁盘还剩 ${free}，一共 ${total}。`,
   diskFull: "磁盘马上就满。",
   diskFullWhy: "满了以后数据库会停下来，谁也用不了这台服务器，请今天就处理。",

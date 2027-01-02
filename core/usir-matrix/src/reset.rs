@@ -104,7 +104,11 @@ impl PendingReset {
             v: 1,
             keys: self.secrets(),
         };
-        serde_json::to_vec(&kept).expect("the keys are JSON")
+        // Large enough from the start: growing would leave a copy behind that
+        // nobody wipes.
+        let mut bytes = Vec::with_capacity(512);
+        serde_json::to_writer(&mut bytes, &kept).expect("the keys are JSON");
+        bytes
     }
 
     /// `None` for anything but what [`Self::to_bytes`] writes.

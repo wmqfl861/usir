@@ -509,23 +509,28 @@ impl KeyRuleCryptoStore {
         Ok(())
     }
 
-    /// The peers of direct chats who have other devices or another identity
-    /// once `changes` is saved, or devices that show something else: also that
-    /// their identity vouches for one now.
-    async fn changed_peers(&self, changes: &Changes) -> Result<BTreeSet<OwnedUserId>, CryptoStoreError> {
+    /// The accounts that have other devices or another identity once `changes`
+    /// is saved, or devices that show something else: also that their identity
+    /// vouches for one now. Whoever is new to this device counts only as the
+    /// peer of a direct chat: the thousands of people in a community all are
+    /// when the account has just logged in.
+    async fn changed_accounts(&self, changes: &Changes) -> Result<BTreeSet<OwnedUserId>, CryptoStoreError> {
         let DeviceChanges { new, changed, deleted } = &changes.devices;
         let mut others = BTreeSet::new();
-        let mut users = new_identities(&changes.identities);
+        let mut users: BTreeSet<&UserId> = new_identities(&changes.identities).into_iter().collect();
         users.extend(new.iter().chain(deleted).map(DeviceData::user_id));
         if users.is_empty() && changed.is_empty() {
             return Ok(others);
         }
         let peers = self.rules.peers();
-        users.retain(|user| peers.contains(*user));
-        others.extend(users.into_iter().map(ToOwned::to_owned));
+        for user in users {
+            if peers.contains(user) || self.has_keys_of(user).await? {
+                others.insert(user.to_owned());
+            }
+        }
         for device in changed {
             let user = device.user_id();
-            if !peers.contains(user) || others.contains(user) {
+            if others.contains(user) {
                 continue;
             }
             // matrix-sdk also saves one when only its own notes on it changed,
@@ -536,6 +541,12 @@ impl KeyRuleCryptoStore {
             }
         }
         Ok(others)
+    }
+
+    /// Whether this device knows an identity or a device of `user` already.
+    async fn has_keys_of(&self, user: &UserId) -> Result<bool, CryptoStoreError> {
+        let has_identity = self.inner.get_user_identity(user).await?.is_some();
+        Ok(has_identity || !self.inner.get_user_devices(user).await?.is_empty())
     }
 
     /// The room keys of which this device can say better whose they are once
@@ -588,7 +599,7 @@ impl KeyRuleCryptoStore {
         }
         let mut keys = room_keys::names(&changes.inbound_group_sessions);
         keys.extend(self.keys_with_new_identities(&changes.identities).await?);
-        let peers = self.changed_peers(&changes).await?;
+        let changed = self.changed_accounts(&changes).await?;
         self.key_rooms
             .note(self.inner.as_ref(), &changes.inbound_group_sessions)
             .await?;
@@ -596,7 +607,7 @@ impl KeyRuleCryptoStore {
         self.inner.save_changes(changes).await?;
         drop(saving);
         self.arrivals.tell(&keys);
-        self.rules.note_changed_peers(peers);
+        self.rules.note_changed(changed);
         self.note_used_now(&used_now).await
     }
 }
@@ -1134,6 +1145,60 @@ mod tests {
             told();
             shows(true).await;
             assert_eq!((told(), rules.take_changed_peers()), (Vec::new(), BTreeSet::new()));
+        });
+    }
+
+    /// A sync can bring it before the app says whom it has chats with. Of the
+    /// others it counts only that they change, not that they are there.
+    #[test]
+    fn whoever_changed_before_a_rule_names_them_counts_from_then_on() {
+        usir_testkit::block_on(async {
+            let inner = MemoryStore::new().into_crypto_store();
+            let store = store_on(&inner, Arc::new(History::new(None)), Arc::default());
+            let rules = Arc::clone(&store.rules);
+            let alice = OlmMachineBuilder::new(user_id!("@alice:hs1.usir.test"), device_id!("PHONE"))
+                .with_crypto_store(store.into_crypto_store())
+                .build()
+                .await
+                .unwrap();
+            let bob = user_id!("@bob:hs2.usir.test");
+            let first = published(bob, device_id!("FIRST")).await;
+            let second = published(bob, device_id!("SECOND")).await;
+            let shows = async |devices: &[&Published]| {
+                let (request, _) = alice.query_keys_for_users([bob]);
+                let mut answer = get_keys::v3::Response::new();
+                let devices = devices.iter().map(|it| (it.device_id.clone(), raw(&it.device)));
+                answer.device_keys.insert(bob.to_owned(), devices.collect());
+                alice.mark_request_as_sent(&request, &answer).await.unwrap();
+            };
+            let names_bob = |room: &str| {
+                let chat = KeyRule::Direct {
+                    peer: usir_types::UserId::new(bob.as_str()),
+                    master_key: MasterKey::new(&first.master_key),
+                };
+                let recipients = Recipients::Peer {
+                    peer: bob.to_owned(),
+                    master_key: first.master_key.clone(),
+                };
+                rules.set(room.try_into().unwrap(), chat, Some(recipients));
+                rules.take_changed_peers().into_iter().collect::<Vec<_>>()
+            };
+            let chat = "!chat:hs1.usir.test";
+
+            shows(&[&first]).await;
+            assert_eq!(names_bob(chat), Vec::<OwnedUserId>::new());
+            for now in [&[&first, &second][..], &[&second]] {
+                rules.remove(chat.try_into().unwrap());
+                shows(now).await;
+                assert_eq!(rules.take_changed_peers(), BTreeSet::new());
+                assert_eq!(names_bob(chat), [bob]);
+                // Each time is told once, and only what has changed.
+                assert_eq!(names_bob("!another:hs1.usir.test"), Vec::<OwnedUserId>::new());
+                rules.remove("!another:hs1.usir.test".try_into().unwrap());
+                rules.remove(chat.try_into().unwrap());
+                shows(now).await;
+                assert_eq!(names_bob(chat), Vec::<OwnedUserId>::new());
+            }
         });
     }
 

@@ -878,8 +878,14 @@ impl Reconciler {
             others: people(&self.timeline(&space)),
             also: also.filter(|&it| it != dissolved),
         };
-        end.others
-            .retain(|who, _| !end.members.contains(who) && !end.applicants.contains(who));
+        end.others.retain(|who, _| {
+            // CAROL stands for a phone on another server that may be behind.
+            // Keep its membership history even when it is a member or applicant
+            // again by the end, so `how_it_stands` can tell that its phone may
+            // still show an earlier terminal state (removed, rejected) that it
+            // went to and stopped listening after, before it came back.
+            *who == user(PEOPLE[CAROL]) || (!end.members.contains(who) && !end.applicants.contains(who))
+        });
         self.end = Some(end);
     }
 

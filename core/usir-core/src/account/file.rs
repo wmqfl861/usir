@@ -57,6 +57,10 @@ pub(super) struct Entry {
     /// The device that this phone is, or was until the server ended its
     /// login; `None` once the user has logged out.
     pub(super) device: Option<DeviceEntry>,
+    /// Those that it was before, the latest first, as long as `device` still
+    /// has to take their keys over (`before`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) before: Vec<DeviceEntry>,
 }
 
 /// A device that this phone logged in as.
@@ -79,6 +83,10 @@ pub(super) struct PendingTakeover {
     /// Whether messages of the account were here before the login. They stay
     /// when the takeover comes to nothing.
     pub(super) had_messages: bool,
+    /// The server has said that the account is on no other phone. All that is
+    /// missing is its word that the takeover is completed.
+    #[serde(default)]
+    pub(super) is_alone: bool,
 }
 
 /// A deletion of the account whose outcome is not known.
@@ -181,12 +189,21 @@ mod tests {
                 device: Some(DeviceEntry {
                     id: DeviceId::new("ABCDEFGH"),
                     stores: Slot::parse("8899aabbccddeeff").unwrap(),
-                    takeover: Some(PendingTakeover { had_messages: true }),
+                    takeover: Some(PendingTakeover {
+                        had_messages: true,
+                        is_alone: false,
+                    }),
                     deletion: Some(PendingDeletion {
                         keep_messages: true,
                         asked_at: Timestamp::from_millis(1_766_545_200_000),
                     }),
                 }),
+                before: vec![DeviceEntry {
+                    id: DeviceId::new("BEFORE"),
+                    stores: Slot::parse("0123456789abcdef").unwrap(),
+                    takeover: None,
+                    deletion: None,
+                }],
             }),
             ended: None,
             devices: vec![DeviceId::new("ABCDEFGH")],
@@ -206,9 +223,12 @@ mod tests {
                 "device": {
                     "id": "ABCDEFGH",
                     "stores": "8899aabbccddeeff",
-                    "takeover": { "had_messages": true },
+                    "takeover": { "had_messages": true, "is_alone": false },
                     "deletion": { "keep_messages": true, "asked_at": 1_766_545_200_000_i64 },
                 },
+                "before": [
+                    { "id": "BEFORE", "stores": "0123456789abcdef", "takeover": null, "deletion": null },
+                ],
             },
             "ended": null,
             "devices": ["ABCDEFGH"],
@@ -272,14 +292,18 @@ mod tests {
         assert_eq!(AccountFile::from_json(b""), Err(Reason::ArchiveDamaged));
     }
 
-    /// The app from before did not know of deletions.
+    /// The app from before did not know of deletions, nor of earlier logins.
     #[test]
     fn an_older_file_is_read() {
         let mut value: Value = serde_json::from_slice(&file().to_json()).unwrap();
-        let device = value["account"]["device"].as_object_mut().unwrap();
+        let account = value["account"].as_object_mut().unwrap();
+        assert!(account.remove("before").is_some());
+        let device = account["device"].as_object_mut().unwrap();
         assert!(device.remove("deletion").is_some());
+        assert!(device["takeover"].as_object_mut().unwrap().remove("is_alone").is_some());
         let read = AccountFile::from_json(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert_eq!((read.deletion(), read.takeover()), (None, file().takeover()));
+        assert_eq!(read.account.unwrap().before, Vec::new());
     }
 
     #[test]

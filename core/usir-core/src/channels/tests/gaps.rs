@@ -488,6 +488,25 @@ async fn another_login_gets_what_the_one_before_could_not() {
     assert_eq!(alice.stands().await, stand(&shown, 17, Some(Start::Beginning)));
 }
 
+/// Nobody gives it the key to what was said before it, also on the same phone.
+#[tokio::test]
+async fn another_login_is_there_only_from_then_on() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    alice.sync().await;
+    let first = alice.channels.there_since(&community.room).await.unwrap();
+    community.clock.advance(60 * SECOND);
+    bob.says("before").await;
+    alice.sync().await;
+    assert_eq!(alice.channels.there_since(&community.room).await.unwrap(), first);
+
+    let alice = community.log_in_again(alice).await;
+    assert_eq!(alice.channels.there_since(&community.room).await.unwrap(), None);
+    alice.sync().await;
+    let now = alice.channels.there_since(&community.room).await.unwrap();
+    assert!(now >= first.map(|first| first.saturating_add(Duration::from_mins(1))));
+}
+
 /// The rule can change later, which does not say anything about what was there
 /// before the account came.
 #[tokio::test]

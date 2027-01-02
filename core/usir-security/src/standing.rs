@@ -26,8 +26,8 @@ pub enum Concern {
     /// the key.
     KeyLeaked,
     /// The account has another encryption identity than the one that this
-    /// device held last. It stays until this device holds the account's
-    /// again.
+    /// device held last. It stays until this device holds the account's, or
+    /// the account has that one again.
     IdentityReplaced,
     /// This device has made a new encryption identity for the account by
     /// itself: the key was replaced before, and the server did not give back

@@ -548,6 +548,39 @@ def test_notify_creates_issues_through_the_github_api(
         assert f"https://github.com/o/r/commit/{head}" in body
 
 
+def test_an_issue_is_opened_once_when_answers_get_lost(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = _git(repo, "rev-parse", "HEAD")
+    head = _commit(repo, "feat(wp5): 改私聊事件", {DM_EVENT: '{"title": "y"}\n'})
+    lost, refused, never, *others = owners_mod.load_owners(ROOT / "OWNERS.yaml").consumers_of(DM_EVENT)
+    opened: list[tuple[str, str]] = []
+    attempts: list[str] = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if cmd[0] != "gh":
+            return real_run(cmd, *args, **kwargs)
+        if "--jq" in cmd:
+            there = [title for who, title in opened if f"labels=contracts,{who}&" in cmd[2]]
+            return subprocess.CompletedProcess(cmd, 0, "\n".join(["接口约定变更：another one", *there]), "")
+        who = cmd[-1].removeprefix("labels[]=")
+        title = next(a for a in cmd if a.startswith("title=")).removeprefix("title=")
+        attempts.append(who)
+        is_refused = who == never or (who == refused and attempts.count(who) < 3)
+        if not is_refused:
+            opened.append((who, title))
+        return subprocess.CompletedProcess(cmd, int(is_refused or who == lost), "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(contracts.time, "sleep", lambda seconds: None)
+    argv = ["--root", str(repo), "notify", "--base", base, "--head", head, "--repo", "o/r", "--create"]
+    assert contracts.main(argv) == 1
+    assert capsys.readouterr().err == f"error: no issue for {never}\n"
+    assert [who for who, _ in opened] == [lost, refused, *others]
+    assert attempts == [lost, *[refused] * 3, *[never] * 3, *others]
+
+
 def test_notify_skips_when_the_commit_says_so(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     base = _git(repo, "rev-parse", "HEAD")
     head = _commit(repo, "feat(wp0): 初版\n\nContracts-Notify: skip", {DM_EVENT: '{"title": "z"}\n'})

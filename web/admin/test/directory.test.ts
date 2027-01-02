@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // DirectoryApi: assertions from the module, calls to the directory with them.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi, ApiError } from "../src/api.ts";
 import { DirectoryApi, DirectoryError, RENEW_BEFORE_MS } from "../src/directory.ts";
 import { FakeServer } from "./fake.ts";
@@ -17,9 +17,17 @@ function signs(server: FakeServer, token: string, expiresTs: number, url = DIREC
   });
 }
 
-function setup(now: () => number = () => NOW) {
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function setup() {
   const server = new FakeServer();
-  const directory = new DirectoryApi(new AdminApi(server.fetch), server.fetch, now);
+  const directory = new DirectoryApi(new AdminApi(server.fetch), server.fetch);
   return { server, directory };
 }
 
@@ -65,22 +73,41 @@ describe("DirectoryApi", () => {
   });
 
   it("keeps the assertion until a minute before it expires", async () => {
-    let now = NOW;
-    const { server, directory } = setup(() => now);
+    const { server, directory } = setup();
     signs(server, "first", NOW + 5 * 60_000);
     signs(server, "second", NOW + 10 * 60_000);
     server.answer("GET", LISTINGS, 200, { v: 1, items: [] });
 
     await directory.call("GET", "/listings");
-    now = NOW + 5 * 60_000 - RENEW_BEFORE_MS - 1;
+    vi.setSystemTime(NOW + 5 * 60_000 - RENEW_BEFORE_MS - 1);
     await directory.call("GET", "/listings");
-    now += 1;
+    vi.setSystemTime(NOW + 5 * 60_000 - RENEW_BEFORE_MS);
     await directory.call("GET", "/listings");
 
     const tokens = server
       .callsTo("GET", LISTINGS)
       .map((c) => new Headers(c.init.headers).get("Authorization"));
     expect(tokens).toEqual(["Bearer first", "Bearer first", "Bearer second"]);
+  });
+
+  it("keeps it as long on a computer whose clock is wrong", async () => {
+    for (const ahead of [60 * 60_000, -60 * 60_000]) {
+      const { server, directory } = setup();
+      server.now = () => Date.now() - ahead;
+      signs(server, "first", server.now() + 5 * 60_000);
+      signs(server, "second", server.now() + 10 * 60_000);
+      server.answer("GET", LISTINGS, 200, { v: 1, items: [] });
+      const asked = () => server.callsTo("POST", ASSERTION).length;
+
+      const start = Date.now();
+      await directory.call("GET", "/listings");
+      vi.setSystemTime(start + 4 * 60_000 - 2_000);
+      await directory.call("GET", "/listings");
+      expect(asked()).toBe(1);
+      vi.setSystemTime(start + 4 * 60_000 + 2_000);
+      await directory.call("GET", "/listings");
+      expect(asked()).toBe(2);
+    }
   });
 
   it("asks once for a new assertion when the directory refuses one", async () => {

@@ -511,6 +511,11 @@ pub struct RoomKeysImported {
 /// As in [`crate::MatrixGateway`], methods added after the first ones have
 /// a default that fails with `Unsupported`; the real client and
 /// `FakeMatrixClient` implement every method.
+///
+/// [`Self::held_master_key`], [`Self::last_held_master_key`],
+/// [`Self::export_private_keys`] and [`Self::export_room_keys`] need nothing
+/// but what the device has stored. They work also once its login is over, so
+/// that the next one on the same phone can take the keys of the account over.
 #[async_trait]
 pub trait CryptoGateway: Send + Sync {
     /// Sets up cross-signing for the logged-in account and signs this device.
@@ -551,6 +556,11 @@ pub trait CryptoGateway: Send + Sync {
     /// does not follow the server: it stays the same when the server shows
     /// another identity, for which this device drops its private keys. So this
     /// is the one to compare with when the server could be lying.
+    ///
+    /// It is noted a moment before the private keys are in place, so that no
+    /// stop in between brings an earlier one back. So a device that holds none
+    /// of its keys has not been told of another identity by that alone: the one
+    /// that it last saw ([`Self::peer_cross_signing`]) says so.
     async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
         Err(UsirError::unsupported("last_held_master_key"))
     }
@@ -578,9 +588,10 @@ pub trait CryptoGateway: Send + Sync {
     }
 
     /// The cross-signing identity of `user`. For an account that shares an
-    /// encrypted room with this device, the one it last saw, which the
-    /// server announces changes of in a sync; for others, asked of the
-    /// server. [`Self::fetch_peer_cross_signing`] always asks.
+    /// encrypted room with this device, and for the logged-in one itself once
+    /// this device has begun to sync, the one it last saw, which the server
+    /// announces changes of in a sync; for others, asked of the server.
+    /// [`Self::fetch_peer_cross_signing`] always asks.
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning>;
 
     /// The key of each of `events` in `room`, in their order, for a report
