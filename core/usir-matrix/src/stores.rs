@@ -100,6 +100,7 @@ use crate::verification::SecretRequests;
 /// with whole lists of members that are no older than the last sync.
 pub(crate) struct KeyRuleStateStore {
     pub(crate) inner: Arc<DynStateStore>,
+    pub(crate) crypto: Arc<DynCryptoStore>,
     pub(crate) rules: Arc<KeyRules>,
     pub(crate) told: Arc<Told>,
 }
@@ -123,7 +124,16 @@ impl StateStore for KeyRuleStateStore {
         memberships: RoomMemberships,
     ) -> Result<Vec<OwnedUserId>, Self::Error> {
         let users = self.inner.get_user_ids(room_id, memberships).await?;
-        self.rules.narrow(room_id, users, self.inner.as_ref()).await
+        let mut users = self.rules.narrow(room_id, users, self.inner.as_ref()).await?;
+        if memberships == RoomMemberships::ACTIVE
+            && let Some(own) = self.rules.own_user()
+        {
+            let devices = self.crypto.get_user_devices(&own).await;
+            if devices.is_ok_and(|devices| devices.len() <= 1) {
+                users.retain(|user| *user != own);
+            }
+        }
+        Ok(users)
     }
 
     async fn get_kv_data(&self, key: StateStoreDataKey<'_>) -> Result<Option<StateStoreDataValue>, Self::Error> {

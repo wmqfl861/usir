@@ -1565,6 +1565,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
     let config = StoreConfig::new(CrossProcessLockConfig::multi_process("main"))
         .state_store(KeyRuleStateStore {
             inner: Arc::clone(&state),
+            crypto: Arc::clone(&crypto),
             rules: Arc::clone(&rules),
             told: Arc::clone(&told),
         })
