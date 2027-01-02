@@ -3,6 +3,9 @@
 Started by tests/e2e/wp0/older_app.sh, which has more about it.
 """
 
+# Chance decides what happens, and docker comes from the PATH.
+# ruff: noqa: S311, S603
+
 import argparse
 import contextlib
 import itertools
@@ -10,30 +13,19 @@ import random
 import subprocess
 import sys
 import tempfile
-import threading
 import time
-import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tests/e2e/wp8/three_phones"))
+from groups import COMPOSE, Group, everybody, outcome, say
+from phones import CoreError, Phone, eventually
+from world import World, is_connected
 
-from phones import CoreError, Phone, eventually  # noqa: E402
-from walk import Walk  # noqa: E402
-from world import World, is_connected  # noqa: E402
-
-PRINTS = threading.Lock()
 #: How long a page may take to open to the beginning, in milliseconds. All of it is on the
 #: phone by then, and nobody else has it.
 OPENS_IN = 2_000
 #: No message says this: a page that looks for it opens the whole conversation.
 NOWHERE = "nobody ever says this"
-
-
-def say(text):
-    with PRINTS:
-        print(text, flush=True)
 
 
 @dataclass(frozen=True)
@@ -46,21 +38,21 @@ class Version:
 
 @contextlib.contextmanager
 def nobody_reaches_the_servers():
-    compose = ["docker", "compose", "-f", str(ROOT / "server/deploy/dev/compose.yaml")]
     ingress = ["hs1-ingress", "hs2-ingress"]
-    subprocess.run([*compose, "pause", *ingress], check=True, capture_output=True)
+    subprocess.run([*COMPOSE, "pause", *ingress], check=True, capture_output=True)
     try:
         yield
     finally:
-        subprocess.run([*compose, "unpause", *ingress], check=True, capture_output=True)
+        subprocess.run([*COMPOSE, "unpause", *ingress], check=True, capture_output=True)
 
 
-class Update:
+class Update(Group):
     """Three phones, of which some are updated first and the others later."""
 
     def __init__(self, number, home, older, newer, seed, steps):
-        self.newer, self.seed, self.steps = newer, seed * 10 + number, steps
-        self.world = World(older.program, older.library, home / f"world-{number}")
+        world = World(older.program, older.library, home / f"world-{number}")
+        super().__init__(world, seed * 10 + number, steps)
+        self.newer = newer
         people = list(self.world.phones)
         # One of them or two, and who it is changes with the seed.
         at, count = (seed + number) % 3, 1 + number % 2
@@ -69,32 +61,6 @@ class Update:
         self.turns = [first, [name for name in people if name not in first]]
         #: What waits on the phone of whom.
         self.waiting = []
-        self.problems, self.messages, self.has_failed = [], 0, False
-
-    def attempt(self, step, *arguments):
-        try:
-            step(self, *arguments)
-        except Exception:
-            # Whatever it is: the others go on, and this is a failure.
-            self.has_failed = True
-            self.wrong(traceback.format_exc())
-
-    def wrong(self, what):
-        self.problems.append(f"seed {self.seed}: {what}")
-        say(self.problems[-1])
-
-    def open(self):
-        self.world.open()
-
-    def walk(self, who, number):
-        walk = Walk(self.world, self.seed * 10 + number, self.steps)
-        problems = walk.go()
-        self.messages += len(walk.messages)
-        say(f"seed {self.seed}: {who}: {len(walk.messages)} messages")
-        for problem in problems:
-            self.wrong(f"{who}: {problem}")
-        if problems:
-            say("\n".join(walk.log))
 
     def places(self, phone, *, to_write=False):
         """The conversations of a phone, or those where its owner writes."""
@@ -137,9 +103,6 @@ class Update:
         for it in self.waiting:
             self.arrives_everywhere(it)
         self.waiting.clear()
-
-    def close(self):
-        self.world.close()
 
     def others_write_to(self, phone):
         """Something is unread in every conversation when the phone is updated."""
@@ -316,36 +279,16 @@ def main():
             Update(number, home, older, newer, options.seed, options.steps)
             for number in range(options.worlds)
         ]
-
-        def everybody(step, *arguments):
-            """All of them at the same time, but for those where something went wrong."""
-            threads = [
-                threading.Thread(target=update.attempt, args=(step, *arguments), daemon=True)
-                for update in updates
-                if not update.has_failed
-            ]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join()
-
-        everybody(Update.open)
-        everybody(Update.walk, "all with the older version", 0)
+        everybody(updates, Update.open)
+        everybody(updates, Update.walk, "all with the older version", 0)
         for turn, versions in enumerate(("both versions", "all with the newer version")):
-            everybody(Update.prepare, turn)
+            everybody(updates, Update.prepare, turn)
             with nobody_reaches_the_servers():
-                everybody(Update.update, turn)
-            everybody(Update.what_waited_arrives)
-            everybody(Update.walk, versions, 1 + turn)
-        everybody(Update.close)
-        for update in updates:
-            for phone in update.world.phones.values():
-                phone.kill()
-    problems = [problem for update in updates for problem in update.problems]
-    say(f"{sum(update.messages for update in updates)} messages, {len(problems)} problems")
-    for problem in problems:
-        say(f"  {problem.splitlines()[-1][:300]}")
-    return 1 if problems else 0
+                everybody(updates, Update.update, turn)
+            everybody(updates, Update.what_waited_arrives)
+            everybody(updates, Update.walk, versions, 1 + turn)
+        everybody(updates, Update.close)
+        return outcome(updates)
 
 
 if __name__ == "__main__":
