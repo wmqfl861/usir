@@ -1287,18 +1287,25 @@ impl Run {
                 true => JoinedVia::Invitation,
                 false => JoinedVia::Reconciler,
             };
-            // A new phone can take a change of the name for that.
+            // A new phone can take a change of the name for when it joined,
+            // and may learn it is in a channel from the current state alone,
+            // which does not say when: then it shows no join time at all. Both
+            // stand for a channel whose history it sees only since it joined.
             let since = there.entered..=there.event.origin_server_ts;
-            let shown_since = match shown_as(room) {
+            let shown_join = match shown_as(room) {
                 Some(ChannelAccess::Joined {
                     history: HistoryAccess::SinceJoined { joined_at, .. },
-                }) => joined_at,
+                }) => Some(joined_at),
                 _ => None,
             };
-            let shown_since = shown_since.filter(|at| phone.is_new && since.contains(at));
+            let joined_at = match shown_join {
+                Some(Some(at)) if phone.is_new && since.contains(&at) => Some(at),
+                Some(None) if phone.is_new => None,
+                _ => Some(there.entered),
+            };
             let state = ChannelState {
                 membership: Some(there.membership),
-                joined_at: Some(shown_since.unwrap_or(there.entered)),
+                joined_at,
                 joined_via,
             };
             Some((room.clone(), state))
