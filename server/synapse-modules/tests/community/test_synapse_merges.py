@@ -46,6 +46,7 @@ class Phone:
         self.user = user
         self.since: str | None = None
         self.rooms: dict[str, dict[tuple[str, str], str]] = {}
+        self.messages: list[dict[str, Any]] = []
         self.read()
 
     def read(self, timeout_ms: int = 0) -> bool:
@@ -57,6 +58,7 @@ class Phone:
         status, body = self.user.call("GET", path)
         assert status == 200, body
         since, self.since = self.since, body["next_batch"]
+        self.messages += body.get("to_device", {}).get("events", [])
         rooms = body.get("rooms", {})
         for room_id in rooms.get("leave", {}):
             self.rooms.pop(room_id, None)
@@ -345,3 +347,33 @@ def test_the_log_says_which_event_it_was_and_not_whose(synapse: Synapse) -> None
     assert len(lines) >= 4
     for line in lines:
         assert " WARNING event $" in line and SERVER_NAME not in line and "!" not in line
+
+
+def test_who_applies_just_as_they_are_banned_is_told(synapse: Synapse) -> None:
+    """Their application is there, and by the state of the room they are banned."""
+    owner, ann = login(synapse, "owner-vain"), login(synapse, "ann-vain")
+    phone = Phone(ann)
+    space_id, _ = create(owner, join_mode="approval")
+    path = f"/_matrix/client/v3/rooms/{q(space_id)}"
+    _, latest = owner.call("GET", f"{path}/messages?dir=b&limit=1")
+    status, answer = owner.call("POST", f"{path}/ban", {"user_id": ann.user_id, "reason": "广告"})
+    assert status == 200, answer
+    member = {"type": plan.MEMBER, "sender": ann.user_id, "state_key": ann.user_id}
+    event = {**member, "room_id": space_id, "content": {"membership": "knock"}}
+    follows = [latest["chunk"][0]["event_id"]]
+    asked = {"event": event, "follows": follows}
+    status, answer = synapse.request("POST", late_events.PATH, asked)
+    assert status == 200, answer
+    ban = owner.state(space_id)[(plan.MEMBER, ann.user_id)]
+    assert ban["content"]["membership"] == "ban"
+
+    def told() -> list[dict[str, Any]] | None:
+        phone.read(timeout_ms=1000)
+        return phone.messages or None
+
+    [message] = wait_for("the answer", told)
+    assert message["type"] == ev.APPLICATION_CLOSED
+    said = message["content"]
+    assert (said["outcome"], said["event_id"]) == ("banned", ban["event_id"])
+    assert (said["ts"], said["reason"]) == (ban["origin_server_ts"], "广告")
+    assert module_errors(synapse) == []

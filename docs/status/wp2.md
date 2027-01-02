@@ -1,11 +1,18 @@
 # WP2 社群服务
 
 - 阶段：第四阶段（第一阶段已经做完，G1 还没到，先做第二到第四阶段里不依赖未定接口的部分）
-- 更新时间：2026-12-30
+- 更新时间：2027-01-02
 
 ## 做到哪一步
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
+
+第四十三批（第四阶段）：申请加入的同一刻被拉黑，申请人也听得到结果。
+
+- 问题：服务器收下了申请、答了成功，和拉黑合并以后它却从来不算数。审核的人看不到，也没有哪个事件会结束它，申请人那边一直显示在等。社群同一刻不再接受申请，或者同一刻解散了，也是这样。随机操作的程序找到的。
+- 现在社群的服务器收到申请 5 秒以后再看一眼（`usir_synapse/community/applications.py`）。它不算数，就照第 5.3 节告诉申请人：被拉黑了、没有通过，或者社群解散了。没有通过的可以再申请。
+- 接口约定里 `application_closed` 的说明跟着改，App 不用改。
+- 测试：`tests/community/test_applications.py` 多四条；真的 Synapse 上一条，`test_synapse_merges.py::test_who_applies_just_as_they_are_banned_is_told`。
 
 第四十二批（第四阶段）：从备份恢复以后，有新人从第三台服务器进来，备份之后来的人也不再被移出频道（验证报告 04 的发现 32）。
 
