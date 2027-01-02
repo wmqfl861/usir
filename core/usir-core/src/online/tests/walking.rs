@@ -153,7 +153,7 @@ async fn turns(many: u32) {
 async fn opens_on(world: &World, phone: Phone) -> App {
     // Another number for every app: each one begins at another time.
     let rng = SeededRng::new(world.clock.now().as_millis() as u64 + 1);
-    App::open_with(world, phone, rng).await
+    App::open_with(phone, Arc::new(world.clock.clone()), rng).await
 }
 
 /// What is said in `chat`, which may not be there.

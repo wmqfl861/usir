@@ -49,15 +49,19 @@ struct App {
 
 impl App {
     async fn open(world: &World, phone: Phone) -> Self {
-        Self::open_with(world, phone, SeededRng::new(1)).await
+        Self::with_clock(phone, Arc::new(world.clock.clone())).await
+    }
+
+    /// The same on a phone that has `clock`.
+    async fn with_clock(phone: Phone, clock: Arc<dyn Clock>) -> Self {
+        Self::open_with(phone, clock, SeededRng::new(1)).await
     }
 
     /// The same with random numbers of its own. Two apps with the same ones
     /// call two messages that are written at the same moment the same.
-    async fn open_with(world: &World, phone: Phone, rng: SeededRng) -> Self {
+    async fn open_with(phone: Phone, clock: Arc<dyn Clock>, rng: SeededRng) -> Self {
         let account = phone.open().await;
         let host = Host::new(LifecycleState::Foreground, NetworkState::Wifi);
-        let clock = Arc::new(world.clock.clone());
         let online = Online::start(&account, &host, clock, Arc::new(rng));
         Self {
             phone,

@@ -13,6 +13,7 @@ import { RetentionPage, SettingsPage, StoragePage } from "./config-pages.tsx";
 import { ContactPage } from "./contact-page.tsx";
 import type { DirectoryApi } from "./directory.ts";
 import { DirectoryPage } from "./directory-pages.tsx";
+import { Guard } from "./guard.tsx";
 import { InvitesPage } from "./invite-pages.tsx";
 import { chooseLanguage, LANG_TAG, LANGUAGE, type Language } from "./language.ts";
 import { LogPage } from "./log-page.tsx";
@@ -209,20 +210,21 @@ export function App({ api, directory, window }: AppProps) {
       </nav>
       <main>
         <UpdateNotice updates={updates} />
-        <Page
-          // Each entry of the history begins its page anew, about what it is about.
-          key={place.entry}
-          page={place.page}
-          about={place.about}
-          api={api}
-          updates={updates}
-          readUpdates={readUpdates}
-          hasDirectory={hasDirectory}
-          directory={directory}
-          onSessionEnded={() => signOut("sessionEnded")}
-          onAllEnded={() => signOut("allEnded")}
-          onNavigate={navigate}
-        />
+        {/* Each entry of the history begins its page anew, about what it is about. */}
+        <Guard key={place.entry}>
+          <Page
+            page={place.page}
+            about={place.about}
+            api={api}
+            updates={updates}
+            readUpdates={readUpdates}
+            hasDirectory={hasDirectory}
+            directory={directory}
+            onSessionEnded={() => signOut("sessionEnded")}
+            onAllEnded={() => signOut("allEnded")}
+            onNavigate={navigate}
+          />
+        </Guard>
       </main>
     </div>
   );

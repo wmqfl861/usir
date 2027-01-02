@@ -28,7 +28,9 @@
 //!
 //! A chat of two accounts of the same server is lost for both, and only a new
 //! request helps. So it is with a request that the peer has not answered: its
-//! server is not in the room yet.
+//! server is not in the room yet. When the peer did say yes, and only the
+//! answer went with the room, the peer's phone lets this one know, and the chat
+//! goes on.
 //!
 //! [`SyncItem::Gone`]: usir_types::matrix::SyncItem::Gone
 
@@ -77,9 +79,25 @@ impl Core {
     pub fn on_gone(&mut self, room: &RoomId) {
         let id = Chat::id_of(room);
         if self.way_back(&id).is_some() {
-            self.lose(&id);
-        } else {
-            self.out_of(room);
+            return self.lose(&id);
+        }
+        let asked = |chat: &Chat| chat.state == ChatState::Requested;
+        let is_open = self.chats.get(&id).is_some_and(asked);
+        self.out_of(room);
+        if let Some(chat) = self.chats.get_mut(&id).filter(|_| is_open) {
+            chat.room_lost = Some(RoomLost::default());
+            self.accepted_after_all(&id);
+        }
+    }
+
+    /// A request whose room the server has lost shows as declined, although
+    /// nobody said so. Whoever was asked tells the settings of the chat as soon
+    /// as the answer is yes, and never before.
+    pub fn accepted_after_all(&mut self, id: &ConversationId) {
+        let seems_declined = |chat: &Chat| chat.state == ChatState::Declined && chat.room_lost.is_some();
+        let accepted = |chat: &Chat| seems_declined(chat) && chat.peer_policy.is_some();
+        if self.chats.get(id).is_some_and(accepted) {
+            self.take_as_accepted(id);
         }
     }
 
@@ -92,7 +110,7 @@ impl Core {
     }
 
     /// The server has lost the room of a chat that has a way back.
-    fn lose(&mut self, id: &ConversationId) {
+    pub fn lose(&mut self, id: &ConversationId) {
         if let Some(chat) = self.chats.get_mut(id).filter(|chat| chat.room_lost.is_none()) {
             chat.room_lost = Some(RoomLost::default());
             self.unsaved.insert(Kept::Chat(id.clone()));

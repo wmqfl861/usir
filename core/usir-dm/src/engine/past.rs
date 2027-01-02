@@ -38,7 +38,7 @@ impl Core {
     /// one is like any other.
     pub fn is_past(&self, event: &RoomEvent) -> bool {
         let id = Chat::id_of(&event.room_id);
-        let (now, config) = (self.now(), &self.deps.delivery);
+        let (now, config) = (self.server_said(), &self.deps.delivery);
         let is_theirs = |chat: &Chat| {
             let is_heard = chat.registration.is_some() && !self.blocks.contains_key(&chat.peer);
             is_heard && [&self.me, &chat.peer].contains(&&event.sender)
@@ -97,8 +97,9 @@ impl Core {
             // has seen it here by then.
             self.note_unread(id, &message).await;
         }
+        let time = self.time_of(at);
         if let Some(chat) = self.chats.get_mut(id) {
-            chat.last_activity = chat.last_activity.max(at);
+            chat.last_activity = chat.last_activity.max(time);
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
     }
@@ -115,7 +116,7 @@ impl Core {
     /// when some of them did not open: there may be keys for them now. While
     /// the user blocks the peer, that waits ([`Self::next_gap`]).
     pub fn look_back(&mut self, id: &ConversationId) {
-        let (now, config) = (self.now(), &self.deps.delivery);
+        let (now, config) = (self.server_said(), &self.deps.delivery);
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };

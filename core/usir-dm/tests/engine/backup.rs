@@ -17,6 +17,7 @@ use usir_types::archive::{ArchiveRow, ImportSource, MessageRecord, ModuleImporte
 use usir_types::matrix::EventEncryption;
 use usir_types::{Archive, ConversationId, CryptoGateway, MatrixGateway, MessageId, RoomId};
 
+use crate::clock::FAR;
 use crate::network::Call;
 use crate::world::{
     Phone, RECALLED, World, body_of, room_of, said, start, start_with, talking, through_server, waiting,
@@ -233,9 +234,9 @@ fn nothing_waits_for_the_user_in_a_chat_that_is_over() {
 
 #[test]
 fn what_the_server_took_lately_goes_again_by_itself() {
-    // The server keeps a message for three days, and nobody can tell what
-    // became of an older one.
-    for (days, waits) in [(2, false), (4, true)] {
+    // The server keeps a message for three days, by its own clock, and nobody
+    // can tell what became of an older one.
+    for (days, minutes_ahead, waits) in [(2, 0, false), (2, FAR, false), (4, 0, true), (4, -FAR, true)] {
         let (mut world, alice, mut bob, chat) = talking();
         world.close(&mut bob);
         let message = world.send(&alice, &chat, "Hello").unwrap();
@@ -244,6 +245,7 @@ fn what_the_server_took_lately_goes_again_by_itself() {
         assert_eq!(world.outgoing(&alice, &chat, &message), sent);
         let rows = world.backup(&alice);
         world.pass(days * DAY);
+        world.set_new_clocks(minutes_ahead);
         let mut alice = world.blank_phone(alice, &[]);
         let imported = world.import(&mut alice, &rows, ImportSource::File);
         assert_eq!(imported, unsent(u64::from(waits)));

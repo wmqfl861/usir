@@ -255,6 +255,8 @@ export interface ListedCommunities extends Listed<ListedCommunity> {
 const USER_ID_RE = /^@[a-z0-9._=/+-]+:(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
 /** common.yaml RoomId; in room version 12 it carries no server name. */
 const ROOM_ID_RE = /^![A-Za-z0-9._~+/=:-]+$/;
+/** directory.yaml SpaceId. */
+const LISTED_SPACE_RE = /^![A-Za-z0-9_-]{43}$/;
 /** admin-governance.yaml BlockedServerEntry, lower case. */
 const ENTRY_RE = /^(?:\*\.)?[a-z0-9.-]+$|^\[[0-9a-f:.]+\]$/;
 /** The media ID of the media paths of admin-governance.yaml. */
@@ -271,6 +273,11 @@ export function validUserId(value: string): boolean {
 
 export function validRoomId(value: string): boolean {
   return value.length <= 255 && ROOM_ID_RE.test(value);
+}
+
+/** Whether the directory can have a community: of those with older IDs it takes none. */
+export function canBeListed(spaceId: string): boolean {
+  return LISTED_SPACE_RE.test(spaceId);
 }
 
 /** The server of an account ID, with its port if it has one. */

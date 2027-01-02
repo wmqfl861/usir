@@ -132,6 +132,8 @@ fn a_chat_knows_when_the_identity_changed() {
     let mut world = World::new();
     let (mut alice, bob) = (world.phone("alice"), world.phone("bob"));
     let chat = world.chat(&alice, &bob);
+    // Her server knows it better than her phone.
+    world.set_clock(&alice, 60);
     let changed = |alice: &Phone| alice.view(&chat).unwrap().identity_changed;
     assert_eq!(changed(&alice), None);
     for _ in 0..2 {
@@ -149,6 +151,23 @@ fn a_chat_knows_when_the_identity_changed() {
         world.confirm(&alice, &bob.user);
         assert_eq!(changed(&alice), None);
     }
+}
+
+/// The same when the account asks again under another identity.
+#[test]
+fn a_request_knows_when_the_identity_changed() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.chat(&alice, &bob);
+    world.delete(&alice, &chat).unwrap();
+    world.set_clock(&alice, 60);
+    world.sync(&bob);
+    world.delete(&bob, &chat).unwrap();
+    world.pass(DAY);
+    reset(&mut world, &bob);
+    let chat = world.request(&bob, &alice);
+    let found = world.clock.now();
+    assert_eq!(alice.view(&chat).unwrap().identity_changed, Some(found));
 }
 
 #[test]
@@ -548,7 +567,7 @@ fn a_key_identity_whose_declaration_fails_is_refused() {
 
 /// Bob resets his encryption identity on the phone `bob`, whose declaration
 /// still names the former one until he declares himself again.
-fn reset(world: &mut World, bob: &Phone) {
+pub fn reset(world: &mut World, bob: &Phone) {
     world.reset_identity(&bob.client());
 }
 

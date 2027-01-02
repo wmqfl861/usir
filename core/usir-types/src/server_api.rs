@@ -140,9 +140,11 @@ pub trait ServerApi: Send + Sync {
     /// Which server this is.
     fn address(&self) -> &ServerAddress;
 
-    /// The time on the server, as its last answer had it; `None` before the
-    /// first one. To tell a phone whose clock is wrong: what a key signs for
-    /// a login counts only within ten minutes of the server's time.
+    /// What time it is on the server now, going by the last answer that this
+    /// phone had from it; `None` before the first one. To tell a phone whose
+    /// clock is wrong: what a key signs for a login counts only within ten
+    /// minutes of the server's time, and two phones in a direct chat go by it
+    /// when their clocks do not agree ([`Moment`](crate::Moment)).
     fn server_time(&self) -> Option<Timestamp>;
 
     /// What the server says about itself, for everybody. Fails with

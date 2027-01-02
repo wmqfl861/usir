@@ -516,7 +516,9 @@ impl Connector for FakeConnector {
                 return Err(err);
             }
         };
-        attempt.lock().answer_deadline = sent.expires;
+        // The phone's clock need not show the same as the network's.
+        let valid_for = sent.expires.saturating_duration_since(sent.sent);
+        attempt.lock().answer_deadline = shared.clock.now().saturating_add(valid_for);
         Ok(attempt)
     }
 

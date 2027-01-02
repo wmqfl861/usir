@@ -10,10 +10,11 @@ use futures::stream::{self, once};
 use serde_json::Value;
 use usir_community::Role;
 use usir_dm::codes::FILE_TOO_LARGE;
-use usir_dm::delivery::Path;
+use usir_dm::delivery::{Delivery, OutgoingStatus, Path, RECORD_MODULE};
 use usir_dm::engine::{ChatAlert, ChatState, MessageProgress, StartChat};
 use usir_dm::view::{self, ChatRow, ChatView};
 use usir_security::provider::SetUp;
+use usir_testkit::clock::PhoneClock;
 use usir_types::archive::{Mutation, Window};
 use usir_types::clock::timeout;
 use usir_types::server_api::NewCommunity;
@@ -30,7 +31,12 @@ impl App {
     /// The app on a phone of the account with that address, once it has set
     /// itself up.
     pub(super) async fn set_up(world: &World, email: &str) -> Self {
-        let app = Self::open(world, Phone::new(world)).await;
+        Self::set_up_with(Arc::new(world.clock.clone()), world, email).await
+    }
+
+    /// The same on a phone that has `clock`.
+    async fn set_up_with(clock: Arc<dyn Clock>, world: &World, email: &str) -> Self {
+        let app = Self::with_clock(Phone::new(world), clock).await;
         world.log_in(&app.account, email).await.unwrap();
         app.has_set_up(SetUp::Ready).await;
         app.chats_are_set_up(world).await;
@@ -971,6 +977,39 @@ async fn what_nobody_has_stored_comes_again() {
     }
 }
 
+/// The user has set the clock an hour ahead. The server knows better: it says
+/// when a message was written, and the phones still connect to each other,
+/// whose signals hold for seconds.
+#[tokio::test]
+async fn a_phone_with_the_wrong_time_is_like_any_other() {
+    let world = World::new();
+    let clock = PhoneClock::new(Arc::new(world.clock.clone()));
+    clock.set_ahead(60);
+    let alice = App::set_up_with(Arc::new(clock), &world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let chat = start_chat(&alice, &bob).await;
+    let archive = alice.modules().await.archive;
+    for _ in 0..20 {
+        let before = world.clock.now();
+        alice.send(&chat, "What time is it?").await;
+        let messages = archive.messages(&chat, Window::Latest { limit: 1 }).await.unwrap();
+        assert!((before..before + SECOND).contains(&messages[0].timestamp));
+
+        // The connection is a real one, and the machine may be busy: the
+        // clock goes no faster than the time does.
+        while !has_receipts(&alice, &chat).await {
+            time_goes_by(&world, TENTH / 20).await;
+        }
+        let key = Delivery::outgoing_key(&chat, &messages[0].id);
+        let status = archive.record(RECORD_MODULE, &key).await.unwrap().unwrap();
+        let status: OutgoingStatus = serde_json::from_slice(&status).unwrap();
+        if status.paths == [Path::Direct].into() {
+            return;
+        }
+    }
+    panic!("the two do not connect");
+}
+
 #[tokio::test]
 async fn what_the_server_says_about_itself_is_remembered() {
     let world = World::new();
@@ -1004,4 +1043,25 @@ async fn what_the_server_says_about_itself_is_remembered() {
     assert_eq!(says.next().now_or_never(), None);
     app.account.log_out(false).await.unwrap();
     assert_eq!(says.next().await, Some(None));
+}
+
+#[tokio::test]
+async fn the_server_is_asked_again_as_soon_when_the_user_changes_the_clock() {
+    for minutes_ahead in [24 * 60, -24 * 60] {
+        let world = World::new();
+        let clock = PhoneClock::new(Arc::new(world.clock.clone()));
+        let app = App::with_clock(Phone::new(&world), Arc::new(clock.clone())).await;
+        world.log_in(&app.account, ALICE).await.unwrap();
+        let days = |server: Option<OwnServer>| ready(server.and_then(|server| server.info.retention.dm_days));
+        let mut says = app.online.server_info().filter_map(days).boxed();
+        assert_eq!(says.next().await, Some(3));
+
+        app.shows(Connection::Connected).await;
+        clock.set_ahead(minutes_ahead);
+        world.server.set_info(|info| info.retention.dm_days = Some(7));
+        let (said, wait) = takes(&world, SECOND, says.next()).await;
+        assert_eq!(said, Some(7));
+        let some_minutes = Duration::from_secs(4 * 60)..Duration::from_secs(10 * 60);
+        assert!(some_minutes.contains(&wait), "{minutes_ahead}: {wait:?}");
+    }
 }

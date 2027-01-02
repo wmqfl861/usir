@@ -35,7 +35,7 @@ use tokio::sync::Mutex;
 use usir_types::clock::timeout;
 use usir_types::connectivity::{Connectivity, NetworkState};
 use usir_types::server_api::{RelayCredentials, ServerApi};
-use usir_types::{Clock, ErrorKind, Result, Rng, Timestamp, UsirError};
+use usir_types::{Clock, ErrorKind, Result, Rng, UsirError};
 
 use super::{ATTEMPT_LIFETIME, IceServer, IceServerSource};
 
@@ -93,13 +93,14 @@ struct State {
     /// Every change of the network, and the state at the start.
     network: BoxStream<'static, NetworkState>,
     credentials: Option<Credentials>,
-    /// Why the server gives no credentials, and when to ask again.
-    refused: Option<(UsirError, Timestamp)>,
+    /// Why the server gives no credentials, and when to ask again. All times
+    /// here are uptimes of this phone.
+    refused: Option<(UsirError, Duration)>,
     /// The addresses that the server named last. They still tell the phone
     /// its public address when the account may not use the relay any more
     /// today.
     named: Vec<Named>,
-    found: Option<(Address, Timestamp)>,
+    found: Option<(Address, Duration)>,
     /// UDP does not get through this network.
     tcp_only: bool,
     last: Result<Vec<IceServer>>,
@@ -109,9 +110,9 @@ struct State {
 struct Credentials {
     username: String,
     password: String,
-    asked: Timestamp,
+    asked: Duration,
     /// When they are too old for another attempt.
-    until: Timestamp,
+    until: Duration,
 }
 
 impl OwnRelay {
@@ -148,7 +149,7 @@ impl OwnRelay {
         }
         if self.doubt.swap(false, Ordering::SeqCst) {
             state.found = None;
-            let old = |kept: &Credentials| self.clock.now() >= kept.asked.saturating_add(DOUBT_AFTER);
+            let old = |kept: &Credentials| self.clock.uptime() >= kept.asked.saturating_add(DOUBT_AFTER);
             if state.credentials.as_ref().is_some_and(old) {
                 state.credentials = None;
             }
@@ -181,7 +182,7 @@ impl OwnRelay {
 
     /// Credentials that last for another attempt.
     async fn credentials(&self, state: &mut State) -> Result<Credentials> {
-        let now = self.clock.now();
+        let now = self.clock.uptime();
         if let Some(kept) = state.credentials.as_ref().filter(|kept| now < kept.until) {
             return Ok(kept.clone());
         }
@@ -232,7 +233,7 @@ impl OwnRelay {
 
     /// An address of the relay that answers.
     async fn address(&self, state: &mut State) -> Option<Address> {
-        let now = self.clock.now();
+        let now = self.clock.uptime();
         if let Some((address, found)) = &state.found
             && now < found.saturating_add(FOUND_COUNTS)
         {
@@ -244,7 +245,7 @@ impl OwnRelay {
         let head_start = if state.tcp_only { Duration::ZERO } else { HEAD_START };
         let found = first_to_answer(&*self.clock, &*self.rng, &addresses, head_start).await;
         state.tcp_only = found.is_some_and(|address| !address.udp);
-        state.found = found.map(|address| (address, self.clock.now()));
+        state.found = found.map(|address| (address, self.clock.uptime()));
         found
     }
 }

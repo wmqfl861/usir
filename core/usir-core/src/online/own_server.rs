@@ -89,9 +89,9 @@ pub(super) async fn keep_up(
     account: Account,
     clock: Arc<dyn Clock>,
 ) {
-    let mut due = clock.now();
+    let mut due = clock.uptime();
     while contact.changed().await.is_ok() {
-        if clock.now() < due {
+        if clock.uptime() < due {
             continue;
         }
         match timeout(&*clock, LIMIT, login.server.server_info()).await {
@@ -106,7 +106,7 @@ pub(super) async fn keep_up(
             Ok(Err(e)) => account.refused(&login.device_id, &e).await,
             Err(_) => {}
         }
-        due = clock.now().saturating_add(PAUSE);
+        due = clock.uptime().saturating_add(PAUSE);
     }
 }
 
