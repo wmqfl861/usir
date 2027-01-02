@@ -1743,6 +1743,17 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("send_message_as"))
     }
 
+    /// The keys that this device has made in `room` for what it sends there,
+    /// in no order; none in a room without encryption. One of them is that of
+    /// a message whose answer never came ([`Self::send_message_as`]), for
+    /// which [`SentMessage::room_key`] is missing. Nobody is asked.
+    ///
+    /// Fails with `NotFound` for a room that this device does not know.
+    async fn own_room_keys(&self, room: &RoomId) -> Result<Vec<RoomKeyId>> {
+        let _ = room;
+        Err(UsirError::unsupported("own_room_keys"))
+    }
+
     /// Deletes what the message `event` of `room` says on the server: it
     /// gives nobody the content or the ciphertext any more, and tells the
     /// other servers in the room to do the same. Synapse keeps both in its

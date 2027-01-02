@@ -39,6 +39,10 @@ const A_SYNC: Duration = Duration::from_secs(60);
 /// How many messages of a channel are remembered that went just now.
 const REMEMBERED: usize = 64;
 
+/// How many events [`Out::deleted`] has at most, so that no server fills the
+/// archive with them.
+const MOST_DELETED: usize = 100;
+
 /// An own message that the server has not confirmed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Out {
@@ -62,6 +66,11 @@ pub(super) struct Out {
     /// out is whether it does, and as which event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) taken_back: Option<String>,
+    /// The events that this phone did not know when the server said that
+    /// somebody has deleted them, with who it was, since the server may have
+    /// the message. It can be one of them, and then its own event never comes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) deleted: Vec<(EventId, UserId)>,
 }
 
 impl ToDo for Out {
@@ -83,6 +92,25 @@ impl Out {
     /// else any more.
     fn needs_files(&self) -> bool {
         self.waits() && self.file.is_some() && self.tried.is_none()
+    }
+
+    /// Notes that the server says that `user` has deleted `event`, which this
+    /// phone does not know.
+    pub(super) fn note_deletion(&mut self, event: &EventId, user: &UserId) {
+        let new = (event.clone(), user.clone());
+        if self.tried.is_none() || self.deleted.contains(&new) {
+            return;
+        }
+        if self.deleted.len() >= MOST_DELETED {
+            self.deleted.remove(0);
+        }
+        self.deleted.push(new);
+    }
+
+    /// Who has deleted the message, when it is `event`.
+    pub(super) fn deleted_by(&self, event: &EventId) -> Vec<UserId> {
+        let its = self.deleted.iter().filter(|(deleted, _)| deleted == event);
+        its.map(|(_, user)| user.clone()).collect()
     }
 
     /// Whether the server, if it has the message, takes it for the same one
@@ -547,4 +575,39 @@ pub(super) fn did_not_arrive(error: &UsirError) -> bool {
         ErrorKind::Unauthorized,
     ];
     not_sent.contains(&error.code.as_str()) || refused.contains(&error.kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// However many there are, the archive keeps only the latest.
+    #[test]
+    fn a_message_on_its_way_keeps_some_deletions() {
+        let mut out = Out {
+            room: RoomId::new("!general:hs1.usir.test"),
+            message: MessageId::new("mine"),
+            device: DeviceId::new("PHONE"),
+            tried: None,
+            failed: None,
+            file: None,
+            taken_back: None,
+            deleted: Vec::new(),
+        };
+        let event = |n: usize| EventId::new(format!("$event-{n}"));
+        let [carol, dave] = ["carol", "dave"].map(|name| UserId::new(format!("@{name}:hs1.usir.test")));
+        out.note_deletion(&event(0), &carol);
+        assert_eq!(out.deleted, [], "the server does not have it yet");
+
+        out.tried = Some(Timestamp::from_millis(1));
+        for n in 0..=MOST_DELETED {
+            out.note_deletion(&event(n), &carol);
+            out.note_deletion(&event(n), &carol);
+        }
+        assert_eq!(out.deleted.len(), MOST_DELETED);
+        assert_eq!(out.deleted_by(&event(0)), []);
+        assert_eq!(out.deleted_by(&event(1)), std::slice::from_ref(&carol));
+        out.note_deletion(&event(MOST_DELETED), &dave);
+        assert_eq!(out.deleted_by(&event(MOST_DELETED)), [carol, dave]);
+    }
 }

@@ -105,6 +105,8 @@ struct Life {
     written: Vec<String>,
     /// What she has taken back otherwise, on this phone.
     taken_back: BTreeMap<MessageId, String>,
+    /// What she had written before her last login.
+    of_earlier_logins: BTreeSet<String>,
     /// Who of both is an admin.
     admins: Vec<&'static str>,
     /// What bob has taken back, or deleted as an admin.
@@ -207,6 +209,7 @@ impl Life {
             said: 0,
             written: Vec::new(),
             taken_back: BTreeMap::new(),
+            of_earlier_logins: BTreeSet::new(),
             admins,
             of_bob: BTreeMap::new(),
             of_alice: BTreeMap::new(),
@@ -616,6 +619,7 @@ impl Life {
                 self.lacks_late |= self.longest_page < 1000;
                 let notices = self.community.notices(&self.bob);
                 self.old_notices = notices.into_iter().map(|notice| notice.event_id).collect();
+                self.of_earlier_logins.extend(self.written.iter().cloned());
                 (self.logs_in_again(phone).await, VecDeque::new())
             }
             _ => {
@@ -873,8 +877,9 @@ impl Life {
     /// The messages that stand on `phone`, but for those that the server does
     /// not have any more. Somebody has taken these back, and the phone could
     /// not hear that from them: the server never took the notice, or nobody
-    /// vouches for its key; or it is about an own message of which the phone
-    /// did not know yet that it had gone, or does not know with which key.
+    /// vouches for its key; or it is about an own message from before the last
+    /// login, of which the phone did not know yet that it had gone, or does
+    /// not know with which key.
     async fn shown_on(&self, phone: &Phone) -> Vec<String> {
         let all = self.community.server.everything_in(&phone.room, &phone.matrix).unwrap();
         let there: BTreeSet<&EventId> = all.iter().map(|event| &event.event_id).collect();
@@ -901,11 +906,9 @@ impl Life {
             let has_no_stamp = marks.stamp.is_none() && message.content.get(NUMBER).is_some();
             let is_told = !self.is_encrypted() || told.contains(event.as_str());
             let body = says(message);
+            let is_unsure = (marks.unplaced || has_no_stamp) && self.of_earlier_logins.contains(&body);
             let lacks_it = self.lacks_late && phone.me != self.bob.me && self.late_for_others.contains(&body);
-            assert!(
-                !is_told || marks.unplaced || has_no_stamp || lacks_it,
-                "{body} was taken back"
-            );
+            assert!(!is_told || is_unsure || lacks_it, "{body} was taken back");
         }
         shown
     }
@@ -974,7 +977,8 @@ fn why_not(phone: &Phone, message: &MessageRecord) -> Option<UsirError> {
 
 #[tokio::test]
 async fn whatever_happens_each_message_goes_once() {
-    for seed in 0..LIVES {
+    let from = std::env::var("FROM").map_or(0, |from| from.parse().unwrap());
+    for seed in from..from + LIVES {
         let mut life = Life::new(seed).await;
         for _ in 0..EVENTS {
             life.goes_on().await;

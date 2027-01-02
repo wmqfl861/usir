@@ -615,6 +615,8 @@ struct Megolm {
 struct FakeSession {
     /// The Ed25519 public key; its unpadded base64 is the session ID.
     public_key: [u8; 32],
+    /// The device that made it; `None` for a forged one.
+    made_by: Option<(UserId, DeviceId)>,
     next_index: u32,
     /// The devices the key went to.
     keyed: BTreeSet<(UserId, DeviceId)>,
@@ -705,6 +707,7 @@ impl Room {
         if let Some(public_key) = fresh {
             self.sessions.push(FakeSession {
                 public_key,
+                made_by: Some(device.clone()),
                 next_index: 0,
                 keyed: BTreeSet::new(),
                 holders: BTreeMap::from([(device.clone(), 0)]),
@@ -3372,6 +3375,7 @@ impl FakeMatrix {
         }
         forged_in.sessions.push(FakeSession {
             public_key,
+            made_by: None,
             next_index: 1,
             keyed: devices.iter().cloned().collect(),
             holders: devices.iter().map(|device| (device.clone(), 0)).collect(),
@@ -4351,6 +4355,15 @@ impl MatrixGateway for FakeMatrixClient {
         content: Value,
     ) -> Result<SentMessage> {
         self.send(room, Some(id), event_type, content).await
+    }
+
+    async fn own_room_keys(&self, room: &RoomId) -> Result<Vec<RoomKeyId>> {
+        let server = self.server.lock();
+        let me = self.me(&server)?;
+        server.require_known(room, &me.0, &me.1)?;
+        let sessions = server.room(room)?.sessions.iter();
+        let own = sessions.filter(|session| session.made_by.as_ref() == Some(&me));
+        Ok(own.map(|session| RoomKeyId::new(session.id())).collect())
     }
 
     async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {

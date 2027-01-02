@@ -390,8 +390,9 @@ impl Inner {
     /// Has the archive know what came of `attempt`. Fails when the message is
     /// to go later.
     async fn settle(&self, room: &RoomId, attempt: &Attempt, sent: Result<SentMessage>) -> Result<()> {
+        let channel = self.channel(room).await?;
         let _writing = self.writing.lock().await;
-        let mut work = Work::on(self, room, None).await?;
+        let mut work = Work::on(self, room, channel).await?;
         // When it is not there, a sync has brought it meanwhile.
         if let Some(at) = work.outs.iter().position(|out| out.message == attempt.id) {
             let failed = match sent {
@@ -484,6 +485,7 @@ impl Work<'_> {
             failed: None,
             file: role_of(&message.content),
             taken_back: None,
+            deleted: Vec::new(),
         };
         let failed = None;
         self.outs
@@ -548,7 +550,7 @@ impl Work<'_> {
             return Ok(false);
         }
         let message = archive.message(&self.id, &attempt.id).await?;
-        self.outs.remove(at);
+        let deleted_by = self.outs.remove(at).deleted_by(&sent.event_id);
         let Some(mut message) = message else {
             return Ok(true);
         };
@@ -574,7 +576,8 @@ impl Work<'_> {
                 }
             }
             None => Marks {
-                stamp: by_its_key,
+                // A notice can have said before that it is this one.
+                stamp: by_its_key.or(message.marks().stamp),
                 unplaced: true,
                 ..message.marks()
             },
@@ -593,6 +596,17 @@ impl Work<'_> {
             let has_number = was.is_some_and(|was| was.get(NUMBER).is_some());
             let is_unsure = was.is_none() || has_number && marks.stamp.is_none();
             self.want_back(&message, was, is_unsure.then_some(says))?;
+            return Ok(true);
+        }
+        // While this phone does not know the channel, it cannot tell either how
+        // much the word of the server counts there.
+        if self.channel.is_some() {
+            for user in &deleted_by {
+                message = self.was_deleted(message, user, None);
+            }
+        }
+        if message.recalled_by().is_some() {
+            self.without_files(&message.id).await?;
         }
         Ok(true)
     }

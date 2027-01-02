@@ -209,8 +209,7 @@ impl Inner {
             work.take_back(message, RecalledBy::Sender);
         } else {
             // Nobody but this phone has it, so it goes without a trace.
-            let files = self.media.let_go(&work.id, &message.id).await?;
-            files.into_iter().for_each(|file| work.change(file));
+            work.without_files(&message.id).await?;
             work.vanish(&message);
         }
         work.finish().await
@@ -501,42 +500,63 @@ impl Work<'_> {
         let Some(target) = event.content["redacts"].as_str() else {
             return Ok(());
         };
-        let operator = self.channel.as_ref().map(|channel| channel.creator.clone());
-        for message in self.named(Some(target), None).await? {
-            let by = match &event.sender {
-                by if *by == message.sender => RecalledBy::Sender,
-                by if Some(by) == operator.as_ref() => RecalledBy::Operator,
-                _ => RecalledBy::Admin,
-            };
-            let is_recalled = message.recalled_by().is_some();
-            let mut backs = self.backs.iter();
-            if let Some(at) = backs.position(|back| back.message == message.id && back.is_open()) {
-                self.is_deleted_there(at);
-            }
-            let stays = !is_recalled && self.trust_in(&message) > Trust::Server;
-            let (mut now, mut marks) = (message.clone(), message.marks());
-            if mem::take(&mut marks.unplaced) {
-                // Its own event does not come any more, and was before this
-                // one.
-                marks.sent_at = Some(message.sent_at());
-                now.timestamp = place;
-            }
-            match by {
-                RecalledBy::Operator => marks.deleted_by_operator |= stays,
-                RecalledBy::Admin if stays && self.shows_a_right(&event.sender, &message.sender) => {
-                    marks.note_deletion(&event.sender);
-                }
-                RecalledBy::Admin | RecalledBy::Sender => {}
-            }
-            // From a backup there can be one that has no room for them.
-            let _ = now.set_marks(&marks);
-            if !is_recalled && !stays || marks.is_deletion_certain() {
-                self.take_back(now, by);
-            } else if now != message {
-                self.replace(now);
-            }
+        let meant = self.named(Some(target), None).await?;
+        if meant.is_empty() {
+            // It can be an own message that got no answer yet, which then says
+            // what event it is ([`Self::confirm`]).
+            let target = EventId::new(target);
+            let outs = self.outs.iter_mut();
+            outs.for_each(|out| out.note_deletion(&target, &event.sender));
+        }
+        for message in meant {
+            self.was_deleted(message, &event.sender, Some(place));
         }
         Ok(())
+    }
+
+    /// What becomes of `message` when the server says that `user` has deleted
+    /// it ([`Self::redact`]), with an event that is at `place` if this comes
+    /// with that.
+    pub(super) fn was_deleted(
+        &mut self,
+        message: MessageRecord,
+        user: &UserId,
+        place: Option<Timestamp>,
+    ) -> MessageRecord {
+        let operator = self.channel.as_ref().map(|channel| &channel.creator);
+        let by = match user {
+            by if *by == message.sender => RecalledBy::Sender,
+            by if Some(by) == operator => RecalledBy::Operator,
+            _ => RecalledBy::Admin,
+        };
+        let is_recalled = message.recalled_by().is_some();
+        let mut backs = self.backs.iter();
+        if let Some(at) = backs.position(|back| back.message == message.id && back.is_open()) {
+            self.is_deleted_there(at);
+        }
+        let stays = !is_recalled && self.trust_in(&message) > Trust::Server;
+        let (mut now, mut marks) = (message.clone(), message.marks());
+        // Its own event does not come any more, and was before that one.
+        if mem::take(&mut marks.unplaced)
+            && let Some(place) = place
+        {
+            marks.sent_at = Some(message.sent_at());
+            now.timestamp = place;
+        }
+        match by {
+            RecalledBy::Operator => marks.deleted_by_operator |= stays,
+            RecalledBy::Admin if stays && self.shows_a_right(user, &message.sender) => marks.note_deletion(user),
+            RecalledBy::Admin | RecalledBy::Sender => {}
+        }
+        // From a backup there can be one that has no room for them.
+        let _ = now.set_marks(&marks);
+        if !is_recalled && !stays || marks.is_deletion_certain() {
+            return self.take_back(now, by);
+        }
+        if now != message {
+            self.replace(now.clone());
+        }
+        now
     }
 
     /// Whether the word of a server that `user` deleted a message of `author`
@@ -554,7 +574,7 @@ impl Work<'_> {
     /// the notice itself.
     pub(super) async fn hear_of_recall(&mut self, event: &RoomEvent, place: Timestamp) -> Result<()> {
         let is_done = match Notice::read(event) {
-            Some(notice) => self.heed(&notice, Trust::in_event(event)).await?,
+            Some(notice) => self.heed(&notice, Trust::in_event(event), place).await?,
             None => event.encryption != EventEncryption::UnableToDecrypt,
         };
         if !is_done {
@@ -580,15 +600,15 @@ impl Work<'_> {
         }
     }
 
-    /// Takes back what `notice` says, as far as that can be of who it says it
-    /// is. `false` when it would do more if somebody vouched for it.
+    /// Takes back what `notice`, at `place`, says, as far as that can be of who
+    /// it says it is. `false` when it would do more if somebody vouched for it.
     ///
     /// Whoever deletes the message of somebody else has to be allowed to: now,
     /// or when they did, which this phone can hear of much later. The server
     /// says so when it says who has deleted the message ([`Self::redact`]).
     /// Until then the message has what the notice says
     /// ([`Marks::claimed_by`]).
-    async fn heed(&mut self, notice: &Notice<'_>, trust: Trust) -> Result<bool> {
+    async fn heed(&mut self, notice: &Notice<'_>, trust: Trust, place: Timestamp) -> Result<bool> {
         let by = match notice.of == *notice.sender {
             true => RecalledBy::Sender,
             false => RecalledBy::Admin,
@@ -597,6 +617,10 @@ impl Work<'_> {
         meant.retain(|message| {
             message.recalled_by().is_none() && message.sender == notice.of && self.is_meant(message, notice)
         });
+        // Nobody but the server says what a notice without encryption says.
+        if meant.is_empty() && trust > Trust::Server {
+            meant.extend(self.recognize(notice).await?);
+        }
         if meant.is_empty() {
             return Ok(true);
         }
@@ -605,13 +629,78 @@ impl Work<'_> {
         for mut message in now {
             let mut marks = message.marks();
             marks.note_claim(notice.sender);
+            let at = self.outs.iter().position(|out| out.message == message.id);
             if may || marks.is_deletion_certain() {
+                if let Some(at) = at {
+                    // It got there without that this phone heard of it. Its own
+                    // event does not come any more, and was before this one.
+                    self.outs.remove(at);
+                    self.without_files(&message.id).await?;
+                    marks.sent_at = Some(message.sent_at());
+                    message.timestamp = place;
+                    message.event_id = notice.event.map(EventId::new);
+                    let marked = message.set_marks(&marks);
+                    debug_assert!(marked, "what has a msgtype is an object");
+                }
                 self.take_back(message, by);
             } else if message.set_marks(&marks) {
                 self.replace(message);
             }
         }
         Ok(later.is_empty())
+    }
+
+    /// The own message that `notice` is about, when this phone did not know its
+    /// stamp, and with that.
+    ///
+    /// Of a message that went out again, because no answer came to it, it does
+    /// not know which of its keys the server's copy has ([`Self::confirm`]),
+    /// and while there is no answer not even whether the server has it. The
+    /// event says both, but when somebody deletes the message at once, that
+    /// does not come any more. Nobody else has written anything with a key of
+    /// this phone and its number, so the one that has the stamp with one of
+    /// them is that message, and it got there.
+    async fn recognize(&self, notice: &Notice<'_>) -> Result<Option<MessageRecord>> {
+        let Some(named) = notice.stamp.filter(|_| notice.of == self.inner.me) else {
+            return Ok(None);
+        };
+        let mut unsure = self.named(notice.event, None).await?;
+        for out in self.outs.iter().filter(|out| out.tried.is_some()) {
+            let changed = self.changed().find(|message| message.id == out.message).cloned();
+            unsure.extend(match changed {
+                None => self.inner.archive.message(&self.id, &out.message).await?,
+                changed => changed,
+            });
+        }
+        unsure.retain(|message| {
+            let has_number = message.content.get(NUMBER).is_some();
+            has_number && self.is_own(message) && message.recalled_by().is_none() && message.marks().stamp.is_none()
+        });
+        if unsure.is_empty() {
+            return Ok(None);
+        }
+        let keys = self.inner.matrix.own_room_keys(self.room).await?;
+        let has_it = |message: &MessageRecord| {
+            let mut stamps = keys.iter().filter_map(|key| stamp(key, &message.content));
+            stamps.any(|its| its == named)
+        };
+        let Some(mut message) = unsure.into_iter().find(has_it) else {
+            return Ok(None);
+        };
+        let marked = message.set_marks(&Marks {
+            stamp: Some(named.to_owned()),
+            ..message.marks()
+        });
+        debug_assert!(marked, "what has a msgtype is an object");
+        Ok(Some(message))
+    }
+
+    /// No event shows the files of the own `message`, and the server does not
+    /// have to keep them.
+    pub(super) async fn without_files(&mut self, message: &MessageId) -> Result<()> {
+        let files = self.inner.media.let_go(&self.id, message).await?;
+        files.into_iter().for_each(|file| self.change(file));
+        Ok(())
     }
 
     /// Whether `notice` is about `message`, which has its event or its stamp.

@@ -611,6 +611,152 @@ async fn an_admin_can_delete_the_message_of_somebody_else() {
     }
 }
 
+/// The phone that wrote it can still be without the answer of the server when
+/// it hears of that, or has the answer to a second attempt, which does not say
+/// with which key the server has it. The admin can be none any more by then.
+#[tokio::test]
+async fn an_admin_can_delete_what_had_no_answer() {
+    for case in 0..16 {
+        let [encrypted, hears_first, is_opened_again, is_dismissed] = [1, 2, 4, 8].map(|bit| case & bit != 0);
+        let community = Community::with_admins(encrypted, &["carol"]).await;
+        let (mut alice, carol) = (community.member("alice").await, community.member("carol").await);
+        let one = alice.writes("one").await;
+        community.server.lose_answers_to_messages(true);
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.lose_answers_to_messages(false);
+        carol.sync().await;
+        assert_eq!(carol.shows().await, ["one"]);
+        let message = carol.messages().await.pop().unwrap();
+        carol.deletes(&message.id).await.unwrap();
+        assert_eq!(carol.sends_out().await, []);
+        if is_dismissed {
+            community.has_admins(&[]).await;
+        }
+
+        if is_opened_again {
+            alice = community.reopen(alice).await;
+            alice.has_its_rule().await;
+        }
+        if hears_first {
+            alice.sync().await;
+        }
+        assert_eq!(alice.sends_out().await, []);
+        carol.says("two").await;
+        alice.sync().await;
+        let gone = alice.shows().await;
+        let what = format!("{encrypted}, {hears_first}, {is_opened_again}, {is_dismissed}");
+        assert_eq!(gone, ["recalled by Admin", "two"], "{what}");
+        assert_eq!(alice.still_to_do().await, NOTHING);
+        assert_eq!(alice.event_of(&one).await, message.event_id.unwrap());
+        assert!(!alice.message(&one).await.marks().unplaced, "{what}");
+    }
+}
+
+/// Nobody has to keep them any more.
+#[tokio::test]
+async fn the_files_of_what_an_admin_deleted_go_as_well() {
+    for (encrypted, hears_first) in [(false, false), (false, true), (true, false), (true, true)] {
+        let community = Community::with_admins(encrypted, &["carol"]).await;
+        let (alice, carol) = (community.member("alice").await, community.member("carol").await);
+        community.server.lose_answers_to_messages(true);
+        let id = alice.sends_file("plan.pdf", 1000).await;
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.lose_answers_to_messages(false);
+        assert!(community.used(&alice).await > 0);
+        carol.sync().await;
+        let message = carol.messages().await.pop().unwrap();
+        carol.deletes(&message.id).await.unwrap();
+        assert_eq!(carol.sends_out().await, []);
+
+        if hears_first {
+            alice.sync().await;
+        }
+        assert_eq!(alice.sends_out().await, []);
+        alice.sync().await;
+        assert_eq!(alice.shows().await, ["recalled by Admin"]);
+        let chat = alice.conversation();
+        assert_eq!(alice.archive.files_of(&chat, &[id]).await.unwrap(), []);
+        for _ in 0..2 {
+            alice.media.settle_all().await.unwrap();
+        }
+        assert_eq!(alice.archive.noted_files("media").await.unwrap(), []);
+        if !hears_first {
+            // The phone could not say any more which event shows it, and the
+            // server waits a day for that.
+            community.clock.advance(DAY * 2);
+        }
+        assert_eq!(community.used(&alice).await, 0, "{encrypted}, {hears_first}");
+    }
+}
+
+/// The operator can, too. In an encrypted channel the message says so from
+/// then on.
+#[tokio::test]
+async fn an_operator_can_delete_what_had_no_answer() {
+    for (encrypted, hears_first) in [(false, false), (false, true), (true, false), (true, true)] {
+        let community = Community::new(encrypted).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        alice.writes("one").await;
+        community.server.lose_answers_to_messages(true);
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.lose_answers_to_messages(false);
+        bob.sync().await;
+        let event = bob.messages().await.pop().unwrap().event_id.unwrap();
+        community.service.redact(&community.room, &event).await.unwrap();
+
+        if hears_first {
+            alice.sync().await;
+            assert_eq!(alice.shows().await, ["one (waiting)"]);
+        }
+        assert_eq!(alice.sends_out().await, []);
+        alice.sync().await;
+        let expected = if encrypted {
+            "one, deleted"
+        } else {
+            "recalled by Operator"
+        };
+        assert_eq!(alice.shows().await, [expected], "{hears_first}");
+        assert_eq!(alice.still_to_do().await, NOTHING);
+    }
+}
+
+/// What only the server says of an own message counts as little before the
+/// answer as after that, and so does what somebody says who may not delete it.
+#[tokio::test]
+async fn nobody_else_takes_back_what_had_no_answer() {
+    for hears_first in [false, true] {
+        let community = Community::with_admins(true, &["carol"]).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        let one = alice.writes("one").await;
+        community.server.lose_answers_to_messages(true);
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.lose_answers_to_messages(false);
+        bob.sync().await;
+        let message = bob.messages().await.pop().unwrap();
+        let (stamp, event) = (message.marks().stamp, message.event_id.unwrap());
+        let deletion = json!({ "redacts": event });
+        let deletion = community.event("deletion", "carol", "m.room.redaction", deletion);
+        let claim = json!({ "event_id": event, "stamp": stamp, "sender": alice.me });
+        bob.sends_notice(claim).await;
+
+        if !hears_first {
+            assert_eq!(alice.sends_out().await, []);
+        }
+        // The server keeps the message itself back.
+        let mut items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+        items.retain(|item| !matches!(item, SyncItem::Timeline(news) if news.event_id == event));
+        alice.hear_of(&[&deletion]).await;
+        alice.hear(&items).await;
+        let now = if hears_first { "one (waiting)" } else { "one" };
+        assert_eq!(alice.shows().await, [now]);
+        assert_eq!(alice.sends_out().await, []);
+        assert_eq!(alice.shows().await, ["one"]);
+        assert_eq!(alice.event_of(&one).await, event);
+        // By now it knows with which key the server has it.
+        assert_eq!(alice.message(&one).await.marks().stamp, stamp);
+    }
+}
+
 /// Everybody can send a notice. It counts for messages of its sender, and for
 /// all when the sender may delete them and says whose it is.
 #[tokio::test]
