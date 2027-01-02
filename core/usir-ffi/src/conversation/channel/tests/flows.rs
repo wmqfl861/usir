@@ -312,7 +312,6 @@ async fn a_message_is_as_far_as_the_page_has_heard() {
     two.meanwhile(to_her.shows(&one, is(failed.clone()))).await;
 
     let messages = two.hers.now().await.unwrap();
-    two.world.matrix.refuse_messages(None);
     two.world.matrix.hold_answers_to_messages(true);
     two.hers.send_now(one.clone()).await.unwrap();
     to_her.shows(&one, is(SendState::Sending)).await;
