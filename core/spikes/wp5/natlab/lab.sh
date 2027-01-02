@@ -33,8 +33,9 @@
 # results/<case>.jsonl, one line per trial; RUN_ID tags them.
 #
 # The cases of `chats`, both phones behind a cone NAT each and writing twice a
-# second for SECONDS (default 60); what happens, happens to the networks of
-# phone a after 15 seconds:
+# second for SECONDS_LONG (default 60); what happens, happens to the networks
+# of phone a after 15 seconds. They ask the server for news every SERVER_MS
+# (default 200), which the signaling between them waits for too:
 #   steady      nothing
 #   loss-N      N percent of the packets are lost on both access links, from the
 #               beginning on
@@ -52,6 +53,7 @@ BIN=${NATLAB_BIN:-$HERE/../../../target/release/spike-wp5-natlab}
 DELAY_MS=${DELAY_MS:-25}
 NAT_FIREWALL=${NAT_FIREWALL:-1}
 RESULTS=${RESULTS:-$HERE/results}
+export SERVER_MS=${SERVER_MS:-200}
 WORK=$(mktemp -d)
 CASES="public-public cone-cone fullcone-symmetric cone-symmetric symmetric-symmetric public-symmetric samelan udpblocked-cone cgnat-cone cgnat-symmetric"
 
@@ -313,7 +315,7 @@ mobile() {
 # plan <case> <ice of a> <ice of b>: what `natlab chats` does, as JSON.
 plan() {
   python3 - "$1" "$2" "$3" "$WORK" "${SECONDS_LONG:-60}" <<'EOF'
-import json, sys
+import json, os, sys
 case, ice_a, ice_b, work, seconds = sys.argv[1:6]
 name, _, number = case.partition("-")
 inside = lambda namespace, command: f"ip netns exec {namespace} {command}"
@@ -344,7 +346,8 @@ print(json.dumps({
         {"namespace": "lab-phone-a", "ice": json.loads(ice_a)},
         {"namespace": "lab-phone-b", "ice": json.loads(ice_b)},
     ],
-    "seconds": int(seconds), "every_ms": 500, "server_ms": 200, "steps": steps,
+    "seconds": int(seconds), "every_ms": 500,
+    "server_ms": int(os.environ["SERVER_MS"]), "steps": steps,
 }))
 EOF
 }

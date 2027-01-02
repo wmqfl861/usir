@@ -38,14 +38,24 @@ impl Authenticator for OneUser {
     }
 }
 
+/// From whom a relay takes something for the phone that it works for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    All,
+    /// What comes straight from a phone would tell the other one its address,
+    /// and there is nothing between them here. A real server refuses the
+    /// private addresses of phones.
+    FromRelays,
+}
+
 /// What came to the address of an allocation, and from where.
 type FromPeer = (AllocationId, SocketAddr, Vec<u8>);
 
 /// Starts one; it runs as long as the runtime of the test.
-pub async fn start() -> IceServer {
+pub async fn start(takes: Takes) -> IceServer {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = socket.local_addr().unwrap();
-    tokio::spawn(serve(socket, address));
+    tokio::spawn(serve(socket, address, takes));
     IceServer {
         urls: vec![format!("turn:{address}?transport=udp")],
         username: USER.to_owned(),
@@ -58,7 +68,7 @@ fn now() -> Instant {
     Instant::now()
 }
 
-async fn serve(socket: UdpSocket, local_addr: SocketAddr) {
+async fn serve(socket: UdpSocket, local_addr: SocketAddr, takes: Takes) {
     let config = ServerConfig {
         realm: REALM.to_owned(),
         ..ServerConfig::default()
@@ -81,10 +91,8 @@ async fn serve(socket: UdpSocket, local_addr: SocketAddr) {
                 let _ = server.handle_datagram(now(), transport, &packet[..len]);
             }
             Some((allocation, peer, data)) = arrivals.recv() => {
-                // What comes straight from a phone would tell the other one
-                // its address, and there is nothing between them here. A real
-                // server refuses the private addresses of phones.
-                if relays.values().any(|relay| relay.local_addr().is_ok_and(|own| own == peer)) {
+                let is_relay = |relay: &Arc<UdpSocket>| relay.local_addr().is_ok_and(|own| own == peer);
+                if takes == Takes::All || relays.values().any(is_relay) {
                     let _ = server.handle_peer_data(now(), allocation, peer, &data);
                 }
             }

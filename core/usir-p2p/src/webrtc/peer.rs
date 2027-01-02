@@ -244,10 +244,11 @@ impl Peer {
     }
 
     /// Adds a candidate of the peer, already checked with
-    /// [`remote_candidate_allowed`]. Returns whether ICE took it.
+    /// [`remote_candidate_allowed`], with the rank that it has for this side.
+    /// Returns whether ICE took it.
     pub(super) async fn add_remote_candidate(&self, line: &str) -> bool {
         let init = RTCIceCandidateInit {
-            candidate: line.to_owned(),
+            candidate: ranked(line),
             sdp_mid: Some("0".to_owned()),
             sdp_mline_index: Some(0),
             ..Default::default()
@@ -443,6 +444,32 @@ pub(super) fn hiding_related_address(line: &str) -> String {
             "rport" => fields[i] = "9",
             _ => {}
         }
+    }
+    fields.join(" ")
+}
+
+/// A candidate line of the peer with the priority that its type has for this
+/// side, whatever the peer says.
+///
+/// The first check from a relay of the peer can be here before the signal
+/// that names the relay. ICE takes that for a peer reflexive address then,
+/// and RFC 8445 puts those before the server reflexive ones: the channel
+/// would go through the relay though the phones reach each other. So an
+/// address that the peer knows from a server comes before one that nobody
+/// has named yet. Only the side that offered selects a path, and the other
+/// one follows, so the two need not agree on this.
+pub(super) fn ranked(line: &str) -> String {
+    let mut fields: Vec<&str> = line.split_ascii_whitespace().collect();
+    let preference: u32 = match fields.get(7) {
+        Some(&"host") => 126,
+        Some(&"srflx") => 120,
+        Some(&"prflx") => 110,
+        _ => 0,
+    };
+    let given = fields.get(3).and_then(|priority| priority.parse::<u32>().ok());
+    let priority = given.map(|given| (preference << 24 | given & 0x00FF_FFFF).to_string());
+    if let Some(priority) = &priority {
+        fields[3] = priority;
     }
     fields.join(" ")
 }
