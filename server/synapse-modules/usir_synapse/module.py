@@ -46,6 +46,7 @@ from usir_synapse.common.reconnect import Reconnect
 from usir_synapse.common.remote_files import RemoteFiles
 from usir_synapse.common.service import HttpSender, set_up_service_account
 from usir_synapse.common.state import StateStore
+from usir_synapse.common.unstored import Unstored
 from usir_synapse.common.visits import forget_visits
 from usir_synapse.common.wakeups import Wakeups
 from usir_synapse.common.withdrawals import Withdrawals
@@ -78,6 +79,8 @@ class UsirModule:
         self._wakeups.install()
         self._reconnect = Reconnect(self.ctx)
         self._reconnect.install()
+        self._unstored = Unstored(self.ctx, self._reconnect.database_failed)
+        self._unstored.install()
         self._withdrawals = Withdrawals(self.ctx)
         self._withdrawals.install()
         self._older_messages = OlderMessages(self.ctx)

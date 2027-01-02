@@ -192,8 +192,9 @@ enum ChatAlert {
   /// The peer is changing its identity key, and what its server shows does
   /// not fit together yet, which usually takes seconds. The app says that
   /// the peer is updating. Nothing is sent, and there is nothing to
-  /// confirm: this phone checks again after a minute, and only what still
-  /// does not fit then is [`Self::IdentityRefused`].
+  /// confirm: this phone looks again after some seconds, and a few times
+  /// more. Only what still does not fit after a minute is
+  /// [`Self::IdentityRefused`].
   identityUpdating,
 
   /// The peer's identity fails its check, for example because someone
@@ -465,7 +466,11 @@ class ChatSummary {
   final bool blocked;
 
   /// What the user should know about the safety of the chat, in the order
-  /// of [`ChatAlert`]; empty when nothing is wrong.
+  /// of [`ChatAlert`]; empty when nothing is wrong. Once the peer has
+  /// declined or left ([`Self::state`]) there is no
+  /// [`ChatAlert::IdentityUpdating`] and no [`ChatAlert::IdentityRefused`]:
+  /// nothing goes to them, and an account that was deleted can prove
+  /// nothing any more.
   final List<ChatAlert> alerts;
 
   const ChatSummary({

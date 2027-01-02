@@ -206,17 +206,6 @@ async fn a_pull_without_an_answer_brings_nothing_back() {
     dir.finish().await;
 }
 
-/// How many of the directory's queries wait for another one.
-async fn waiting(dir: &TestDirectory) -> i64 {
-    sqlx::query_scalar(
-        "SELECT count(*) FROM pg_stat_activity \
-         WHERE datname = current_database() AND wait_event_type = 'Lock'",
-    )
-    .fetch_one(dir.store.pool())
-    .await
-    .expect("activity")
-}
-
 #[tokio::test]
 async fn a_new_keyword_counts_for_what_comes_in_at_the_same_time() {
     let hs1 = FakeHomeserver::start(HS1).await;

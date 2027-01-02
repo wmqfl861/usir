@@ -19,3 +19,6 @@ errors:
   - code: USIR_DIRECTORY_ASSERTION_INVALID
     http: 401
     doc: 治理后台的身份断言签名不对或已过期
+  - code: USIR_DIRECTORY_CHANGED
+    http: 409
+    doc: 运营者看到的那一条（社群、举报，或者整份的名单）已经变了，什么也没有改；重新读过，看了现在的样子再决定

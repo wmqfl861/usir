@@ -54,8 +54,8 @@
 //!   and so does one that the user met or confirmed before the first chat.
 //! - A peer that changes its identity key has a declaration that does not fit
 //!   its new master key for some seconds. The chat says that the peer is
-//!   updating and sends nothing; only what still does not fit a minute later
-//!   is a warning.
+//!   updating and sends nothing, and this phone looks again a few times; only
+//!   what still does not fit a minute later is a warning.
 //! - An account that the user blocked gets no answer and its requests do not
 //!   show. Nothing it writes shows, and it gets no receipt. A block is per
 //!   account and outlives the chats. The server of this account knows whom it

@@ -1119,8 +1119,8 @@ export const COMMON_TEXT = {
   notCheckedHere: "本服务器没有核对过",
   directoryCannotCheck: "目录核对不了",
   noEvidence: "没有附证据。",
-  fromReported: "被举报人发的",
-  fromReporter: "举报人发的",
+  fromReported: "被举报的人发的",
+  fromReporter: "举报人自己发的",
   directHint: "原来是图片、语音或者文件的，举报里只有它的文件名。",
   /** The ID of the edited message follows. */
   editOf: "这是一次编辑，下面是改后的内容。改的是 ",
@@ -1159,8 +1159,6 @@ export const DIRECTORY_TEXT = {
     "拒收的服务器，目录不收它的社群，也不收它转来的举报。写 spam.example，管这台服务器的所有端口；写 *.spam.example，管它下面的所有服务器名，不管 spam.example 自己。",
   keywordHint:
     "一个词写一种样子就够了：大小写、全角半角、中间夹着的空格和标点都不影响，繁体和简体也算一样。新加的词，已经上架的社群也照着查一遍。",
-  listHint:
-    "整份替换：保存的是这一页上现在的样子。两位运营者同时修改时，后保存的为准，所以改之前先刷新。",
   add: "加入",
   delete: "删除",
   save: "保存",
@@ -1178,6 +1176,7 @@ export const DIRECTORY_TEXT = {
   badCategory: "每个分类要有不重复的键，中文名和英文名都不能是空的，最长 64 个字。",
   categoriesHint:
     "删除一个分类不会让用着它的社群下架。键一旦用过就不要改，App 和服务器按键记住分类。",
+  categoriesReload: "刷新以后，这里就是现在的分类，你刚才改的要再改一遍。",
   findLabel: "名称、服务器名或空间 ID",
   find: "查找",
   onlyFound: (text: string) => `只列出名称里有“${text}”的，还有服务器名或空间 ID 就是它的。`,
@@ -1195,6 +1194,7 @@ export const DIRECTORY_TEXT = {
     "目录不接受这台服务器签的断言：请检查模块的断言密钥和目录配置里的 [admin] 一节是否对得上。",
   notKnown: "目录里没有这个社群或这条举报，可能已经被别的运营者处理过了，请刷新。",
   badRequest: "目录不接受这个请求，请检查填写的内容。",
+  changed: "刚刚有了别的改动，所以什么也没有做。看过现在的样子，再决定。",
   failed: "目录出了点问题，请稍后再试。",
 } as const;
 

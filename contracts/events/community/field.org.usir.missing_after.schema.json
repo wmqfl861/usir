@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "field.org.usir.missing_after",
+  "description": "Extra field org.usir.missing_after in the unsigned part of an event: between this event and the next later one the user's server lacks events of the room, and it may still get them. A server that was away for long asks the others for what it missed when somebody pages back to it; the field says where that did not work because a server that is in the room could not be asked, so that the app can show that something is missing there and ask again later. Only the answer to GET /_matrix/client/v3/rooms/{roomId}/messages with dir=b has it, on any kind of event, also on state events, and on as many of them as there are gaps. The user's own server works it out for every answer, and leaves it out once the events are there. It counts only as written by that server: a field of this name that an event brought along is taken off. An answer without the field, as from a server that does not know it yet, says nothing about gaps. There is no field where every server in the room was asked and none has the events, where this server deleted them because they were too old, and where the user may read the events on neither side of the gap. When the user is not shown the event right before the gap, such as one by somebody they ignore, the field is on the next older one that they are shown. When an answer ends at the gap, the field is on the first event of the next page. Where no older event is left that could have the field, or the range asked for ends with the gap, the answer that would begin with the gap has an empty chunk, and its end is the from of the request: nothing can be had here now, but later perhaps. The server answers that in no other case: at the beginning of the room, and after all of a range was given, an empty answer has no end, as ever. Syncs do not have the field. Where events are missing in the middle of what a sync brings, or between two syncs, the timeline begins after them, with limited and with a prev_batch from which the app pages back.",
+  "x-usir": {
+    "owner": "wp2",
+    "kind": "field",
+    "on": "any event in the chunk of the answer to GET /_matrix/client/v3/rooms/{roomId}/messages with dir=b, in unsigned; written by the user's own server for that answer",
+    "field": "org.usir.missing_after",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "from",
+    "to"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "from": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "The from of the request that asks for the missing events once more, with dir=b and the to next to it: the later end of the gap. The app passes both on as they are. They stay good for as long as the app keeps them. The answer can itself have the field, where a part is still missing."
+    },
+    "to": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "The to of that request: the earlier end of the gap."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "from": "t1042-99120",
+      "to": "t1007-98011"
+    }
+  ]
+}

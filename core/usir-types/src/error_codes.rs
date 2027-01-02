@@ -87,6 +87,8 @@ pub const USIR_DEV_BAD_REQUEST: &str = "USIR_DEV_BAD_REQUEST";
 pub const USIR_DEV_INVALID_LOCALPART: &str = "USIR_DEV_INVALID_LOCALPART";
 /// directory (owner wp10), HTTP 401
 pub const USIR_DIRECTORY_ASSERTION_INVALID: &str = "USIR_DIRECTORY_ASSERTION_INVALID";
+/// directory (owner wp10), HTTP 409
+pub const USIR_DIRECTORY_CHANGED: &str = "USIR_DIRECTORY_CHANGED";
 /// directory (owner wp10), HTTP 404
 pub const USIR_DIRECTORY_NOT_LISTED: &str = "USIR_DIRECTORY_NOT_LISTED";
 /// directory (owner wp10), HTTP 403
@@ -396,6 +398,13 @@ pub const ALL: &[ErrorCodeInfo] = &[
     ErrorCodeInfo {
         code: USIR_DIRECTORY_ASSERTION_INVALID,
         http: 401,
+        params: &[],
+        retry: false,
+        via_callback: false,
+    },
+    ErrorCodeInfo {
+        code: USIR_DIRECTORY_CHANGED,
+        http: 409,
         params: &[],
         retry: false,
         via_callback: false,

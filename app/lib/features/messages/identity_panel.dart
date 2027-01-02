@@ -50,7 +50,7 @@ class IdentityPanel extends StatefulWidget {
 
   /// How long the page waits before it looks again at a contact who is
   /// changing their key.
-  static const lookAgainAfter = Duration(minutes: 1);
+  static const lookAgainAfter = Duration(seconds: 10);
 
   @override
   State<IdentityPanel> createState() => _IdentityPanelState();

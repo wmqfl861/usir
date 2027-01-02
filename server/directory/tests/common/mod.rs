@@ -821,7 +821,19 @@ pub fn by_operator() -> Operator<'static> {
     Operator {
         session_id: ADMIN_SESSION,
         now: START_MS,
+        read: None,
     }
+}
+
+/// How many of the directory's queries wait for another one.
+pub async fn waiting(dir: &TestDirectory) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity \
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .fetch_one(dir.store.pool())
+    .await
+    .expect("activity")
 }
 
 pub fn ip(s: &str) -> IpAddr {

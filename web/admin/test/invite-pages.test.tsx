@@ -147,10 +147,15 @@ describe("the invite codes page", () => {
       INVITE_STATES.used_up,
       INVITE_STATES.usable,
     ]);
-    expect(unlimited?.textContent).toContain(I.uses(2));
-    expect(unlimited?.textContent).toContain(I.createdAt(formatTime(NOW - DAY)));
-    expect(limited?.textContent).toContain(I.usesOf(1, 3));
-    expect(limited?.textContent).toContain(I.expiresAt(formatTime(NOW + DAY)));
+    const facts = (entry?: HTMLElement) => entry?.querySelector(".meta")?.textContent?.split(" · ");
+    const created = I.createdAt(formatTime(NOW - DAY));
+    expect(facts(unlimited)).toEqual([INVITE_STATES.usable, I.uses(2), created]);
+    expect(facts(limited)).toEqual([
+      INVITE_STATES.usable,
+      I.usesOf(1, 3),
+      I.expiresAt(formatTime(NOW + DAY)),
+      created,
+    ]);
     // Every code that is not revoked yet can be revoked, an expired or used up one too.
     expect(page.buttons(revoked)).toEqual([]);
     for (const entry of [unlimited, expired, usedUp, limited]) {
@@ -231,6 +236,13 @@ describe("the invite codes page", () => {
     ]);
     expect(root.querySelector("[role=alert]")).toBeNull();
     expect(usesInput()?.value).toBe("");
+
+    // The last one does not stand there as if it were the new one.
+    expect(root.querySelector(".issued")?.textContent).toContain("NEWA-2XRA-9WEH");
+    server.answer("POST", LIST, 500, { errcode: "M_UNKNOWN" });
+    page.submit(issueForm());
+    await page.shows(NOTICES.unknown);
+    expect(root.querySelector(".issued")).toBeNull();
   });
 
   it("issues a code without limits when nothing is typed", async () => {
@@ -279,6 +291,13 @@ describe("the invite codes page", () => {
 
     await page.shows(text);
     expect(server.callsTo("POST", LIST)).toEqual([]);
+
+    server.answer("POST", LIST, 200, code("NEWA", { max_uses: 1_000_000 }));
+    page.type(usesInput(), "1000000");
+    page.submit(issueForm());
+    expect(await called(server, "POST", LIST)).toEqual({ v: 1, max_uses: 1_000_000 });
+    await vi.waitFor(() => expect(codes()).toEqual(["NEWA-2XRA-9WEH"]));
+    expect(root.querySelector("[role=alert]")).toBeNull();
   });
 
   it("refuses an expiry that is not in the future", async () => {

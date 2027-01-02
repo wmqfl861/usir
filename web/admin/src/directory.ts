@@ -10,6 +10,7 @@
 // the directory (credentials "omit"), and no referrer. The assertion is renewed a minute
 // before it expires, and once more when the directory answers 401. Nothing here logs.
 
+import { USIR_DIRECTORY_CHANGED } from "../../shared/error_codes.ts";
 import { type AdminApi, ApiError, type Fetch, type Method, readJson } from "./api.ts";
 import type { Told } from "./governance.ts";
 
@@ -38,6 +39,11 @@ export class DirectoryError extends ApiError {
 }
 
 const NO_DIRECTORY = "USIR_NO_DIRECTORY";
+
+/** Whether nothing was done because it is another by now than what the operator had read. */
+export function isOutdated(error: unknown): boolean {
+  return error instanceof DirectoryError && error.errcode === USIR_DIRECTORY_CHANGED;
+}
 
 export type ListingStatus =
   "pending" | "listed" | "review" | "delisted" | "unreachable" | "removed" | "rejected_server";
@@ -83,6 +89,8 @@ export interface ListingEntry {
   status_ts: number;
   last_ok_ts?: number;
   unreachable_since_ts?: number;
+  /** What was read, for a decision about it; none from a directory of an older version. */
+  revision?: string;
 }
 
 export interface Evidence {
@@ -118,6 +126,7 @@ export interface DirectoryReport {
   received_ts: number;
   state: "open" | "resolved";
   note?: string;
+  revision?: string;
 }
 
 /** One change that an operator made in the directory. */
@@ -154,6 +163,7 @@ export interface DirectoryWaiting {
 export interface StringList {
   v: 1;
   items: string[];
+  revision?: string;
 }
 
 export interface Category {

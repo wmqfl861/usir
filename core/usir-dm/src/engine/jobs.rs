@@ -26,7 +26,7 @@ use super::incoming::Waiting;
 use super::lost::not_back_yet;
 use super::messages::Phones;
 use super::nudges::{Nudge, nudge_rule};
-use super::peers::UPDATE_TIME;
+use super::peers::LOOKS;
 use super::tasks::Run;
 use super::{Registered, Reply, StartChat};
 use crate::chat::{Registration, Standing, Watcher};
@@ -824,7 +824,7 @@ pub(super) fn in_good_standing(standing: Standing) -> Result<()> {
             codes::IDENTITY_UPDATING,
             "the peer's declaration does not name its new master key yet",
         )
-        .with_retry_after_ms(UPDATE_TIME.as_millis() as u64)),
+        .with_retry_after_ms(LOOKS[0].as_millis() as u64)),
         Standing::Refuse => Err(UsirError::new(
             ErrorKind::Forbidden,
             codes::IDENTITY_REFUSED,
