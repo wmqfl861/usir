@@ -30,6 +30,8 @@ interface Words {
   check: string;
   hash: string;
   list: Html;
+  /** For whoever a link in a chat has brought here: the app keeps it until they log in. */
+  back: string;
 }
 
 const WORDS: Readonly<Record<"zh" | "en", Words>> = {
@@ -49,13 +51,16 @@ const WORDS: Readonly<Record<"zh" | "en", Words>> = {
     needs: (android) => `要 Android ${android} 或更新的系统，更旧的手机装不上。`,
     notes: "这一版改了什么",
     steps: [
+      "在微信这样的 App 里打开这一页的，那里多半下载不了：先点右上角的 ⋯（更多），选在浏览器里打开。",
       "第一次安装时，手机会问是否允许浏览器安装应用，允许以后才能装。",
+      "手机可能再拦一次，说来源不明或者没有检测过，因为 U社 不在它自己的应用商店里。从这里下载的，照提示选继续安装。华为手机不让继续的，先打开“设置”，在“系统和更新”的“纯净模式”里关掉“增强防护”，装好以后再打开。",
       "以后有新版本，App 里会提示，核对过签名才安装，不用再到这里来。",
       "鸿蒙 NEXT 的华为手机不能安装安卓应用，用不了这个安装包。",
     ],
     check: "核对安装包",
     hash: "App 更新时自己会核对。第一次安装想核对的，算一下下载的文件的 SHA-256，要和这里一样：",
     list: html`App 用的是<a href="/${LIST_FILE}">带签名的版本清单</a>。`,
+    back: "点了别人发来的链接才到这里的，装好以后再点一次那个链接，登录以后就看得到。",
   },
   en: {
     title: "Get U社",
@@ -74,13 +79,16 @@ const WORDS: Readonly<Record<"zh" | "en", Words>> = {
     needs: (android) => `It needs Android ${android} or later; older phones cannot install it.`,
     notes: "What is new in this version",
     steps: [
+      "If this page is open inside another app, such as WeChat, the download may not start there: first tap ⋯ (More) in the corner and choose to open the page in your browser.",
       "The first time, the phone asks whether your browser may install apps; it installs U社 once you allow that.",
+      "The phone may warn you once more, that it does not know the source or has not checked the app, because U社 is not in the app store of its maker. If you downloaded the package here, choose to install it anyway. If a Huawei phone does not let you, open its settings, turn off Enhanced protection in System & updates, Pure mode, and turn it on again afterwards.",
       "U社 tells you about new versions itself, and checks their signature before it installs them. You need not come back here.",
       "Huawei phones with HarmonyOS NEXT cannot install Android apps, this package included.",
     ],
     check: "Check the package",
     hash: "U社 checks its updates itself. To check the package before you install it for the first time, compute the SHA-256 of the file. It must be the same as this:",
     list: html`U社 goes by the <a href="/${LIST_FILE}">signed list of versions</a>.`,
+    back: "If a link that somebody sent you brought you here, tap it once more when U社 is installed. You see what it is for after you have logged in.",
   },
 };
 
@@ -189,6 +197,7 @@ export function downloadContent(language: "zh" | "en", downloads: Downloads): Ht
 <p>${words.notReleased}</p>`;
   }
   return html`${title}
+<p>${words.back}</p>
 <h2 id="iphone">iPhone</h2>
 ${iphone(words, downloads)}
 <h2 id="android">Android</h2>

@@ -14,10 +14,10 @@ export const MAX_LINK_BYTES = 8192;
 const MAX_ID_CHARS = 255;
 const KEY_BYTES = 32;
 
-const WEB_KINDS: Readonly<Record<string, "user" | "community">> = {
-  "/u": "user",
-  "/c": "community",
-};
+const WEB_KINDS: ReadonlyMap<string, "user" | "community"> = new Map([
+  ["/u", "user"],
+  ["/c", "community"],
+]);
 
 /** May stand unencoded in a fragment (RFC 3986: pchar, "/" and "?"). */
 const FRAGMENT_CHAR = /^[A-Za-z0-9\-._~!$&'()*+,;=:@/?]$/;
@@ -188,7 +188,7 @@ function webKind(
   const slash = rest.indexOf("/");
   const host = slash < 0 ? rest : rest.slice(0, slash);
   const path = slash < 0 ? "" : rest.slice(slash);
-  const kind = Object.hasOwn(WEB_KINDS, path) ? WEB_KINDS[path] : undefined;
+  const kind = WEB_KINDS.get(path);
   if (asciiLower(host) !== asciiLower(domain) || kind === undefined) {
     return null;
   }

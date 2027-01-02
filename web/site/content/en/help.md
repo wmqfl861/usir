@@ -38,6 +38,12 @@ With a key identity, you can only log in with the 12 words, the key file or a ba
 
 Open “Notifications” under “Me”. If none can arrive, or they may be late, it says there why, and what to do. If nothing is wrong there, see whether the phone is set to do not disturb, and whether the chat or channel is set to “Mute”.
 
+## A link does not open U社 {#links}
+
+On a phone with U社 installed, a link that somebody sent you opens the app. If you tap it in an app such as WeChat or QQ, you see a web page first, and most of these apps let no page open another app: tap ⋯ in the top right corner and choose to open the page in your browser. If U社 still does not open, copy the whole link, open “Scan a QR code” in U社 and tap “Paste a link”.
+
+If the page says “Incomplete link”, the chat app probably took only the first part of it for a link. Go back, copy the whole link from the message and paste it in the same way.
+
 ## Something is wrong with the app {#trouble}
 
 Update to the newest version first: in the app store, if you got the app there, or, if you got it from this website, with “Check for updates” under “Me”.
