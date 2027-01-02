@@ -591,8 +591,8 @@ def test_removed_channels_go_on_both_servers_and_the_others_stay(stamp: str) -> 
 def test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking(stamp: str) -> None:
     """Two communities on hs1 that hs2 cannot hear the end of: hs2 is down while they
     are dissolved, and the only user of hs2 in the second one, which takes people by
-    invitation, had left it before. hs1 is restarted meanwhile and no longer has what it was
-    going to send, as after an hour."""
+    invitation, had left it before. hs1 is restarted meanwhile and no longer knows what it was
+    going to send."""
     owner, space_id, channels = community(stamp)
     member = HS2.login(f"away{stamp}")
     join_everything(member, space_id, channels)
@@ -620,7 +620,10 @@ def test_a_server_that_missed_the_dissolution_drops_its_copies_after_asking(stam
         dissolve(owner, space_id)
         dissolve(owner, second_id)
         wait_for("hs1 to delete the channels", lambda: held(HS1, rooms) == 0 or None, SETTLE_S)
-        compose("restart", HS1.service)
+        compose("stop", HS1.service)
+        # Else it sends the last event of each space, and that can be there before hs2 asks.
+        sql(HS1, f"DELETE FROM destination_rooms WHERE room_id IN ({spaces})")
+        compose("start", HS1.service)
         wait_healthy(HS1)
     finally:
         start(HS2)
