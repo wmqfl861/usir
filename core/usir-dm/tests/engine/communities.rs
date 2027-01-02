@@ -206,6 +206,26 @@ fn a_request_does_not_name_what_is_not_true() {
     assert_eq!(named(&bob, &chat), Some(club));
 }
 
+/// Nor does it when the request named a true one first, and another one while
+/// the phone looked.
+#[test]
+fn what_was_true_of_one_community_says_nothing_of_another() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let service = Service::new(&mut world);
+    let club = service.community(&mut world, &[&alice, &bob]);
+    let his = service.community(&mut world, &[&bob]);
+    let gate = bob.network.hold_answer(Call::CheckContact);
+    let chat = ask(&mut world, &alice, &bob, &club);
+    let again = json!({ "v": 1, "room_id": chat.room_of_direct_chat().unwrap(), "source": his });
+    world.send_to_devices(&alice.client(), &bob.user, REQUEST, again);
+    world.sync(&bob);
+    gate.open();
+    world.run();
+    world.pass(MINUTE);
+    assert_eq!(named(&bob, &chat), None);
+}
+
 #[test]
 fn a_list_that_anyone_can_read_does_not_make_this_account_a_member() {
     let mut world = World::new();

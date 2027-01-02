@@ -1250,12 +1250,7 @@ impl Core {
             return;
         }
         waiting.policy = Some(message.policy);
-        self.unsaved.insert(Kept::Request(room.clone(), sender.clone()));
-        let check = Task::CheckRequest(room, sender);
-        if self.tasks.is_running(&check) {
-            // That one is about the request as it was.
-            self.tasks.schedule(check, self.now());
-        }
+        self.unsaved.insert(Kept::Request(room, sender));
     }
 
     /// The chat that a receipt or settings are about, when they may be the

@@ -261,6 +261,21 @@ fn the_last_request_shows_after_the_clock_was_set_back() {
     }
 }
 
+/// A request does not get lost when the user sets the clock while the phone
+/// checks who sent it.
+#[test]
+fn a_request_shows_when_the_clock_was_set_back_during_its_check() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.start(&alice, start(&bob.user)).unwrap();
+    let check = bob.network.hold(Call::Devices);
+    world.sync(&bob);
+    world.set_clock(&bob, -1);
+    check.open();
+    world.run();
+    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+}
+
 /// A new identity has a minute to show who it belongs to. Then the phone
 /// warns.
 #[test]
