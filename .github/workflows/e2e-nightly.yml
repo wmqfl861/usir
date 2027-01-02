@@ -568,7 +568,7 @@ jobs:
   # its user closes after signing up. A friend on the other server writes, and the phone tells
   # of it.
   #
-  # About 35 minutes; on a runner of its own, as an emulator needs its processors.
+  # About 30 minutes; on a runner of its own, as an emulator needs its processors.
   app:
     name: the app on a real server
     runs-on: ubuntu-24.04
