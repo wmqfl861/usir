@@ -13,6 +13,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use matrix_sdk::{EVENT_CACHE_STORE_DATABASE_NAME, MEDIA_STORE_DATABASE_NAME, STATE_STORE_DATABASE_NAME};
 use rusqlite::{Connection, OpenFlags};
@@ -36,11 +37,18 @@ const OTHERS: [&str; 3] = [
 /// nothing that is not lost anyway.
 const BESIDE: [&str; 3] = ["", "-wal", "-shm"];
 
+/// Opens a database that is there, and makes none.
+const AS_IT_IS: OpenFlags = OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NO_MUTEX);
+
+/// How long whoever still has a store open may take to close it.
+const CLOSES: Duration = Duration::from_secs(5);
+
 /// Has the device whose stores are in `dir` go on, if it can: see
 /// [`usir_types::matrix::Devices::mend`].
 pub fn mend(dir: &Path) -> Result<()> {
     check(&dir.join(CRYPTO))?;
     for store in OTHERS {
+        wait_until_closed(&dir.join(store));
         for end in BESIDE {
             match fs::remove_file(dir.join(format!("{store}{end}"))) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => {
@@ -53,11 +61,23 @@ pub fn mend(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Waits until nobody has the database in `file` open any more. The SDK closes
+/// its connections in the background, once its client is gone. The last one to
+/// close removes the files beside the database by their names, and by then
+/// they may be those of the new one.
+fn wait_until_closed(file: &Path) {
+    let Ok(store) = Connection::open_with_flags(file, AS_IT_IS) else {
+        return;
+    };
+    // This lock is for a connection that is alone with the database, and
+    // SQLite waits for it. Whatever else it says is no news of a damaged one.
+    let _ = store.busy_timeout(CLOSES);
+    let _ = store.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA schema_version");
+}
+
 /// Fails unless every page of the database in `file` is in order.
 fn check(file: &Path) -> Result<()> {
-    // Not one that is made here.
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let says = Connection::open_with_flags(file, flags)
+    let says = Connection::open_with_flags(file, AS_IT_IS)
         .and_then(|store| store.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)));
     match says.map_err(|e| stores_error("check the crypto store", &e))?.as_str() {
         "ok" => Ok(()),
@@ -67,5 +87,40 @@ fn check(file: &Path) -> Result<()> {
             STORES_DAMAGED,
             "the crypto store is damaged",
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+
+    use super::*;
+
+    #[test]
+    fn a_store_goes_when_nobody_has_it_open_any_more() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let opens = |store: &str| {
+            let store = Connection::open(dir.path().join(store)).expect("open");
+            let begins = "PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS seen (id)";
+            store.execute_batch(begins).expect("write");
+            store
+        };
+        drop(opens(CRYPTO));
+        for store in OTHERS {
+            let had = opens(store);
+            let closes = AtomicBool::new(false);
+            thread::scope(|scope| {
+                let closes = &closes;
+                scope.spawn(move || {
+                    thread::sleep(Duration::from_millis(100));
+                    closes.store(true, Ordering::SeqCst);
+                    drop(had);
+                });
+                mend(dir.path()).expect("nothing is wrong with the keys");
+                assert!(closes.load(Ordering::SeqCst), "{store}");
+            });
+            assert!(!dir.path().join(store).exists());
+        }
     }
 }

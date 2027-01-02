@@ -7,7 +7,7 @@
 
 手机上 SDK 的数据库坏了，App 自己换一份新的接着用（PR #PRNUM，[ADR 0026](../adr/0026-account-on-the-phone.md) 第 13 条）。以前坏了一页，要么打开 App 就请用户重新登录，要么每次同步都失败，一直写着“正在连接”，再也收不到消息。四个数据库里有三个只装着同步带来的东西：App 删掉它们，从头同步，设备和密钥还是原来的，用户什么也不用做。只有加密库坏了，才请用户重新登录。
 
-- 把数据库的每一页各写成零一次（状态库隔一页试一页），看 App 用不用得下去：那三个试了 343 页，335 页用不下去，现在都自己换好；加密库 48 页里有 30 页，照旧要重新登录。
+- 把数据库的每一页各写成零一次（状态库隔一页试一页），看 App 用不用得下去：那三个试了 547 页，342 页用不下去，现在都自己换好，从头同步；加密库 45 页里有 24 页，照旧要重新登录。
 - 换的是 `core/usir-matrix/src/mend.rs`，什么时候换在 `core/usir-core/src/account/mending.rs` 和 `account/device.rs`。测试：真的 SDK 数据库坏了一页（`core/usir-matrix/tests/requests.rs` 的 `a_device_goes_on_without_its_damaged_stores`），整个 App 正聊着天时坏了（`core/usir-core/src/online/tests/mending.rs`），换过以后认得对方的新手机，假的和真的服务器上跑同一条（`a_mended_device_goes_on`）。
 - 还差什么写在 ADR 0026 的“剩下的缺口”。
 
