@@ -667,6 +667,7 @@ describe("refused servers and keywords", () => {
     show("directory/servers", server);
     await shows("bad.example");
     expect(root.textContent).toContain(D.serverHint);
+    expect(root.textContent).not.toContain(D.keywordHint);
     const field = () => root.querySelector("form.add textarea");
 
     for (const none of ["not a server!", "spam.example:8448"]) {
@@ -724,6 +725,7 @@ describe("refused servers and keywords", () => {
     await shows(D.empty);
 
     expect(root.textContent).not.toContain(D.serverHint);
+    expect(root.textContent).toContain(D.keywordHint);
     type(root.querySelector("form.add textarea"), "   ");
     click(button(D.add));
     await shows(D.badKeyword);

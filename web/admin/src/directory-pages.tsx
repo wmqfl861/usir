@@ -840,7 +840,7 @@ function StringListPage({
 
   return (
     <Fragment>
-      {kind === "server" && <p class="hint">{D.serverHint}</p>}
+      <p class="hint">{kind === "server" ? D.serverHint : D.keywordHint}</p>
       <p class="hint">{D.listHint}</p>
       <Failure text={failure} />
       {items === null ? (

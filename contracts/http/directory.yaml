@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.10.1
+  version: 0.10.2
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -75,8 +75,9 @@ paths:
       description: >
         A POST, so that search text never appears in a URL, which proxies and servers
         log. All given filters must match. q matches the name, description and tags:
-        text is NFKC-normalised and lowercased; Chinese, Japanese and Korean text matches
-        by adjacent character pairs (a single character matches by itself), other words
+        text is NFKC-normalised and lowercased, and traditional Chinese characters count
+        as the simplified ones; Chinese, Japanese and Korean text matches by adjacent
+        character pairs (a single character matches by itself), other words
         match as prefixes of at least 2 characters. category is a key from
         /v1/categories, tag an exact tag (normalised the same way), lang a language tag
         that also matches its subtags (zh finds zh-Hans and zh-Hant). Without q,
@@ -485,10 +486,10 @@ paths:
       operationId: adminSetKeywords
       summary: Replace the filter keywords
       description: >
-        Keywords match after NFKC normalisation and lowercasing, also with spaces and
-        punctuation removed from both sides. Listed communities that match a new keyword
-        move to the review queue at once, unless an operator approved their current
-        content.
+        Keywords match after NFKC normalisation and lowercasing, in traditional and in
+        simplified Chinese alike, also with spaces and punctuation removed from both
+        sides. Listed communities that match a new keyword move to the review queue at
+        once, unless an operator approved their current content.
       security: [{directoryAssertion: []}]
       requestBody: {$ref: '#/components/requestBodies/StringList'}
       responses:
