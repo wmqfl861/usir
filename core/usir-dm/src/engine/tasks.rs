@@ -744,11 +744,18 @@ mod tests {
             tasks.failed(&run, &error, at(0));
         }
         tasks.back_online(at(1));
-        for n in [0, 2] {
-            assert_eq!(start(&mut tasks, at(1)).task, leave(n));
-        }
+        let runs = [0, 2].map(|n| {
+            let run = start(&mut tasks, at(1));
+            assert_eq!(run.task, leave(n));
+            run
+        });
         assert_eq!(tasks.start_next(at(1)), None, "the server's wait still holds");
         assert_eq!(tasks.next_due(), Some(at(60)));
+        for run in runs {
+            tasks.failed(&run, &down(), at(1));
+            assert_eq!(tasks.next_due(), Some(at(6)), "as after a first failure");
+            tasks.cancel(&run.task);
+        }
     }
 
     #[test]

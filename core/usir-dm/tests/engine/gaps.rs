@@ -322,21 +322,18 @@ fn what_a_peer_wrote_comes_once_the_user_unblocks_it() {
             world.sync_all(&[&alice, &bob]);
         }
         world.block(&bob, &alice.user).unwrap();
-        if is_answered {
-            world.send(&alice, &chat, "Are you there?").unwrap();
-        }
+        let sent = is_answered.then(|| world.send(&alice, &chat, "Are you there?").unwrap());
         world.sync_all(&[&bob, &alice]);
         world.pass(HOUR);
         bob.network.take_calls();
         world.unblock(&bob, &alice.user).unwrap();
-        if is_answered {
+        if let Some(message) = sent {
             assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Are you there?")]));
             assert_eq!(world.unread(&bob, &chat), 1);
             assert_eq!(pages(&bob), 1);
             world.sync(&alice);
-            let [message] = world.archived(&alice, &chat).try_into().ok().expect("one message");
             let delivered = through_server(OutgoingState::Delivered);
-            assert_eq!(world.outgoing(&alice, &chat, &message.id), delivered);
+            assert_eq!(world.outgoing(&alice, &chat, &message), delivered);
         } else {
             assert_eq!((bob.state(&chat), pages(&bob)), (Some(ChatState::Incoming), 0));
             world.accept(&bob, &chat).unwrap();
