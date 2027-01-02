@@ -11,9 +11,10 @@ use std::future::ready;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use tokio::sync::watch;
+use usir_types::archive::codes::STORAGE_FULL;
 use usir_types::crypto::RecoveryOutcome;
 use usir_types::matrix::codes;
-use usir_types::{Result, UsirError};
+use usir_types::{ErrorKind, Result, UsirError};
 
 use super::{Connection, Modules, Online};
 
@@ -73,12 +74,17 @@ where
 }
 
 /// Waits until this phone has synced. Fails with `Network` when it has tried,
-/// and does not reach the server.
+/// and does not reach the server, and with [`STORAGE_FULL`] when it has no
+/// space for what comes.
 pub(super) async fn connected(mut connection: watch::Receiver<Connection>) -> Result<()> {
     let has_tried = |now: &Connection| !matches!(now, Connection::Idle | Connection::Connecting);
-    let connected = connection.wait_for(has_tried).await;
-    match connected.is_ok_and(|now| *now == Connection::Connected) {
-        true => Ok(()),
-        false => Err(UsirError::network("this phone does not reach the server")),
+    match connection.wait_for(has_tried).await.as_deref() {
+        Ok(Connection::Connected) => Ok(()),
+        Ok(Connection::StorageFull) => Err(UsirError::new(
+            ErrorKind::Conflict,
+            STORAGE_FULL,
+            "this phone has no space for a sync",
+        )),
+        _ => Err(UsirError::network("this phone does not reach the server")),
     }
 }

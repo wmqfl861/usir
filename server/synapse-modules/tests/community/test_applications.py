@@ -276,18 +276,59 @@ def test_who_applies_just_as_the_community_is_dissolved_hears_of_that() -> None:
     assert (message["event_id"], message["ts"]) == (knock.event_id, knock.origin_server_ts)
 
 
-def test_who_is_let_in_or_takes_it_back_at_once_hears_nothing() -> None:
+def test_who_applies_just_as_they_are_invited_is_invited_once_more() -> None:
+    """Their server can have stored the application last, and shows that one then."""
+    server = start_server()
+    space_id, sam = community(server), "@sam:hs1.usir.test"
+    members = server.api.room(space_id).state
+    for applicant in (RITA, sam):
+        resolve(server.api.update_room_membership(OWNER, applicant, space_id, "invite"))
+        server.api.in_vain(applicant, space_id, "knock")
+    first, his = (members[(MEMBER, applicant)] for applicant in (RITA, sam))
+    server.api.advance(AGAIN_MS - 1)
+    assert members[(MEMBER, RITA)] is first
+    server.settle()
+    again = members[(MEMBER, RITA)]
+    assert (again.sender, again.content["membership"]) == (SERVICE, "invite")
+    assert again.content[ev.CAUSE_FIELD] == {"v": 1, "event_id": first.event_id}
+    assert members[(MEMBER, sam)] is his  # this server knows
+    assert sent(server) == []
+
+
+def test_nobody_is_invited_once_more_who_has_answered_or_is_coming_in() -> None:
+    server = start_server()
+    space_id = community(server)
+    members = server.api.room(space_id).state
+    resolve(server.api.update_room_membership(OWNER, RITA, space_id, "invite"))
+    server.api.in_vain(RITA, space_id, "knock")
+    server.community.under_way.begin(space_id, RITA)
+    server.settle()
+    assert members[(MEMBER, RITA)].sender == OWNER
+    server.api.in_vain(RITA, space_id, "knock")
+    server.api.remote(RITA, RITA, space_id, "leave")
+    server.settle()
+    assert members[(MEMBER, RITA)].sender == RITA
+    assert sent(server) == []
+
+
+def test_who_gets_an_answer_at_once_gets_it_once() -> None:
+    server = start_server()
+    space_id = community(server)
+    server.api.remote(RITA, RITA, space_id, "knock")
+    kick(server, OWNER, RITA, space_id)
+    assert [message["outcome"] for _, message in sent(server)] == ["refused"]
+    server.api.remote(RITA, RITA, space_id, "knock")
+    resolve(server.api.update_room_membership(OWNER, RITA, space_id, "invite"))
+    server.settle()
+    assert server.api.room(space_id).state[(MEMBER, RITA)].sender == OWNER
+    assert len(sent(server)) == 1
+
+
+def test_who_takes_the_application_back_at_once_hears_nothing() -> None:
     server = start_server()
     space_id = community(server)
     server.api.remote(RITA, RITA, space_id, "knock")
     server.api.remote(RITA, RITA, space_id, "leave")
-    server.settle()
-    server.api.remote(RITA, RITA, space_id, "knock")
-    resolve(server.api.update_room_membership(OWNER, RITA, space_id, "invite"))
-    server.api.in_vain(RITA, space_id, "knock")  # and is invited just then
-    server.settle()
-    server.api.remote(RITA, RITA, space_id, "join")
-    server.api.in_vain(RITA, space_id, "knock")
     server.settle()
     assert sent(server) == []
 

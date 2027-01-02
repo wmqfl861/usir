@@ -97,7 +97,7 @@ use crate::senders::{Timeline, stored_identity};
 use crate::store_version;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 use crate::syncs::{Stand, Syncs};
-use crate::taking_in::{self, NotOpened};
+use crate::taking_in::{self, NotOpened, Space, space_left};
 use crate::verification::{self, SecretRequests, Verifier};
 use crate::{media, push_rules, pushers, uia};
 
@@ -160,6 +160,12 @@ pub struct MatrixConfig {
     /// the one after a sync that failed, bring no more than
     /// [`FEW_EVENTS`].
     pub timeline_limit: u16,
+    /// Says how many bytes are left on the disk with a directory, if that can
+    /// be known: what the system says, unless a test has something else to
+    /// say. With too few a sync fails with
+    /// [`STORAGE_FULL`](usir_types::archive::codes::STORAGE_FULL), and asks
+    /// the server nothing.
+    pub space_left: fn(&Path) -> Option<u64>,
 }
 
 /// How many events of a room come with a sync that has to be short.
@@ -176,6 +182,7 @@ impl MatrixConfig {
             device_display_name: None,
             clock: None,
             timeline_limit: 50,
+            space_left,
         }
     }
 
@@ -246,6 +253,9 @@ pub struct MatrixClient {
     lists: Lists,
     /// See [`MatrixConfig::timeline_limit`].
     timeline_limit: u16,
+    /// See [`MatrixConfig::space_left`], and for which directory.
+    space_left: fn(&Path) -> Option<u64>,
+    store_dir: PathBuf,
     /// Whether a key rotation pauses this device.
     pause: Arc<RotationPause>,
     /// The identities of the account whose private keys it has held.
@@ -263,6 +273,7 @@ pub struct MatrixClient {
 /// What a sync has to know of those before it. Whoever syncs holds it.
 #[derive(Default)]
 struct LastSync {
+    space: Space,
     /// When the server's list of the account's rooms was asked for.
     room_list: RoomListCheck,
     /// Whether there was one since the start.
@@ -381,6 +392,8 @@ impl MatrixClient {
             outsiders: Mutex::default(),
             lists,
             timeline_limit: config.timeline_limit,
+            space_left: config.space_left,
+            store_dir: config.store_dir,
             pause: stores.pause,
             held,
             verifier: Arc::new(verifier),
@@ -656,6 +669,56 @@ impl MatrixClient {
         let response = self.client.send(joined_rooms::v3::Request::new()).await.ok()?;
         let listed: BTreeSet<OwnedRoomId> = response.joined_rooms.into_iter().collect();
         Some(here.difference(&listed).cloned().collect())
+    }
+
+    /// Asks for a sync after the `last` one and gives what it brings.
+    async fn sync_after(
+        &self,
+        last: &mut LastSync,
+        own_user: &OwnedUserId,
+        attempt: Attempt<'_>,
+        timeout: Duration,
+    ) -> Result<Vec<SyncItem>> {
+        let LastSync {
+            space: _,
+            room_list,
+            has_begun,
+            has_failed,
+            not_opened,
+            kept,
+            untold,
+        } = last;
+        let answer = match kept {
+            Some(answer) => answer,
+            None => {
+                let limit = self.timeline_limit;
+                let limit = if *has_failed { limit.min(FEW_EVENTS) } else { limit };
+                let compares = room_list.is_due(self.now());
+                let answer = self.ask(attempt, timeout, compares, limit, not_opened).await;
+                // One that was given up says nothing about the network.
+                if answer.as_ref().err().is_none_or(|e| e.code != codes::CANCELLED) {
+                    *has_failed = answer.is_err();
+                }
+                kept.insert(answer?)
+            }
+        };
+        let News { items, alerts, stand } = self.news(own_user, answer, !*has_begun, untold).await?;
+        self.syncs.give(&self.crypto_store, stand, &items).await?;
+        self.verifier.advance(&answer.response.to_device).await;
+        self.alerted().extend(alerts);
+        room_list.synced(self.now(), answer.unlisted.is_some());
+        (*has_begun, *kept) = (true, None);
+        *untold = Untold::default();
+        for item in &items {
+            if let SyncItem::State(event) = item
+                && event.event_type == "m.room.create"
+            {
+                self.lists.come_anew(event.room_id.as_str());
+            }
+        }
+        self.lists.catch_up(&self.client);
+        self.repeat(&items);
+        Ok(items)
     }
 
     /// Asks the server for what has come, and has the SDK take in its part of
@@ -1645,45 +1708,12 @@ impl MatrixGateway for MatrixClient {
         let own_user = self.own_user()?;
         let attempt = self.waiting.begin();
         let mut last = self.last_sync.lock().await;
-        let LastSync {
-            room_list,
-            has_begun,
-            has_failed,
-            not_opened,
-            kept,
-            untold,
-        } = &mut *last;
-        let answer = match kept {
-            Some(answer) => answer,
-            None => {
-                let limit = self.timeline_limit;
-                let limit = if *has_failed { limit.min(FEW_EVENTS) } else { limit };
-                let compares = room_list.is_due(self.now());
-                let answer = self.ask(attempt, timeout, compares, limit, not_opened).await;
-                // One that was given up says nothing about the network.
-                if answer.as_ref().err().is_none_or(|e| e.code != codes::CANCELLED) {
-                    *has_failed = answer.is_err();
-                }
-                kept.insert(answer?)
-            }
-        };
-        let News { items, alerts, stand } = self.news(&own_user, answer, !*has_begun, untold).await?;
-        self.syncs.give(&self.crypto_store, stand, &items).await?;
-        self.verifier.advance(&answer.response.to_device).await;
-        self.alerted().extend(alerts);
-        room_list.synced(self.now(), answer.unlisted.is_some());
-        (*has_begun, *kept) = (true, None);
-        *untold = Untold::default();
-        for item in &items {
-            if let SyncItem::State(event) = item
-                && event.event_type == "m.room.create"
-            {
-                self.lists.come_anew(event.room_id.as_str());
-            }
-        }
-        self.lists.catch_up(&self.client);
-        self.repeat(&items);
-        Ok(items)
+        let now = || self.clock.as_ref().map_or(Duration::ZERO, |clock| clock.uptime());
+        let left = || (self.space_left)(&self.store_dir);
+        last.space.suffices(left(), now())?;
+        let synced = self.sync_after(&mut last, &own_user, attempt, timeout).await;
+        last.space.synced(synced.as_ref().err(), left(), now());
+        synced
     }
 
     fn interrupt_sync(&self) {

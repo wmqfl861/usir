@@ -554,6 +554,9 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountWrongDate => '连不上你的服务器，请看看手机的日期对不对';
 
   @override
+  String get accountStorageFull => '手机的存储空间不够了，收不到新消息';
+
+  @override
   String get accountConnecting => '正在连接服务器';
 
   @override

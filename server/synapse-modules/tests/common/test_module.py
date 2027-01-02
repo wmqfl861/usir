@@ -125,6 +125,12 @@ def test_client_address_config() -> None:
     assert policy.trusted_proxies == (ip_network("::1/128"),)
 
 
+def test_the_back_end_may_be_served_from_the_configured_origins() -> None:
+    api = FakeModuleApi()
+    load(api, {"admin_origins": ["https://Admin.usir.test:443/"]})
+    assert "https://admin.usir.test" in router_for(api).admin_origins  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
     "raw",
     [

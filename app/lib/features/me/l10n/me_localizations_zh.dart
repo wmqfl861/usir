@@ -293,6 +293,13 @@ class MeLocalizationsZh extends MeLocalizations {
   String get meStorage => '存储空间';
 
   @override
+  String get meStorageFull => '存储空间不够了';
+
+  @override
+  String get meStorageFullText =>
+      '现在收不到新消息，腾出一些地方以后自动接着收。可以在这里清理，也可以删掉手机里别的东西。';
+
+  @override
   String get meStorageHere => '这台手机上';
 
   @override

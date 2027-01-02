@@ -17,6 +17,10 @@ use super::tasks::Task;
 use crate::chat::{Change, Chat, ChatRequest, ChatState, Place, candidates, has_left, others};
 use crate::events::{PEER_RECORD, POLICY, RECALL, RECEIPT, REQUEST, is_server_blocked};
 
+/// While the server answers, a sync is over at least every half a minute.
+/// When none was for longer than this, the server was away, or the app.
+const AWAY_AFTER: Duration = Duration::from_secs(60);
+
 fn is_membership(event: &RoomEvent, membership: &str) -> bool {
     event.content["membership"] == membership
 }
@@ -209,11 +213,23 @@ impl Core {
     /// A sync is over, and what it brought has been taken in. `saved` waits
     /// until the archive has it.
     pub async fn on_synced(&mut self, saved: oneshot::Sender<()>) {
+        self.on_server();
         self.place_rooms().await;
         self.place_found().await;
         self.write_lost_records();
         self.look_for_strangers();
         self.synced.push(saved);
+    }
+
+    /// The server answered a sync. When it was away before, while this phone
+    /// had a network all along, what failed meanwhile is tried again now. Not
+    /// after every sync: what fails again and again waits longer each time.
+    fn on_server(&mut self) {
+        let uptime = self.deps.clock.uptime();
+        let before = self.heard.replace(uptime);
+        if before.is_none_or(|before| uptime.saturating_sub(before) > AWAY_AFTER) {
+            self.tasks.back_online(self.now());
+        }
     }
 
     /// A sync is over. The first one of a device brings every room that the

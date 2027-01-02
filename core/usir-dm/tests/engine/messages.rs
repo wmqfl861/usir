@@ -109,6 +109,60 @@ fn only_an_active_chat_takes_messages() {
     assert_eq!(world.messages(&alice, &chat), []);
 }
 
+/// The phone has a network all along, so nothing but the next sync says that
+/// the server is back.
+#[test]
+fn what_failed_while_the_server_was_away_goes_once_it_is_back() {
+    let busy = UsirError::new(ErrorKind::Unavailable, "M_UNKNOWN", "502");
+    for (error, opens) in [(None, false), (Some(busy), false), (None, true)] {
+        let (mut world, mut alice, _bob, chat) = talking();
+        world.sync(&alice);
+        let is_away = error.is_none();
+        for _ in 0..20 {
+            let Some(error) = &error else { break };
+            alice.network.fault(Call::SendMessage, Fault::Refused(error.clone()));
+        }
+        alice.network.set_online(!is_away);
+        let id = world.send(&alice, &chat, "Hello").unwrap();
+        if opens {
+            // The first sync of an app that opens while the server is away
+            // is late as well.
+            world.restart(&mut alice);
+            alice.network.set_online(false);
+        }
+        world.pass(HOUR);
+        alice.network.set_online(true);
+        alice.network.clear_faults();
+        world.run();
+        let state = |world: &mut World, alice: &Phone| world.outgoing(alice, &chat, &id).state;
+        assert_eq!(state(&mut world, &alice), OutgoingState::Pending);
+        world.sync(&alice);
+        assert_eq!(state(&mut world, &alice), OutgoingState::Sent, "opens: {opens}");
+    }
+}
+
+/// Otherwise a phone whose syncs go well would send a large file that does
+/// not get through again and again.
+#[test]
+fn what_fails_again_and_again_waits_longer_while_the_server_answers() {
+    let (mut world, alice, _bob, chat) = talking();
+    for _ in 0..40 {
+        alice
+            .network
+            .fault(Call::SendMessage, Fault::Refused(UsirError::network("broken off")));
+    }
+    world.sync(&alice);
+    alice.network.take_calls();
+    world.send(&alice, &chat, "Hello").unwrap();
+    for _ in 0..20 {
+        world.pass(MINUTE / 2);
+        world.sync(&alice);
+    }
+    let calls = alice.network.take_calls().into_iter();
+    let tries = calls.filter(|call| *call == Call::SendMessage).count();
+    assert_eq!(tries, 7, "after 5, 15, 35, 75, 155 and 315 seconds");
+}
+
 #[test]
 fn a_message_waits_for_the_network_and_outlives_the_app() {
     let (mut world, mut alice, bob, chat) = talking();

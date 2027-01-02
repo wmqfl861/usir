@@ -3,7 +3,8 @@
 //! The messages that a sync left out. A sync gives only the latest few
 //! events of each room, so a phone that was away for long gets the rest from
 //! the server page by page, the latest first. In the same way it gets what
-//! the two wrote before the chat came to this phone ([`super::past`]).
+//! the two wrote before the chat came to this phone ([`super::past`]), and
+//! what the peer wrote while the user blocked it.
 //!
 //! While that goes well, the peer gets no receipt through the server: it
 //! would send everything again that the receipt does not name, although the
@@ -30,6 +31,18 @@ impl Core {
         let hears = |chat: &&mut Chat| chat.registration.is_some() && !self.blocks.contains_key(&chat.peer);
         if let Some(chat) = self.chats.get_mut(id).filter(hears) {
             chat.gaps.push(gap);
+            self.unsaved.insert(Kept::Chat(id.clone()));
+        }
+    }
+
+    /// The user hears from the peer of a chat again. This phone passed over
+    /// what the peer wrote meanwhile, and the peer's phone does not know that:
+    /// for it, the server has the message and will hand it over.
+    pub fn go_over_again(&mut self, id: &ConversationId) {
+        let is_answered = |chat: &&mut Chat| chat.state != ChatState::Incoming;
+        if let Some(chat) = self.chats.get_mut(id).filter(is_answered) {
+            // All that is missing by now is in there.
+            chat.gaps = vec![TimelineGap::whole_timeline()];
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
     }
