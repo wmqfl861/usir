@@ -2192,6 +2192,32 @@ EOF
   [ ! -e "$BACKUP_CRON" ] || warn "$BACKUP_CRON 里也写着备份，这样一天会做两次。不要它了，就删掉这个文件"
 }
 
+# ---- Lines that lose packets --------------------------------------------------------
+
+SYSCTL=/etc/sysctl.d
+CONGESTION=/proc/sys/net/ipv4/tcp_congestion_control
+
+# send_at_full_speed: between two countries packets get lost, most of all in the evening. The
+# kernel's usual way of sending takes each one for a sign that the line is full, and a picture
+# needs a minute. BBR goes by how fast things arrive. All that this machine sends goes that
+# way then, so an operator who has chosen another one keeps it. No server fails because of this.
+send_at_full_speed() {
+  local name='net[./]ipv4[./]tcp_congestion_control' own=$SYSCTL/60-usir.conf
+  [ "$(cat "$CONGESTION" 2>/dev/null)" = cubic ] || return 0
+  if { grep -hsE "^[[:space:]]*$name[[:space:]]*=" "${SYSCTL%.d}.conf" "$SYSCTL"/*.conf || true; } | grep -qv bbr; then
+    return 0
+  fi
+  # A kernel without BBR, or a machine that may not choose, goes on as it was.
+  { echo bbr >"$CONGESTION"; } 2>/dev/null || return 0
+  mkdir -p "$SYSCTL"
+  cat >"$own" <<EOF
+# Written by U社 install.sh, so that pictures and files get through lines that lose packets.
+# For the kernel's usual way of sending write cubic instead of bbr, and restart the machine.
+net.ipv4.tcp_congestion_control = bbr
+EOF
+  say "这台机器发数据改用 BBR，线路丢包时也快（$own）"
+}
+
 # ---- Image, start, checks ---------------------------------------------------------
 
 source_revision() {
@@ -2689,6 +2715,7 @@ main() {
   publish_site
   renew_identity
   pull_images
+  send_at_full_speed
   start
   schedule_backup
   remove_old_images
