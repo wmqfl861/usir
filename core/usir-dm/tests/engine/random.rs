@@ -97,7 +97,7 @@ use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_testkit::transport::{FakeP2pConfig, FakeRoute};
-use usir_types::archive::{ArchiveRow, Doubt, ImportSource, MessageRecord, TimelineNote};
+use usir_types::archive::{ArchiveRow, ImportSource, MessageRecord, TimelineNote};
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::{EventEncryption, KeyRule, MatrixGateway, Membership, RoomEvent, SyncItem};
 use usir_types::signaling::{SignalBody, SignalingConfig};
@@ -2149,9 +2149,12 @@ impl Run {
             let is_new = |message: &MessageRecord| !read.contains(&message.id) && !self.notes.contains(&message.id);
             let new = messages.iter().filter(|message| counts(message) && is_new(message));
             let new: Vec<_> = new.collect();
-            let read_to = self.read_to[i].get(&chat.id);
+            // The user wrote the note of the request, or saw it before they
+            // answered.
+            let note = messages.iter().filter(|message| self.notes.contains(&message.id));
+            let read_to = self.read_to[i].get(&chat.id).cloned().max(note.map(place_of).max());
             let is_passed = |message: &&&MessageRecord| {
-                self.before_import[i].contains(&message.id) && read_to >= Some(&place_of(message))
+                self.before_import[i].contains(&message.id) && read_to >= Some(place_of(message))
             };
             let least = new.iter().filter(|message| !is_passed(message)).count();
             let (unread, most) = (self.world.unread(phone, &chat.id) as usize, new.len());
@@ -2260,9 +2263,9 @@ impl Run {
     }
 
     /// A chat that began says so before everything but the note of the
-    /// request, and one that is over says so behind everything. Before a new
-    /// phone knows the note, its server can make up anything, which shows with
-    /// doubt.
+    /// request, and one that is over says so behind everything. A new phone
+    /// that does not know the note yet puts a message where the clock of its
+    /// writer has it, and leaves it there when a backup brings the note.
     fn check_lines(&mut self, i: usize, chat: &ChatView) {
         let timeline = self.world.timeline(&self.phones[i], &chat.id);
         let places = |note: TimelineNote| -> Vec<usize> {
@@ -2282,11 +2285,9 @@ impl Run {
             _ => timeline.is_empty(),
         };
         let mut before = timeline.iter().take(started.first().copied().unwrap_or_default());
-        let is_made_up = |record: &MessageRecord| {
-            record.marks().doubt == Some(Doubt::HandedOver) && self.forged.contains_key(&body_of(record))
-        };
+        let came_first = |record: &MessageRecord| self.before_import[i].contains(&record.id);
         assert!(
-            fits && before.all(|record| self.notes.contains(&record.id) || is_made_up(record)),
+            fits && before.all(|record| self.notes.contains(&record.id) || came_first(record)),
             "{} shows of {chat:?}: {timeline:?}",
             self.phones[i].user
         );

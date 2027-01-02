@@ -120,5 +120,9 @@ async fn one_community_can_be_read_by_itself() {
         assert_eq!(kept.channel_name(&elsewhere), None);
         let there = KeptCommunity::read(&*bob.archive, &elsewhere).await.unwrap();
         assert!(there.is_none());
+
+        // The archive has this community's record, and not another's.
+        assert!(KeptCommunity::is_there(&*bob.archive, &c.space).await.unwrap());
+        assert!(!KeptCommunity::is_there(&*bob.archive, &elsewhere).await.unwrap());
     }
 }

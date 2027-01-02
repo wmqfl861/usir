@@ -274,7 +274,8 @@ def test_a_report_stays_whole_while_it_can_be_picked_up(net: Any) -> None:
     resolve(hs1.module.ctx.tunables.update({REPORT_RETENTION_DAYS: 0}))
     hs1.api.clock.advance(7 * DAY_MS)  # until the lower number counts
     network.down.add(THERE)
-    ids = [submit(hs1, report_body(dm(), room(DM_CAROL, "$carol"))) for _ in range(2)]
+    about = dm(), room(DM_CAROL, "$carol")
+    ids = [submit(hs1, report_body(*about, comment=str(n))) for n in range(2)]
     network.settle()
 
     def forget(report_id: str) -> Any:
@@ -1332,8 +1333,8 @@ def test_a_made_up_name_makes_this_server_ask_once(net: Any) -> None:
 def test_a_slow_recipient_holds_up_its_own_reports_only(net: Any) -> None:
     hs1, _, _, directory = net
     federation = slow(hs1)
-    for _ in range(3):
-        submit(hs1, report_body(community(), room(OPEN, "$spam")))
+    for n in range(3):
+        submit(hs1, report_body(community(), room(OPEN, "$spam"), comment=str(n)))
     start(hs1)
     # hs2 has not answered yet: the directory knows of all three, hs2 is asked once.
     assert len(directory.announced) == 3
@@ -1363,8 +1364,8 @@ def test_what_is_due_again_reaches_each_recipient_at_once(net: Any) -> None:
 def test_a_recipient_without_an_answer_is_asked_for_the_others_too(net: Any) -> None:
     hs1, _, _, _ = net
     federation = slow(hs1)
-    for _ in range(2):
-        submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    for n in range(2):
+        submit(hs1, report_body(dm(), room(DM_CAROL, "$carol"), comment=str(n)))
     start(hs1)
     federation.answer(THERE, ANNOUNCE_PATH)
     federation.answer(THERE, ANNOUNCE_PATH)

@@ -2,14 +2,18 @@
 """What takes another server, on two real ones (``two_synapses``): one of them goes back to a
 backup, and the other one knows more than it does (``common.lost_rooms``, ``common.beginnings``,
 ``community.recovery``). A third one knows no more than the first. And two that come into a
-community at the same moment (``community.introductions``)."""
+community at the same moment, or are taken out of it again at once
+(``community.introductions``, ``community.removals``)."""
 
 from __future__ import annotations
 
+import sqlite3
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from two_synapses import HS1, HS2, HS3, servers
@@ -131,6 +135,8 @@ def restored(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespa
         for room_id in (other_space, other_channels["general"]):
             comes_in(cat, room_id)
         yield SimpleNamespace(
+            here=here,
+            there=there,
             ann=ann,
             bob=bob,
             cat=cat,
@@ -200,3 +206,84 @@ def has_come_in(user: User, room_id: str, other: User) -> bool | None:
     """Whether a user's server knows somebody else in the room."""
     member = user.state(room_id).get((MEMBER, other.user_id))
     return (member is not None and member["content"]["membership"] == "join") or None
+
+
+def test_who_is_removed_as_soon_as_they_come_in_gets_to_know_it(
+    restored: SimpleNamespace,
+) -> None:
+    """When their server is sent the removal it does not know the room yet."""
+    ann, bob = restored.ann, restored.bob
+    space_id, _ = create(ann)
+    with ThreadPoolExecutor(1) as pool:
+        path = f"{V3}/join/{q(space_id)}?server_name={HS1}"
+        joined = pool.submit(bob.call, "POST", path, {})
+        removes(ann, space_id, bob)
+        assert joined.result()[0] == 200
+    knows_it = partial(is_out, bob, space_id)
+    wait_for("the removal to arrive", knows_it, timeout_s=40)
+    # This is answered once their server has all of the room.
+    assert bob.call("GET", f"{V3}/rooms/{q(space_id)}/members")[0] == 200
+
+
+def test_their_server_may_ask_what_the_room_was_like_before_the_join_and_no_more(
+    restored: SimpleNamespace,
+) -> None:
+    """It may not have got to that while they were in there."""
+    ann, bob = restored.ann, restored.bob
+    space_id, _ = create(ann)
+    comes_in(bob, space_id)
+    removes(ann, space_id, bob)
+    wait_for("the removal to arrive", partial(is_out, bob, space_id), timeout_s=40)
+    status, answer = ann.put_state(space_id, "m.room.topic", "", {"topic": "新的"})
+    assert status == 200, answer
+    later, state = answer["event_id"], ann.state(space_id)
+    removal, member = (state[MEMBER, user.user_id]["event_id"] for user in (bob, ann))
+    before = what_the_join_follows(restored, space_id)
+    api, room = "/_matrix/federation/v1", q(space_id)
+
+    def asks(path: str) -> tuple[int, Any]:
+        status, answer = restored.there.ask(restored.here, f"{api}/{path}")
+        return status, answer
+
+    status, answer = asks(f"state_ids/{room}?event_id={q(before)}")
+    assert status == 200, answer
+    assert member in answer["pdu_ids"]
+    assert not {removal, later} & {*answer["pdu_ids"], *answer["auth_chain_ids"]}
+    assert asks(f"state/{room}?event_id={q(before)}")[0] == 200
+    assert asks(f"event/{q(member)}")[0] == 200
+    assert asks(f"event_auth/{room}/{q(removal)}")[0] == 200
+    for path in (
+        f"event/{q(later)}",
+        f"event_auth/{room}/{q(later)}",
+        f"state_ids/{room}?event_id={q(later)}",
+        f"state_ids/{room}?event_id={q(removal)}",
+        f"state/{room}?event_id={q(removal)}",
+        f"backfill/{room}?v={q(before)}&limit=10",
+        f"timestamp_to_event/{room}?ts={int(time.time() * 1000)}&dir=b",
+    ):
+        assert asks(path)[0] == 403, path
+
+
+def what_the_join_follows(restored: SimpleNamespace, room_id: str) -> str:
+    """The event before bob's join, according to ann's server."""
+    with sqlite3.connect(f"file:{restored.here.api.database}?mode=ro", uri=True) as db:
+        [(event_id,)] = db.execute(
+            "SELECT prev_event_id FROM event_edges JOIN room_memberships AS m USING (event_id)"
+            " WHERE m.room_id = ? AND m.user_id = ? AND m.membership = 'join'",
+            (room_id, restored.bob.user_id),
+        )
+    return str(event_id)
+
+
+def removes(owner: User, room_id: str, user: User) -> None:
+    """In the moment in which they have come in."""
+    for _ in range(1000):
+        path = f"{V3}/rooms/{q(room_id)}/kick"
+        if owner.call("POST", path, {"user_id": user.user_id})[0] == 200:
+            return
+        time.sleep(0.01)
+    raise AssertionError("nobody came in")
+
+
+def is_out(user: User, room_id: str) -> bool | None:
+    return room_id not in user.joined_rooms() or None

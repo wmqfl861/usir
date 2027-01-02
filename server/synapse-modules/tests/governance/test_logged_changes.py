@@ -49,20 +49,23 @@ class Server(World):
     """A server on which an operator can do everything there is."""
 
     def __init__(self, files: Path) -> None:
-        super().__init__(assertion_key=KEY)
         #: What the other sub-packages were told, and what they did.
         self.told: list[tuple[Any, ...]] = []
-        hooks = self.module.ctx.hooks
-        for hook in (hooks.account_suspended, hooks.media_deleted):
-            hook.register("test", self._listener(hook.name))
-        hooks.freeze_community.register("test", self._freeze)
-        hooks.unfreeze_community.register("test", self._unfreeze)
+        super().__init__(assertion_key=KEY)
         for user_id in (ALICE, BOB):
             self.api.users[user_id] = FakeUser(creation_ts=1)
         self.api.add_media(FILE, user_id=BOB)
         store = MediaStore(files, HERE)
         store.put(HERE, FILE, b"a picture")
         self.api._hs.get_media_repository = lambda: store  # type: ignore[attr-defined]
+
+    def start(self) -> None:
+        super().start()
+        hooks = self.module.ctx.hooks
+        for hook in (hooks.account_suspended, hooks.media_deleted):
+            hook.register("test", self._listener(hook.name))
+        hooks.freeze_community.register("test", self._freeze)
+        hooks.unfreeze_community.register("test", self._unfreeze)
 
     def _listener(self, name: str) -> Callable[..., Any]:
         async def listen(*args: Any) -> None:

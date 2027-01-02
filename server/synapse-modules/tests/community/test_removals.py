@@ -4,6 +4,7 @@ and what not. Between two servers: tests/e2e/wp2/test_missed_removals.py."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from inspect import signature
 from types import SimpleNamespace
 from typing import Any
@@ -30,7 +31,7 @@ MOST = 20
 
 class Server:
     """The parts of Synapse that answer other servers about a room. Each room is a line of
-    events; who is in it is said by ``there``."""
+    events, in the order in which they were stored; who is in it is said by ``there``."""
 
     def __init__(self) -> None:
         self.hostname = HS1
@@ -82,6 +83,18 @@ class Server:
     async def get_event(self, event_id: str, **_options: Any) -> FakeEvent | None:
         return self.events.get(event_id)
 
+    async def get_events(self, event_ids: Iterable[str]) -> dict[str, FakeEvent]:
+        return {
+            event_id: self.events[event_id] for event_id in event_ids if event_id in self.events
+        }
+
+    async def get_successor_events(self, event_id: str) -> list[str]:
+        return [e.event_id for e in self.events.values() if event_id in e.follows]
+
+    async def get_membership_event_ids_for_user(self, user_id: str, room_id: str) -> set[str]:
+        line = self.lines[room_id]
+        return {e.event_id for e in line if e.type == MEMBER and e.state_key == user_id}
+
     # -- Synapse's own answers: only to servers with somebody in the room ----------------
 
     async def assert_host_in_room(self, room_id: str, host: str, partial: bool = False) -> None:
@@ -96,9 +109,12 @@ class Server:
             assert refused(self.guard.assert_host_in_room(room, host))
         if self.slow is not None:
             await self.slow
-        line = self.lines[room_id]
-        end = min(line.index(self.events[event_id]) for event_id in latest)
-        return line[max(0, end - min(limit, MOST)) : end]
+        found: set[str] = set()
+        ahead = [before for event_id in latest for before in self.events[event_id].follows]
+        while ahead and len(found) < min(limit, MOST):
+            found.add(ahead[0])
+            ahead += self.events[ahead.pop(0)].follows
+        return [event for event in self.lines[room_id] if event.event_id in found]
 
     async def one(self, origin: str, event_id: str) -> FakeEvent:
         event = self.events[event_id]
@@ -120,14 +136,16 @@ class Server:
         *,
         room_id: str = ROOM,
         replaces: str | None = None,
+        after: str | None = None,
     ) -> str:
+        """``after``: what it follows, if not the last event."""
         line, number = self.lines[room_id], len(self.events) + 1
         event = FakeEvent(
             f"$e{number}", room_id, event_type, sender, content or {}, self.now.now_ms, 1, state_key
         )
-        previous = [line[-1].event_id] if line else []
-        event.prev_event_ids = lambda: previous  # type: ignore[attr-defined]
+        event.follows = [after or line[-1].event_id] if line else []
         event.internal_metadata.stream_ordering = number
+        event.internal_metadata.received_ts = self.now.now_ms
         if replaces is not None:
             event.unsigned["replaces_state"] = replaces
         line.append(event)
@@ -164,6 +182,7 @@ class Told:
         self.synapse = Server()
         self.settings = self.synapse.add("m.room.name", SERVICE, {"name": "闲聊"}, "")
         self.joined = self.synapse.member(RITA, RITA, "join")
+        self.synapse.now.now_ms += removals.GRANT_MS
         self.said = self.synapse.messages(30)
         self.removal = self.synapse.member(SERVICE, RITA, "leave", self.joined)
         self.later = self.synapse.messages(2)
@@ -261,14 +280,17 @@ def test_afterwards_it_may_ask_about_these_events_and_the_state_at_them() -> Non
         single = [e for e in known if not refused(synapse.handler.get_persisted_pdu(origin, e))]
         return about, single
 
-    nothing: tuple[list[list[str]], list[str]] = ([[], [], []], [])
-    assert open_to(HS2) == nothing
+    def allowed_the_removal() -> tuple[list[list[str]], list[str]]:
+        return [[], [], [told.removal]], []
+
+    assert open_to(HS2) == allowed_the_removal()
     synapse.ask(HS2, ROOM, told.removal)
     # The state at an event consists of older ones, wherever in the room they lie.
-    assert open_to(HS2) == ([near, near, near], [told.settings, told.joined, *near])
-    assert open_to(HS3) == nothing
+    older = [told.settings, told.joined, *near]
+    assert open_to(HS2) == ([near, near, [*near, told.removal]], older)
+    assert open_to(HS3) == ([[], [], []], [])
     synapse.now.now_ms += removals.GRANT_MS
-    assert open_to(HS2) == nothing
+    assert open_to(HS2) == allowed_the_removal()
     assert synapse.ask(HS2, ROOM, told.removal) == told.said[-MOST:]
 
 
@@ -403,3 +425,261 @@ def test_only_rooms_of_communities_and_only_once_the_server_knows_them() -> None
     told.synapse.partial.clear()
     told.synapse.communities.clear()
     assert refused(ask(HS2, ROOM, [], [told.removal], MOST))
+
+
+class TakenOutAtOnce:
+    """Rita comes into a room as the first one of her server. An admin who has not seen that
+    bans her."""
+
+    def __init__(self) -> None:
+        self.synapse = Server()
+        self.name = self.synapse.add("m.room.name", SERVICE, {"name": "闲聊"}, "")
+        self.owner = self.synapse.member(OWNER, OWNER, "join")
+        self.said = self.synapse.messages(2)
+        # Both were written before her join was here, but it does not follow them.
+        self.new_name = self.synapse.add("m.room.name", SERVICE, {"name": "新的"}, "")
+        self.unread = self.synapse.messages(1)
+        self.joined = self.synapse.member(RITA, RITA, "join", after=self.said[-1])
+        self.removal = self.synapse.member(OWNER, RITA, "ban", after=self.unread[0])
+        self.topic = self.synapse.add("m.room.topic", OWNER, {"topic": "新的"}, "")
+
+    def single(self, origin: str) -> list[str]:
+        """The events that the server gets when it asks for each of them."""
+        ask, every = self.synapse.handler.get_persisted_pdu, self.synapse.events
+        return [event_id for event_id in every if not refused(ask(origin, event_id))]
+
+
+@pytest.mark.parametrize("question", ["on_state_ids_request", "on_room_state_request"])
+@pytest.mark.parametrize("still_there", [True, False])
+def test_whoever_just_came_in_may_know_the_room_as_it_was_before(
+    question: str, still_there: bool
+) -> None:
+    taken = TakenOutAtOnce()
+    synapse, ask = taken.synapse, getattr(taken.synapse.server, question)
+    if still_there:
+        synapse.there.add((ROOM, HS2))
+    assert resolve(ask(HS2, ROOM, taken.said[1])) == f"about {taken.said[1]}"
+    synapse.there.discard((ROOM, HS2))
+    # Of the messages only the one right before the join, and nothing that it does not follow.
+    assert taken.single(HS2) == [taken.name, taken.owner, taken.said[1], taken.joined]
+    assert taken.single(HS3) == []
+
+
+def test_that_is_over_ten_minutes_after_the_join() -> None:
+    taken = TakenOutAtOnce()
+    now, ask = taken.synapse.now, taken.synapse.server.on_state_ids_request
+    now.now_ms += removals.GRANT_MS - 1
+    assert not refused(ask(HS2, ROOM, taken.said[1]))
+    assert taken.owner in taken.single(HS2)
+    now.now_ms += 1
+    assert refused(ask(HS2, ROOM, taken.said[1]))
+    assert taken.single(HS2) == []
+
+
+def test_what_was_fetched_from_the_past_of_the_room_is_not_part_of_it() -> None:
+    """Synapse gives it a place below zero."""
+    taken = TakenOutAtOnce()
+    taken.synapse.events[taken.name].internal_metadata.stream_ordering = -1
+    resolve(taken.synapse.server.on_state_ids_request(HS2, ROOM, taken.said[1]))
+    assert taken.single(HS2) == [taken.owner, taken.said[1], taken.joined]
+
+
+def another_server(taken: TakenOutAtOnce) -> tuple[str, str, str]:
+    return HS3, ROOM, taken.said[1]
+
+
+def another_room(taken: TakenOutAtOnce) -> tuple[str, str, str]:
+    return HS2, OTHER, taken.said[1]
+
+
+def an_event_that_the_join_does_not_follow(taken: TakenOutAtOnce) -> tuple[str, str, str]:
+    return HS2, ROOM, taken.said[0]
+
+
+def what_an_application_follows(taken: TakenOutAtOnce) -> tuple[str, str, str]:
+    before = taken.synapse.member(OWNER, RITA, "leave", taken.removal)
+    taken.synapse.member(RITA, RITA, "knock", before)
+    return HS2, ROOM, before
+
+
+def what_something_else_follows(taken: TakenOutAtOnce) -> tuple[str, str, str]:
+    taken.synapse.add("org.example", RITA, {"membership": "join"}, RITA)
+    return HS2, ROOM, taken.topic
+
+
+def a_room_of_no_community(taken: TakenOutAtOnce) -> tuple[str, str, str]:
+    taken.synapse.communities.clear()
+    return HS2, ROOM, taken.said[1]
+
+
+def a_room_that_is_not_all_here_yet(taken: TakenOutAtOnce) -> tuple[str, str, str]:
+    taken.synapse.partial.add(ROOM)
+    return HS2, ROOM, taken.said[1]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        another_server,
+        another_room,
+        an_event_that_the_join_does_not_follow,
+        what_an_application_follows,
+        what_something_else_follows,
+        a_room_of_no_community,
+        a_room_that_is_not_all_here_yet,
+    ],
+)
+def test_nothing_else_is_told_of_the_state(other: Any) -> None:
+    taken = TakenOutAtOnce()
+    origin, room_id, event_id = other(taken)
+    assert refused(taken.synapse.server.on_state_ids_request(origin, room_id, event_id))
+    assert refused(taken.synapse.server.on_room_state_request(origin, room_id, event_id))
+    assert taken.single(origin) == []
+
+
+def test_a_removal_that_did_not_see_them_come_in_is_one_all_the_same() -> None:
+    taken = TakenOutAtOnce()
+    synapse, allowed_it = taken.synapse, taken.synapse.server.on_event_auth
+    assert not refused(allowed_it(HS2, ROOM, taken.removal))
+    before = [taken.name, taken.owner, *taken.said, taken.new_name, *taken.unread]
+    assert synapse.ask(HS2, ROOM, taken.removal) == before
+    assert taken.single(HS2) == [*before, taken.joined]
+    assert refused(allowed_it(HS3, ROOM, taken.removal))
+    assert refused(synapse.handler.on_get_missing_events(HS3, ROOM, [], [taken.removal], MOST))
+    synapse.now.now_ms += removals.GRANT_MS
+    assert refused(allowed_it(HS2, ROOM, taken.removal))
+    assert refused(synapse.handler.on_get_missing_events(HS2, ROOM, [], [taken.removal], MOST))
+
+
+def test_it_may_have_replaced_an_invitation() -> None:
+    synapse = Server()
+    invited = synapse.member(SERVICE, RITA, "invite")
+    synapse.member(RITA, RITA, "join", invited, after=invited)
+    removal = synapse.member(OWNER, RITA, "ban", invited, after=invited)
+    assert synapse.ask(HS2, ROOM, removal) == [invited]
+
+
+def test_a_ban_after_the_removal_is_not_what_took_them_out() -> None:
+    taken = TakenOutAtOnce()
+    banned = taken.synapse.member(OWNER, RITA, "ban", taken.removal)
+    ask = taken.synapse.handler.on_get_missing_events
+    assert refused(ask(HS2, ROOM, [], [banned], MOST))
+    assert not refused(ask(HS2, ROOM, [], [taken.removal], MOST))
+
+
+def test_an_invitation_withdrawn_before_they_came_in_is_something_else() -> None:
+    synapse = Server()
+    invited = synapse.member(SERVICE, RITA, "invite")
+    withdrawn = synapse.member(SERVICE, RITA, "leave", invited)
+    joined = synapse.member(RITA, RITA, "join", withdrawn)
+    removal = synapse.member(OWNER, RITA, "ban", withdrawn, after=withdrawn)
+    ask = synapse.handler.on_get_missing_events
+    assert refused(ask(HS2, ROOM, [], [withdrawn], MOST))
+    assert synapse.ask(HS2, ROOM, removal) == [invited, withdrawn]
+    assert joined not in synapse.ask(HS2, ROOM, removal)
+
+
+def test_who_left_since_needs_no_answer() -> None:
+    taken = TakenOutAtOnce()
+    synapse, ask = taken.synapse, taken.synapse.handler.on_get_missing_events
+    left = synapse.member(RITA, RITA, "leave", taken.joined, after=taken.joined)
+    assert refused(ask(HS2, ROOM, [], [taken.removal], MOST))
+    # It does not matter which of the two was here first.
+    removal = synapse.member(OWNER, RITA, "ban", after=taken.unread[0])
+    assert left in synapse.events and refused(ask(HS2, ROOM, [], [removal], MOST))
+
+
+def test_a_join_that_came_too_late_tells_no_more_than_its_answer_did() -> None:
+    """Synapse answers it, with the room as it was before the join, but nobody came in."""
+    taken = TakenOutAtOnce()
+    synapse = taken.synapse
+    synapse.events[taken.joined].internal_metadata.soft_failed = True
+    assert refused(synapse.handler.on_get_missing_events(HS2, ROOM, [], [taken.removal], MOST))
+    assert refused(synapse.server.on_event_auth(HS2, ROOM, taken.removal))
+    assert not refused(synapse.server.on_state_ids_request(HS2, ROOM, taken.said[1]))
+    assert taken.single(HS2) == [taken.name, taken.owner, taken.said[1], taken.joined]
+
+
+def test_if_the_removal_follows_nothing_else_the_server_hears_of_that() -> None:
+    synapse = Server()
+    name = synapse.add("m.room.name", SERVICE, {"name": "闲聊"}, "")
+    first, second = synapse.messages(2)
+    beside = synapse.add("m.room.name", SERVICE, {"name": "新的"}, "", after=first)
+    removal = synapse.member(OWNER, RITA, "ban", after=second)
+    joined = synapse.member(RITA, RITA, "join", after=second)
+    synapse.events[joined].internal_metadata.soft_failed = True
+    assert synapse.ask(HS2, ROOM, removal) == [second]
+    assert not refused(synapse.server.on_event_auth(HS2, ROOM, removal))
+    assert not refused(synapse.server.on_state_ids_request(HS2, ROOM, first))
+    single = synapse.handler.get_persisted_pdu
+    given = [event_id for event_id in synapse.events if not refused(single(HS2, event_id))]
+    assert given == [name, first, second]
+    assert beside not in given
+
+
+def test_it_does_not_matter_which_of_the_two_was_stored_first() -> None:
+    synapse = Server()
+    said = synapse.messages(3)
+    removal = synapse.member(OWNER, RITA, "ban", after=said[2])
+    synapse.member(RITA, RITA, "join", after=said[0])
+    assert synapse.ask(HS2, ROOM, removal) == said
+
+
+def test_a_join_that_follows_what_nobody_has_opens_nothing() -> None:
+    synapse = Server()
+    name = synapse.add("m.room.name", SERVICE, {"name": "闲聊"}, "")
+    synapse.member(RITA, RITA, "join", after="$unknown")
+    # It is for Synapse to say that it does not have it.
+    assert not refused(synapse.server.on_state_ids_request(HS2, ROOM, "$unknown"))
+    assert refused(synapse.handler.get_persisted_pdu(HS2, name))
+
+
+def test_what_came_with_the_state_of_the_room_says_nothing_about_when_they_came_in() -> None:
+    """Synapse keeps what the other server wrote with it."""
+    taken = TakenOutAtOnce()
+    taken.synapse.events[taken.joined].internal_metadata.outlier = True
+    assert refused(taken.synapse.server.on_event_auth(HS2, ROOM, taken.removal))
+    assert refused(taken.synapse.server.on_state_ids_request(HS2, ROOM, taken.said[1]))
+
+
+def test_a_new_name_that_came_too_late_changes_nothing() -> None:
+    """On their own server they are still in there."""
+    taken = TakenOutAtOnce()
+    renamed = taken.synapse.member(RITA, RITA, "join", taken.joined, after=taken.joined)
+    taken.synapse.events[renamed].internal_metadata.soft_failed = True
+    assert taken.synapse.ask(HS2, ROOM, taken.removal) != []
+
+
+def test_what_one_may_ask_for_lasts_as_long_as_its_reason() -> None:
+    taken = TakenOutAtOnce()
+    synapse, half = taken.synapse, removals.GRANT_MS // 2
+    state = synapse.server.on_state_ids_request
+    resolve(state(HS2, ROOM, taken.said[1]))
+    synapse.now.now_ms += half
+    synapse.ask(HS2, ROOM, taken.removal)
+    assert not refused(state(HS2, ROOM, taken.joined))
+    assert not refused(state(HS2, ROOM, taken.unread[0]))
+    synapse.now.now_ms += half
+    assert refused(state(HS2, ROOM, taken.joined))
+    assert not refused(state(HS2, ROOM, taken.unread[0]))
+
+
+def test_what_is_over_is_forgotten() -> None:
+    now = FakeClock(0)
+    grants = removals._Grants(lambda: now.now_ms)
+
+    def add(number: int, room_id: str) -> None:
+        cause = SimpleNamespace(event_id=f"$e{number}", room_id=room_id)
+        grants.add(HS2, cause, removals._Grant(now.now_ms + 10, frozenset(), 1))
+
+    for number in range(5):
+        add(number, f"!room{number % 3}")
+        now.now_ms += 1
+    assert len(grants) == 3  # the last of room 2 was added at 2, those of 0 and 1 at 3 and 4
+    now.now_ms = 13
+    add(5, "!room3")
+    add(6, "!room1")
+    assert {key[1]: [*held] for key, held in grants._held.items()} == {
+        "!room1": ["$e4", "$e6"],
+        "!room3": ["$e5"],
+    }

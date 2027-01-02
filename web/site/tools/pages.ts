@@ -354,8 +354,10 @@ function landing(kind: "u" | "c"): Page {
 <h1 id="title">${words.linkTitle}</h1>
 <p id="text">${words.linkText}</p>
 <p class="subject" id="subject" hidden></p>
-<p class="actions"><a class="button" id="open" hidden>${words.open}</a><a class="button secondary" id="download" href="/download">${words.download}</a></p>
-<p class="note" id="note">${words.noApp}</p>
+<p class="first" id="first" hidden></p>
+<p class="actions"><a class="button" id="open" hidden>${words.open}</a><a class="button secondary" id="download" href="/download">${words.download}</a><button class="button secondary" id="copy" type="button" hidden>${words.copy}</button></p>
+<p class="note" id="note" aria-live="polite">${words.noApp}</p>
+<p class="subject" id="link" hidden></p>
 <noscript><p class="note">这个页面在浏览器里读出链接的内容，要用 JavaScript。This page reads the link in your browser and needs JavaScript.</p></noscript>
 </main>`,
   };

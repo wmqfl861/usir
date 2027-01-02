@@ -177,6 +177,7 @@ from usir_synapse.governance.servers import (
 )
 from usir_synapse.governance.suspended import SuspendedAccounts
 from usir_synapse.governance.sweep import TASK as SWEEP_TASK
+from usir_synapse.governance.sweep import TICK_MS as SWEEP_TICK_MS
 from usir_synapse.governance.sweep import Sweep
 from usir_synapse.governance.usage import UsageLimits
 from usir_synapse.governance.usage import define_tunables as define_usage_tunables
@@ -192,7 +193,6 @@ OWNER = "wp10"
 BLOCKLIST_REFRESH_MS = 60_000
 BLOCKED_COMMUNITIES_TASK = "governance_blocked_communities"
 ANNOUNCEMENTS_TASK = "governance_announcements"
-SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000
 PROBE_TIMEOUT_MS = 10_000
 WAKE_PATH = "/_matrix/federation/v1/version"
 WAKE_TASK = "governance_wake"
@@ -377,6 +377,7 @@ class Governance:
             self.servers.is_blocked,
             self.blocked.has_entries,
             ctx.service.user_id,
+            ctx.clock_ms,
             communities=self.blocked_communities,
             removals=Removals(ctx.api, ctx.rooms, ctx.service.user_id, self.servers.is_blocked),
         )
@@ -634,7 +635,7 @@ class Governance:
                 BLOCKED_COMMUNITIES_TASK, BLOCKLIST_REFRESH_MS, self.blocked_communities.load
             )
             self.ctx.tasks.every(ANNOUNCEMENTS_TASK, BLOCKLIST_REFRESH_MS, self.announcements.load)
-            self.ctx.tasks.every(SWEEP_TASK, SWEEP_INTERVAL_MS, self._run_sweep)
+            self.ctx.tasks.every(SWEEP_TASK, SWEEP_TICK_MS, self.sweep.run_if_due)
             self.ctx.tasks.every(
                 REPORT_PURGE_TASK, REPORT_PURGE_INTERVAL_MS, self._purge_report_content
             )

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "node tools/build.ts",
-    "check": "tsc -p . && tsc -p tools && biome check .",
+    "check": "tsc -p . && tsc -p src && tsc -p tools && biome check .",
     "format": "biome check --write .",
     "test": "vitest run",
     "licenses": "node ../admin/tools/check-licenses.ts package-lock.json",

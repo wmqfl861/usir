@@ -529,12 +529,12 @@ def own(server: Server) -> Server:
     return server
 
 
-def report_bob(server: Server) -> str:
-    return server.submit(report_body(dm(DM_BOB, BOB), room(DM_BOB, "$own")))
+def report_bob(server: Server, **extra: Any) -> str:
+    return server.submit(report_body(dm(DM_BOB, BOB), room(DM_BOB, "$own"), **extra))
 
 
 def test_deleting_a_file_takes_the_kept_ones_along(own: Server) -> None:
-    reports = [report_bob(own), report_bob(own)]
+    reports = [report_bob(own), report_bob(own, comment="again")]
     assert len(own.kept) == 2
     assert own.delete(HERE, "Picture") == (200, None)
     own.media.remove(HERE, "Picture")
@@ -558,7 +558,8 @@ def test_a_file_that_only_a_report_still_has_can_be_deleted(own: Server) -> None
     assert own.look(HERE, "Picture", report_id) == (PICTURE, report_id)
     assert own.delete(HERE, "Picture") == (200, None)
     assert (own.kept, own.rows()) == ([], [])
-    assert deleted == []  # the media package heard of it when Synapse's was deleted
+    # Told again: it may not have heard when Synapse's was deleted.
+    assert deleted == [(HERE, "Picture")]
 
 
 def test_what_is_kept_of_another_servers_file_stays(server: Server) -> None:

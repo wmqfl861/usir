@@ -40,6 +40,7 @@ from usir_synapse.governance.causes import CAUSE_FIELD
 from usir_synapse.governance.guard import NOT_SPAM
 from usir_synapse.governance.servers import BlockedServers
 from usir_synapse.governance.sweep import TASK as SWEEP_TASK
+from usir_synapse.governance.sweep import TICK_MS
 
 HERE, THERE = "hs1.usir.test", "hs2.usir.test"
 COOKIE = "session-of-ak"
@@ -203,6 +204,8 @@ class World:
         ctx.rooms.register("test", self._classify)
         ctx.rooms.register("test-remote", self._classify_remote, remote=True)
         assert resolve(self.module.started)
+        #: Rooms of other servers that cannot be classed at the moment.
+        self.unclassed: set[str] = set()
 
     async def _classify(self, room_id: str) -> RoomClass | None:
         # As WP2 answers: only the rooms of this server's communities.
@@ -213,6 +216,8 @@ class World:
         return None
 
     async def _classify_remote(self, room_id: str) -> RoomClass | None:
+        if room_id in self.unclassed:
+            raise SynapseError(500, "the database is busy")
         if room_id == COPY:
             return RoomClass(RoomKind.FILES, space_id=SPACE, channel_key="files")
         return None
@@ -636,6 +641,21 @@ def test_the_daily_sweep_covers_blocked_communities(world: World) -> None:
     world.http.respond("GET", f"/v1/rooms/{quote(CHAT)}/members", 200, {"members": [ALICE]})
     world.api.run_looping_call(f"usir_{SWEEP_TASK}")
     assert world.api.memberships == [(ALICE, CHAT, "leave")]
+
+
+def test_a_room_that_could_not_be_read_is_swept_ten_minutes_later(world: World) -> None:
+    rooms = listing((COPY, SERVICE_THERE, 1))
+    world.http.respond("GET", r"/v1/rooms\?from=0&limit=100", 200, rooms)
+    world.http.respond("GET", f"/v1/rooms/{quote(COPY)}/members", 200, {"members": [ALICE]})
+    world.unclassed.add(COPY)
+    assert world.block(SPACE)[0] == 200
+    world.api.advance(0)
+    assert world.api.memberships == []
+    world.unclassed.clear()
+    for ms, left in ((TICK_MS - 1, []), (1, [(ALICE, COPY, "leave")])):
+        world.api.advance(ms)
+        world.api.run_looping_call(f"usir_{SWEEP_TASK}")
+        assert world.api.memberships == left
 
 
 # ---- What other sub-packages ask: ctx.policy ----------------------------------------------

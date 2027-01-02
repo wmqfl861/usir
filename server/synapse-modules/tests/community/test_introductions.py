@@ -106,11 +106,71 @@ def test_a_server_that_is_in_the_room_already_hears_of_everything(server: Server
     assert sent_again(server) == []
 
 
-def test_a_server_that_is_out_again_is_sent_nothing(server: Server) -> None:
+def test_who_is_removed_at_once_hears_of_that(server: Server) -> None:
+    """Nobody of their server is in the room then, so it is told of nothing else."""
+    space_id = server.create_community("owner")
+    server.settle()
+    comes_in(server, ANN, space_id)
+    removal = resolve(server.api.update_room_membership(OWNER, ANN, space_id, "ban"))
+    rename(server, space_id, "a new name")
+    server.api.advance(SOON)
+    assert [(name, e.event_id) for name, e in sent_again(server)] == [(HS2, removal.event_id)]
+    server.api.advance(LATER)
+    assert [(name, e.event_id) for name, e in sent_again(server)] == [(HS2, removal.event_id)]
+
+
+def test_who_is_removed_and_then_banned_hears_of_the_removal_first(server: Server) -> None:
+    """Their server cannot take the ban without it."""
+    space_id = server.create_community("owner")
+    server.settle()
+    comes_in(server, ANN, space_id)
+    removal = resolve(server.api.update_room_membership(OWNER, ANN, space_id, "kick"))
+    resolve(server.api.update_room_membership(OWNER, ANN, space_id, "ban"))
+    server.api.advance(SOON)
+    assert [(name, e.event_id) for name, e in sent_again(server)] == [(HS2, removal.event_id)]
+
+
+def test_who_was_banned_before_their_join_was_here_hears_of_that(server: Server) -> None:
+    """Their server was told that they are in."""
+    space_id = server.create_community("owner")
+    server.settle()
+    server.community.under_way.begin(space_id, ANN)
+    ban = resolve(server.api.update_room_membership(OWNER, ANN, space_id, "ban"))
+    server.api.late_join(ANN, space_id)
+    server.api.advance(SOON)
+    assert [(name, e.event_id) for name, e in sent_again(server)] == [(HS2, ban.event_id)]
+
+
+def test_a_removal_from_an_earlier_time_is_over(server: Server) -> None:
+    space_id = server.create_community("owner")
+    server.settle()
+    comes_in(server, ANN, space_id)
+    removal = resolve(server.api.update_room_membership(OWNER, ANN, space_id, "kick"))
+    server.api.advance(LATER)
+    assert {e.event_id for _, e in sent_again(server)} == {removal.event_id}
+    comes_in(server, ANN, space_id)
+    ban = resolve(server.api.update_room_membership(OWNER, ANN, space_id, "ban"))
+    stored = server.api.stored_events[ban.event_id]
+    stored.unsigned["replaces_state"] = removal.event_id  # made before the join was here
+    server.api.advance(SOON)
+    assert [(name, e.event_id) for name, e in sent_again(server)] == [(HS2, ban.event_id)]
+
+
+def test_who_leaves_at_once_knows_it(server: Server) -> None:
     space_id = server.create_community("owner")
     server.settle()
     comes_in(server, ANN, space_id)
     server.api.remote(ANN, ANN, space_id, "leave")
     rename(server, space_id, "a new name")
+    server.api.advance(LATER)
+    assert sent_again(server) == []
+
+
+def test_who_is_removed_and_invited_again_is_left_with_the_invitation(server: Server) -> None:
+    space_id = server.create_community("owner")
+    server.settle()
+    comes_in(server, ANN, space_id)
+    for action in ("kick", "invite"):
+        resolve(server.api.update_room_membership(OWNER, ANN, space_id, action))
     server.api.advance(LATER)
     assert sent_again(server) == []

@@ -805,6 +805,28 @@ async fn a_key_rule_that_is_right_is_not_set_again() {
     assert!(!updates.iter().any(|u| matches!(u, Update::Alert { .. })));
 }
 
+/// A transient error reading a room's creation is not "this is no community
+/// space": it is passed on, so the community is not dropped. Only an unproven
+/// creation reads as no space. (WP0 mutation survivor, WP6 2027-01-02.)
+#[tokio::test]
+async fn a_creation_that_cannot_be_read_is_not_taken_as_no_space() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.flaky_admin(c.owner.clone(), "owner").await;
+
+    // A transient error reading the creation is passed on, not swallowed as
+    // "no community space".
+    *knobs.room_creation_error.lock().unwrap() = Some(UsirError::network("read creation: timed out"));
+    assert!(owner.engine.space_here(&c.space).await.is_err());
+
+    // Only an unproven creation reads as no space.
+    *knobs.room_creation_error.lock().unwrap() = Some(UsirError::new(
+        ErrorKind::Conflict,
+        usir_types::matrix::codes::ROOM_CREATION_UNPROVEN,
+        "the creation is not proven",
+    ));
+    assert!(owner.engine.space_here(&c.space).await.unwrap().is_none());
+}
+
 /// The approver's device does not know what the channels are, as before the
 /// sync after it joined them. It hands over nothing yet and goes on later.
 #[tokio::test]

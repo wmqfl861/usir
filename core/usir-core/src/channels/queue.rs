@@ -39,6 +39,20 @@ const A_SYNC: Duration = Duration::from_secs(60);
 /// How many messages of a channel are remembered that went just now.
 const REMEMBERED: usize = 64;
 
+/// How many events [`Out::deleted`] has at most, so that no server fills the
+/// archive with them.
+const MOST_DELETED: usize = 100;
+
+/// What the server said of an event that this phone does not know.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Deletion {
+    pub(super) event: EventId,
+    /// Who has deleted it.
+    pub(super) by: UserId,
+    /// Where the channel was by then.
+    pub(super) place: Timestamp,
+}
+
 /// An own message that the server has not confirmed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Out {
@@ -62,6 +76,11 @@ pub(super) struct Out {
     /// out is whether it does, and as which event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) taken_back: Option<String>,
+    /// What was deleted since the server may have the message, and was not
+    /// known to this phone. The message can be one of these, and then its own
+    /// event never comes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) deleted: Vec<Deletion>,
 }
 
 impl ToDo for Out {
@@ -83,6 +102,24 @@ impl Out {
     /// else any more.
     fn needs_files(&self) -> bool {
         self.waits() && self.file.is_some() && self.tried.is_none()
+    }
+
+    /// Notes `new`, if the message can be what was deleted.
+    pub(super) fn note_deletion(&mut self, new: &Deletion) {
+        let is_same = |known: &Deletion| (&known.event, &known.by) == (&new.event, &new.by);
+        if self.tried.is_none() || self.deleted.iter().any(is_same) {
+            return;
+        }
+        if self.deleted.len() >= MOST_DELETED {
+            self.deleted.remove(0);
+        }
+        self.deleted.push(new.clone());
+    }
+
+    /// The deletions of the message, when that is `event`.
+    pub(super) fn into_deletions_of(self, event: &EventId) -> Vec<Deletion> {
+        let all = self.deleted.into_iter();
+        all.filter(|deletion| deletion.event == *event).collect()
     }
 
     /// Whether the server, if it has the message, takes it for the same one
@@ -547,4 +584,48 @@ pub(super) fn did_not_arrive(error: &UsirError) -> bool {
         ErrorKind::Unauthorized,
     ];
     not_sent.contains(&error.code.as_str()) || refused.contains(&error.kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// However many there are, the archive keeps only the latest.
+    #[test]
+    fn a_message_on_its_way_keeps_some_deletions() {
+        let mut out = Out {
+            room: RoomId::new("!general:hs1.usir.test"),
+            message: MessageId::new("mine"),
+            device: DeviceId::new("PHONE"),
+            tried: None,
+            failed: None,
+            file: None,
+            taken_back: None,
+            deleted: Vec::new(),
+        };
+        let deletion = |n: usize, by: &str| Deletion {
+            event: EventId::new(format!("$event-{n}")),
+            by: UserId::new(format!("@{by}:hs1.usir.test")),
+            place: Timestamp::from_millis(10),
+        };
+        out.note_deletion(&deletion(0, "carol"));
+        assert_eq!(out.deleted, [], "the server does not have it yet");
+
+        out.tried = Some(Timestamp::from_millis(1));
+        for n in 0..=MOST_DELETED {
+            out.note_deletion(&deletion(n, "carol"));
+            // A sync can come again.
+            out.note_deletion(&Deletion {
+                place: Timestamp::from_millis(11),
+                ..deletion(n, "carol")
+            });
+        }
+        assert_eq!(out.deleted.len(), MOST_DELETED);
+        let last = MOST_DELETED;
+        out.note_deletion(&deletion(last, "dave"));
+        let of = |n: usize| out.clone().into_deletions_of(&deletion(n, "").event);
+        assert_eq!(of(1), []);
+        assert_eq!(of(2), [deletion(2, "carol")]);
+        assert_eq!(of(last), [deletion(last, "carol"), deletion(last, "dave")]);
+    }
 }
