@@ -221,6 +221,11 @@ impl Devices for Edge {
         self.step("have opened the stores").await?;
         Ok(device)
     }
+
+    async fn mend(&self, store_dir: &Path) -> Result<()> {
+        self.step("mend the stores").await?;
+        self.world.devices.mend(store_dir).await
+    }
 }
 
 #[async_trait]

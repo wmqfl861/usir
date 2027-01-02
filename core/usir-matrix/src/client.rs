@@ -439,6 +439,21 @@ impl MatrixClient {
         }
     }
 
+    /// Has the SDK ask for the devices and the identities that it keeps up
+    /// to date before the first sync. A sync tells whose have changed since
+    /// the one before, so the first one says nothing of them: it may be that
+    /// of a device that was there already ([`crate::mend`]), or of an app that
+    /// ended days ago in the middle of it.
+    async fn look_at_all_devices(&self) -> Result<()> {
+        if self.syncs.last().token.is_none()
+            && let Some(machine) = self.base.olm_machine().await.as_ref()
+        {
+            let marked = machine.mark_all_tracked_users_as_dirty().await;
+            marked.map_err(|e| store_error("note whose devices to ask for", e))?;
+        }
+        Ok(())
+    }
+
     /// Has the pending new cross-signing keys, which the server has just
     /// taken, replace those of this device.
     async fn take_reset_keys(&self, pending: &mut Option<PendingReset>) -> Result<()> {
@@ -475,7 +490,7 @@ impl MatrixClient {
     /// The other devices of the account that show encryption keys.
     async fn other_devices(&self, own_user: &OwnedUserId) -> Result<BTreeSet<OwnedDeviceId>> {
         let devices = self.crypto_store.get_user_devices(own_user).await;
-        let devices = devices.map_err(|e| UsirError::internal(format!("read the own devices: {e}")))?;
+        let devices = devices.map_err(|e| stores_error("read the own devices", &e))?;
         let this = self.client.device_id();
         Ok(devices.into_keys().filter(|device| Some(&**device) != this).collect())
     }
@@ -513,7 +528,7 @@ impl MatrixClient {
             .encryption()
             .tracked_users()
             .await
-            .map_err(|e| UsirError::internal(format!("read tracked users: {e}")))?;
+            .map_err(|e| stores_error("read tracked users", &e))?;
         Ok(tracked.contains(user))
     }
 
@@ -525,7 +540,7 @@ impl MatrixClient {
             return encryption
                 .get_user_identity(user)
                 .await
-                .map_err(|e| UsirError::internal(format!("read identity: {e}")));
+                .map_err(|e| stores_error("read identity", &e));
         }
         self.fetch_identity(user).await
     }
@@ -562,7 +577,7 @@ impl MatrixClient {
             ));
         }
         let identity = encryption.get_user_identity(user).await;
-        identity.map_err(|e| UsirError::internal(format!("read identity: {e}")))
+        identity.map_err(|e| stores_error("read identity", &e))
     }
 
     /// The key of `event`, if `is_shown` says that the server's copy of it
@@ -591,7 +606,7 @@ impl MatrixClient {
             .crypto_store
             .get_inbound_group_session(&room_id, &session_id)
             .await
-            .map_err(|e| UsirError::internal(format!("read the room keys: {e}")))?
+            .map_err(|e| stores_error("read the room keys", &e))?
             .ok_or_else(|| {
                 UsirError::new(
                     ErrorKind::NotFound,
@@ -643,7 +658,7 @@ impl MatrixClient {
         for ((room, session_id), ts) in latest {
             history::note_used(self.crypto_store.as_ref(), room, session_id, ts)
                 .await
-                .map_err(|e| UsirError::internal(format!("note the room keys used: {e}")))?;
+                .map_err(|e| stores_error("note the room keys used", &e))?;
         }
         Ok(())
     }
@@ -656,7 +671,7 @@ impl MatrixClient {
             .state_store()
             .get_kv_data(StateStoreDataKey::SyncToken)
             .await
-            .map_err(|e| UsirError::internal(format!("read the sync token: {e}")))?;
+            .map_err(|e| stores_error("read the sync token", &e))?;
         Ok(value.and_then(StateStoreDataValue::into_sync_token))
     }
 
@@ -847,7 +862,7 @@ impl MatrixClient {
         let mut gone: BTreeSet<&OwnedRoomId> = unlisted.iter().flatten().filter(is_left_out).collect();
         for room in &gone {
             let noted = self.base.room_left(room).await;
-            noted.map_err(|e| UsirError::internal(format!("note that a room is gone: {e}")))?;
+            noted.map_err(|e| stores_error("note that a room is gone", &e))?;
         }
         let here = self.rooms_here();
         if is_first {
@@ -982,7 +997,7 @@ impl MatrixClient {
         for (session_id, ts) in latest {
             history::note_used(self.crypto_store.as_ref(), room, &session_id, ts)
                 .await
-                .map_err(|e| UsirError::internal(format!("note the room keys used: {e}")))?;
+                .map_err(|e| stores_error("note the room keys used", &e))?;
         }
         Ok(newest)
     }
@@ -1024,7 +1039,7 @@ impl MatrixClient {
     ) -> Result<BTreeSet<UserId>> {
         let own_user = self.own_user()?;
         let store = self.state_store.as_ref();
-        let read = |e| UsirError::internal(format!("read members: {e}"));
+        let read = |e| stores_error("read members", &e);
         let in_space = active_members(store, space).await.map_err(read)?;
         let in_channel = active_members(store, channel).await.map_err(read)?;
         let outside = in_channel.difference(&in_space);
@@ -1178,7 +1193,7 @@ impl MatrixClient {
                     let content = response
                         .into_content()
                         .deserialize_as_unchecked()
-                        .map_err(|e| UsirError::internal(format!("read encryption: {e}")))?;
+                        .map_err(|e| stores_error("read encryption", &e))?;
                     record_encryption(room, Some(content)).await?;
                 }
                 Err(e) => {
@@ -1364,7 +1379,7 @@ impl MatrixClient {
                     let identity = encryption
                         .get_user_identity(&peer)
                         .await
-                        .map_err(|e| UsirError::internal(format!("read identity: {e}")))?;
+                        .map_err(|e| stores_error("read identity", &e))?;
                     if let Some(current) = identity.as_ref().and_then(self::master_key)
                         && current.as_str() != master_key
                     {
@@ -1490,7 +1505,7 @@ async fn record_encryption(room: &Room, content: Option<PossiblyRedactedRoomEncr
         (info, RoomInfoNotableUpdateReasons::empty())
     })
     .await
-    .map_err(|e| UsirError::internal(format!("record encryption: {e}")))
+    .map_err(|e| stores_error("record encryption", &e))
 }
 
 /// The SDK's stores, with what their wrappers ask.
@@ -1647,7 +1662,7 @@ impl MatrixGateway for MatrixClient {
             .map_err(|e| stores_error("restore session", &e))?;
         self.rules.set_own_user(user_id);
         self.answer_room_key_requests().await;
-        Ok(())
+        self.look_at_all_devices().await
     }
 
     fn session(&self) -> Option<Session> {
@@ -2385,7 +2400,7 @@ impl MatrixGateway for MatrixClient {
             let mut device = encryption
                 .get_device(&user_id, &device_id)
                 .await
-                .map_err(|e| UsirError::internal(format!("read device: {e}")))?;
+                .map_err(|e| stores_error("read device", &e))?;
             if device.is_none() && !asked {
                 // A device this device has not seen yet: ask the server
                 // once.
@@ -2397,7 +2412,7 @@ impl MatrixGateway for MatrixClient {
                 device = encryption
                     .get_device(&user_id, &device_id)
                     .await
-                    .map_err(|e| UsirError::internal(format!("read device: {e}")))?;
+                    .map_err(|e| stores_error("read device", &e))?;
             }
             found.push((target.clone(), device));
         }
@@ -2453,7 +2468,7 @@ impl MatrixGateway for MatrixClient {
             Ok(response) => response
                 .account_data
                 .deserialize_as_unchecked()
-                .map_err(|e| UsirError::internal(format!("read account data: {e}")))?,
+                .map_err(|e| stores_error("read account data", &e))?,
             Err(e) => {
                 let error = http_error("read account data", &e);
                 if error.kind == ErrorKind::NotFound {
@@ -2650,7 +2665,7 @@ impl CryptoGateway for MatrixClient {
         let device = encryption
             .get_device(&user, &device)
             .await
-            .map_err(|e| UsirError::internal(format!("read device: {e}")))?;
+            .map_err(|e| stores_error("read device", &e))?;
         Ok(device
             .and_then(|device| device.ed25519_key())
             .map(|key| *key.as_bytes()))
@@ -3061,7 +3076,7 @@ fn token_refused(err: &HttpError) -> bool {
 }
 
 fn gap_store_error(err: CryptoStoreError) -> UsirError {
-    UsirError::internal(format!("keep the gaps in the timeline: {err}"))
+    stores_error("keep the gaps in the timeline", &err)
 }
 
 /// The `origin_server_ts` of a timeline event.

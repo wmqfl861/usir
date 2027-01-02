@@ -10,6 +10,8 @@ use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_types::matrix::{Device, Devices};
 use usir_types::{Clock, Result};
 
+use crate::disk::blocking;
+
 /// See the module documentation. [`install_tls_provider`] comes first.
 ///
 /// [`install_tls_provider`]: crate::install_tls_provider
@@ -31,6 +33,11 @@ impl Devices for MatrixDevices {
         config.device_display_name = kind_of_phone().map(ToOwned::to_owned);
         let client = MatrixClient::new(config, store_key).await?;
         Ok(Device::new(Arc::new(client)))
+    }
+
+    async fn mend(&self, store_dir: &Path) -> Result<()> {
+        let dir = store_dir.to_owned();
+        blocking("mend the stores", move || Ok(usir_matrix::mend(&dir))).await?
     }
 }
 

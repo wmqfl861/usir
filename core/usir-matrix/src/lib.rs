@@ -118,6 +118,7 @@ mod http;
 mod key_rules;
 mod lists;
 mod media;
+mod mend;
 mod pause;
 mod push_rules;
 mod pushers;
@@ -138,6 +139,7 @@ mod verification;
 mod watch;
 
 pub use client::{FEW_EVENTS, KeyRecipients, MatrixClient, MatrixConfig};
+pub use mend::mend;
 pub use pushers::MatrixPushers;
 pub use reader::MatrixReader;
 pub use recovery::generate_recovery_key;

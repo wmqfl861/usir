@@ -11,6 +11,7 @@ use usir_types::archive::codes::{BUSY, STORAGE_FULL};
 use usir_types::clock::timeout;
 use usir_types::error::codes::CERTIFICATE_DATE;
 use usir_types::matrix::SyncItem;
+use usir_types::matrix::codes::STORES_DAMAGED;
 use usir_types::{DeviceId, ErrorKind, Result, Rng, Timestamp, UsirError};
 
 use super::announced::Told;
@@ -161,6 +162,10 @@ impl Work {
                 // neither does it when somebody else ended the sync.
                 Err(e) if disturbed || e.kind == ErrorKind::Cancelled => {}
                 Err(e) => {
+                    if e.code == STORES_DAMAGED {
+                        // Ends this login, and another one goes on.
+                        self.account.mend(device);
+                    }
                     let connected = std::mem::take(up_to_date);
                     *failures += 1;
                     self.show(match (e.code.as_str(), e.kind) {

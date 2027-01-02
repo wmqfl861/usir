@@ -18,16 +18,16 @@ use crate::test_phone::{BOB, Gone};
 const DAMAGED: (Phase, Option<Reason>) = (Phase::ArchiveUnavailable, Some(Reason::ArchiveDamaged));
 
 /// Alice and Bob talk with each other, in a chat and in a channel.
-struct Talk {
-    world: World,
-    bob: App,
+pub(super) struct Talk {
+    pub(super) world: World,
+    pub(super) bob: App,
     chat: ConversationId,
-    room: RoomId,
+    pub(super) room: RoomId,
 }
 
 impl Talk {
     /// They have said something already.
-    async fn begins() -> (Self, App) {
+    pub(super) async fn begins() -> (Self, App) {
         let world = World::new();
         let alice = App::set_up_with_password(&world, ALICE).await;
         let bob = App::set_up(&world, BOB).await;
@@ -40,7 +40,7 @@ impl Talk {
     }
 
     /// Each says something, and the other one hears it.
-    async fn goes_on(&self, alice: &App, what: &str) {
+    pub(super) async fn goes_on(&self, alice: &App, what: &str) {
         for (name, from, to) in [("Alice", alice, &self.bob), ("Bob", &self.bob, alice)] {
             let what = format!("{name}: {what}");
             in_time(&self.world, async || {
@@ -60,7 +60,7 @@ impl Talk {
 
     /// What `app` has of it: of the chat, and of the channel. What no longer
     /// has a text is left out.
-    async fn said(&self, app: &App) -> [Vec<String>; 2] {
+    pub(super) async fn said(&self, app: &App) -> [Vec<String>; 2] {
         let archive = app.account.state().archive.unwrap();
         let said = async |conversation: ConversationId| {
             let all = Window::Latest { limit: 100 };
@@ -75,7 +75,7 @@ impl Talk {
     }
 
     /// The phones say goodbye to each other, which takes a moment.
-    async fn closes(&self, app: App) -> Phone {
+    pub(super) async fn closes(&self, app: App) -> Phone {
         takes(&self.world, TENTH, app.close()).await.0
     }
 

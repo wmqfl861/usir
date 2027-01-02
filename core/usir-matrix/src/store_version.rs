@@ -29,6 +29,13 @@ pub(crate) fn note(dir: &Path) {
     }
 }
 
+/// Takes the note back: stores are missing in `dir` until the app opens it
+/// again, and nobody else is to make them.
+pub(crate) fn forget(dir: &Path) {
+    // With the note the reader would make them, empty ones.
+    let _ = fs::remove_file(dir.join(FILE));
+}
+
 /// Whether every store in `dir` has the form of this version.
 pub(crate) fn is_ours(dir: &Path) -> bool {
     fs::read_to_string(dir.join(FILE)).is_ok_and(|noted| noted == SDK)
@@ -66,5 +73,7 @@ mod tests {
         }
         note(dir.path());
         assert!(is_ours(dir.path()));
+        forget(dir.path());
+        assert!(!is_ours(dir.path()));
     }
 }

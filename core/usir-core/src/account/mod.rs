@@ -21,6 +21,7 @@ mod enter;
 mod file;
 mod key;
 mod leave;
+mod mending;
 mod places;
 mod repair;
 mod standing;
@@ -188,8 +189,9 @@ pub struct State {
     pub losses: Option<Losses>,
     /// Only while what can still be read of the archive is being saved
     /// ([`Online::repair_archive`](crate::Online::repair_archive)), which has
-    /// the account in [`Phase::ArchiveUnavailable`]: how it stood before,
-    /// without what was open.
+    /// the account in [`Phase::ArchiveUnavailable`], and while the stores of
+    /// the device are mended ([`Account::mend`]), in [`Phase::ReadOnly`]: how
+    /// it stood before, without what was open.
     pub before_repair: Option<Arc<Self>>,
 }
 
@@ -288,9 +290,8 @@ impl State {
         }
     }
 
-    /// How the account stands for the user, who sees to a repair of its
-    /// archive ([`Self::before_repair`]) and need not hear that it is away
-    /// until that ends.
+    /// How the account stands for the user, who need not hear what is away
+    /// during a repair ([`Self::before_repair`]) until that ends.
     pub fn to_the_user(&self) -> &Self {
         self.before_repair.as_deref().unwrap_or(self)
     }
@@ -368,6 +369,9 @@ struct Inner {
     closing: watch::Sender<Closing>,
     /// The client of a login that the state had last ([`Inner::let_go`]).
     let_go_of: Mutex<Option<Weak<dyn MatrixGateway>>>,
+    /// When the stores of the device were last mended, by
+    /// [`Clock::uptime`].
+    mended: Mutex<Option<Duration>>,
 }
 
 impl Account {
@@ -412,6 +416,7 @@ impl Account {
             doubts: watch::Sender::default(),
             closing: watch::Sender::default(),
             let_go_of: Mutex::default(),
+            mended: Mutex::default(),
         });
         let mut held = inner.file.try_lock().map_err(|_| {
             let message = "the account is about to change in this process";

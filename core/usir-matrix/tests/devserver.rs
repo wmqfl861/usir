@@ -52,7 +52,7 @@ use usir_testkit::matrix::conformance::{
 use usir_types::clock::timeout;
 use usir_types::crypto::{CrossSigningReset, OldKeyBackups, ReauthCredential, RecoveryOutcome, RecoverySecret};
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, EventEncryption, KeyRule, RoomEvent, StateEvent, SyncItem, TimelineGap, codes,
+    CreateRoom, DeviceInfo, EventEncryption, KeyRule, RoomEvent, Session, StateEvent, SyncItem, TimelineGap, codes,
 };
 use usir_types::push::PushRuleKind;
 use usir_types::{
@@ -219,6 +219,14 @@ impl SynapseHarness {
         stores.get(&account.device_id()).cloned().expect("a device of this run")
     }
 
+    /// The device of `session`, whose stores are `store`.
+    async fn open_again(&self, (dir, key): Store, session: Session) -> TestAccount {
+        let homeserver = self.homeserver_of(&session.user_id);
+        let client = self.open_client(&homeserver, &dir, &key).await;
+        client.restore_session(session).await.expect("restore the session");
+        TestAccount::new(Arc::new(client))
+    }
+
     /// A second look at the crypto store that the device of `account` has
     /// open, by itself and as a crypto machine.
     async fn crypto_store(&self, account: &TestAccount) -> (Arc<DynCryptoStore>, OlmMachine) {
@@ -362,13 +370,18 @@ impl MatrixHarness for SynapseHarness {
     }
 
     async fn reopen(&self, account: TestAccount) -> TestAccount {
+        let store = self.store_of(&account);
         let session = account.matrix.session().expect("session");
-        let (dir, key) = self.store_of(&account);
         drop(account);
-        let homeserver = self.homeserver_of(&session.user_id);
-        let client = self.open_client(&homeserver, &dir, &key).await;
-        client.restore_session(session).await.expect("restore the session");
-        TestAccount::new(Arc::new(client))
+        self.open_again(store, session).await
+    }
+
+    async fn mend(&self, account: TestAccount) -> TestAccount {
+        let store = self.store_of(&account);
+        let session = account.matrix.session().expect("session");
+        drop(account);
+        usir_matrix::mend(&store.0).expect("its keys are there");
+        self.open_again(store, session).await
     }
 
     async fn account_data(&self, account: &TestAccount, event_type: &str) -> Option<Value> {

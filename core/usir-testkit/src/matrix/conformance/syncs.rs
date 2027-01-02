@@ -287,6 +287,67 @@ pub async fn an_unstored_first_sync_comes_again(harness: &dyn MatrixHarness) {
     }
 }
 
+/// A device whose stores were mended has its keys, and the messages to it that
+/// nobody has stored. Its next sync brings the rooms as the first one of a new
+/// device does, with the latest messages, seen or not. And it finds out which
+/// devices of others have come while it was away, although no sync tells it
+/// that.
+pub async fn a_mended_device_goes_on(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let key = new_recovery_key(&bob);
+    bob.crypto.enable_recovery(&key).await.expect("enable recovery");
+    let alice = harness.restart(alice).await;
+    let before = send_text(&bob, &room, "before").await;
+    send_note(&bob, &alice, 0).await;
+    assert_eq!(
+        brought(harness, &alice, &before, 0).await,
+        (vec![before.clone()], vec![0])
+    );
+
+    let session = alice.matrix.session();
+    let second = harness.new_device(&bob).await;
+    second.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    second.crypto.recover(&key).await.expect("recover");
+    let alice = harness.mend(alice).await;
+    assert_eq!(alice.matrix.session(), session);
+    // For some minutes Synapse gives a first sync the answer that it gave the
+    // same request before. Nobody waits this long for one that has news.
+    let another = Duration::from_secs(10 * 60);
+    let items = alice.matrix.sync_once(another).await.expect("sync");
+    assert_eq!(state_events(&items, &room, "m.room.create"), 1, "{items:?}");
+    let messages = items.iter().filter_map(|item| timeline_event(item, &before));
+    assert_eq!(messages.count(), 1, "{items:?}");
+    let notes = items.iter().filter_map(|item| match item {
+        SyncItem::ToDevice(event) if event.event_type == NOTE => event.content["n"].as_u64(),
+        _ => None,
+    });
+    assert_eq!(notes.collect::<Vec<_>>(), [0]);
+    let read = alice
+        .matrix
+        .event(&room, &before)
+        .await
+        .expect("read the message again");
+    assert_eq!(read.content["body"], "before");
+
+    register_peer(harness, &alice, &bob, &room).await;
+    let devices = alice.matrix.devices(&bob.user_id).await.expect("the devices");
+    let vouched_for = devices.iter().filter(|device| device.signed_by.is_some());
+    assert_eq!(vouched_for.count(), 2);
+    let after = send_text(&alice, &room, "after").await;
+    for phone in [&bob, &second] {
+        let got = sync_until(harness, phone, "the message", |item| timeline_event(item, &after)).await;
+        assert_eq!(got.content["body"], "after");
+    }
+    // The syncs go on from there.
+    let last = send_text(&bob, &room, "last").await;
+    send_note(&bob, &alice, 1).await;
+    let (messages, notes) = brought(harness, &alice, &last, 1).await;
+    assert_eq!((messages.last(), notes), (Some(&last), vec![1]));
+    let alice = harness.restart(alice).await;
+    let items = alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    assert_eq!(state_events(&items, &room, "m.room.create"), 0, "{items:?}");
+}
+
 /// The state of its rooms a device has as soon as a sync has brought it. An
 /// app that ended before it stored anything finds it there when it is opened
 /// again, also without a network.
