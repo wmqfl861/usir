@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: try-mutants-core
+on:
+  push:
+    branches: ["claude/wp0-try-mutants-core-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  core:
+    name: ${{ matrix.crate }} ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    env:
+      CARGO_INCREMENTAL: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_NET_RETRY: "10"
+      PROPTEST_RNG_SEED: "1"
+      PROPTEST_CASES: "32"
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - {crate: usir-security, shard: "0/5"}
+          - {crate: usir-security, shard: "2/5"}
+          - {crate: usir-security, shard: "3/5"}
+          - {crate: usir-security, shard: "4/5"}
+          - {crate: usir-types, shard: "0/1"}
+          - {crate: usir-dm, shard: "0/7"}
+          - {crate: usir-dm, shard: "2/7"}
+          - {crate: usir-dm, shard: "4/7"}
+          - {crate: usir-dm, shard: "5/7"}
+          - {crate: usir-dm, shard: "6/7"}
+    steps:
+      - uses: actions/checkout@v6
+      - name: system libraries
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
+      - name: the tool
+        run: cargo install cargo-mutants --version 27.1.0 --locked --debug --target-dir "$RUNNER_TEMP/tool" && rm -rf "$RUNNER_TEMP/tool"
+      # A change can make a test fill the memory, and with it the machine is lost: no
+      # process gets more than 9 GB. What is found is printed at once, so that it stays.
+      - name: mutants
+        working-directory: core
+        run: |
+          ulimit -v 9437184
+          mkdir -p "$RUNNER_TEMP/out/mutants.out"
+          (tail -n +1 -F "$RUNNER_TEMP/out/mutants.out/missed.txt" 2> /dev/null | sed -u 's/^/MISSED /') &
+          timeout --signal=INT --kill-after=120 320m cargo mutants -p ${{ matrix.crate }} --shard ${{ matrix.shard }} \
+            --in-place --colors never --timeout 200 -o "$RUNNER_TEMP/out" > "$RUNNER_TEMP/log" 2>&1 || echo "it ended with $?"
+          kill %1 || true
+      - name: report
+        if: always()
+        run: |
+          tail -3 "$RUNNER_TEMP/log"
+          cd "$RUNNER_TEMP/out/mutants.out"
+          wc -l caught.txt missed.txt timeout.txt unviable.txt
+          echo "== nobody noticed"
+          sort -t: -k1,1 -k2,2n missed.txt
+          echo "== too slow"
+          sort -t: -k1,1 -k2,2n timeout.txt
