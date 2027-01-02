@@ -10,8 +10,9 @@ hears from this one, it goes on sending (``Authenticator.authenticate_request``)
 could not send waits in the same way, until it reaches the other one.
 
 So it does not wait for somebody to write. It sends an empty transaction, which every Matrix
-server takes, to each server that has somebody in a room with somebody of this one, or an answer
-for somebody who is invited to a room there or has applied for one
+server takes, to each server that has somebody in a room with somebody of this one, or somebody
+who is invited to such a room or has applied for it (``common.withdrawals``), or an answer for
+somebody of this one who is invited to a room there or has applied for one
 
 * soon after every start, and
 * once it was cut off from the others and is not any more. To find that out it says hello to one
@@ -88,11 +89,11 @@ PAUSE_S = 0.5
 #: While nobody of another server is in any room, how often it is looked for some.
 NOBODY_MS = 3_600_000
 
-#: The servers of all who are in a room with somebody of this one.
+#: The servers of all who are in a room with somebody of this one, or may come in.
 OTHERS = """
     SELECT DISTINCT substr(state_key, %s(state_key, ':') + 1)
     FROM current_state_events
-    WHERE type = 'm.room.member' AND membership = 'join' AND room_id IN (
+    WHERE type = 'm.room.member' AND membership IN ('join', 'invite', 'knock') AND room_id IN (
         SELECT room_id FROM local_current_membership WHERE membership = 'join'
     )
 """
@@ -126,16 +127,19 @@ class _Insistent:
         return await self._client.get_json(*args, **{**options, "ignore_backoff": True})
 
 
-def servers_that_answer(event: Any) -> set[str]:
-    """Those of whoever invited somebody to a room and of whoever created it, where an
-    application goes. What the invitation says about the room comes from another server."""
-    users = [event.sender]
-    for key in ("invite_room_state", "knock_room_state"):
-        state = event.unsigned.get(key)
-        for stripped in state if isinstance(state, list | tuple) else ():
-            if isinstance(stripped, Mapping) and stripped.get("type") == "m.room.create":
-                users.append(stripped.get("sender"))
-    return {server_of(user) for user in users if isinstance(user, str) and UserID.is_valid(user)}
+def server_that_answers(event: Any) -> str | None:
+    """That of whoever invited somebody of this server to a room or, for an application, that of
+    whoever created the room, where it went. The second is only what another server says, unsigned
+    and unchecked: nothing relies on it."""
+    if event.membership == "invite":
+        return server_of(event.sender)
+    state = event.unsigned.get("knock_room_state")
+    for stripped in state if isinstance(state, list | tuple) else ():
+        if isinstance(stripped, Mapping) and stripped.get("type") == "m.room.create":
+            creator = stripped.get("sender")
+            if isinstance(creator, str) and UserID.is_valid(creator):
+                return server_of(creator)
+    return None
 
 
 class Reconnect:
@@ -289,8 +293,7 @@ class Reconnect:
             return servers, [row[0] for row in txn.fetchall()]
 
         servers, waiting = await self._ctx.api.run_db_interaction("usir_common_others", read)
-        others = set(servers)
-        for event in await self._hs.get_datastores().main.get_events_as_list(waiting):
-            others |= servers_that_answer(event)
+        events = await self._hs.get_datastores().main.get_events_as_list(waiting)
+        others = {*servers, *filter(None, map(server_that_answers, events))}
         allowed = self._ctx.policy.server_allowed
         return sorted(s for s in others if s != self._hs.hostname and allowed(s))

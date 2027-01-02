@@ -27,7 +27,7 @@ from synapse.events import make_event_from_dict
 from test_events import PARSED, validator
 from wp2_fakes import MEMBER, start_server
 
-from usir_synapse.common import error_codes, service
+from usir_synapse.common import error_codes, service, withdrawals
 from usir_synapse.common.ratelimit import Limit
 from usir_synapse.community import (
     ENDED_CHANNEL_MS,
@@ -38,7 +38,6 @@ from usir_synapse.community import (
     preview,
     reconciler,
     store,
-    withdrawals,
 )
 from usir_synapse.community import events as ev
 from usir_synapse.community.rules import (
@@ -397,7 +396,8 @@ KEPT_DAYS = "{} 到 {}".format(
         f"问的一方最多等 {preview.FETCH_TIMEOUT_MS // SECOND} 秒，"
         f"最多读 {answers.SmallObject.MAX_RESPONSE_SIZE // 1024} KiB",
         f"写的理由，最多 {ev.MAX_REASON} 个字符",
-        f"最多等 {withdrawals.TIMEOUT_S} 秒，然后在自己这里记下离开",
+        f"最多等 {withdrawals.TIMEOUT_S} 秒。",
+        f"再补交，{withdrawals.KEPT_MS // DAY} 天以内都来得及",
         f"上的社群满 {departures.GRACE_MS // SECOND} 秒，",
         # Section 6: the number of a request to create a community.
         f"服务器至少记 {store.REQUESTS_KEPT_MS // HOUR} 小时",

@@ -48,6 +48,7 @@ from usir_synapse.common.service import HttpSender, set_up_service_account
 from usir_synapse.common.state import StateStore
 from usir_synapse.common.visits import forget_visits
 from usir_synapse.common.wakeups import Wakeups
+from usir_synapse.common.withdrawals import Withdrawals
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,8 @@ class UsirModule:
         self._wakeups.install()
         self._reconnect = Reconnect(self.ctx)
         self._reconnect.install()
+        self._withdrawals = Withdrawals(self.ctx)
+        self._withdrawals.install()
         self._older_messages = OlderMessages(self.ctx)
         self._older_messages.install()
         self._remote_files = RemoteFiles(self.ctx)
@@ -121,6 +124,7 @@ class UsirModule:
             return False
         ctx.gate.open()
         self._reconnect.start()
+        self._withdrawals.start()
         names = ", ".join(name for name, _, _ in self._subpackages) or "common only"
         logger.info("usir_synapse started: %s", names)
         return True
