@@ -8,7 +8,8 @@
 //!
 //! [`FakeMatrix::set_server_answers`]: super::FakeMatrix::set_server_answers
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::mem;
 
 use usir_types::matrix::{DeviceInfo, KeyRule, Membership, SyncItem, codes};
 use usir_types::{DeviceId, ErrorKind, Result, RoomId, UserId, UsirError};
@@ -19,6 +20,46 @@ use super::{Room, Server};
 /// that it knows.
 #[derive(Default)]
 pub(super) struct Peers(BTreeMap<UserId, Vec<DeviceInfo>>);
+
+/// Whose devices changed since a client started, as the real one notes it.
+#[derive(Default)]
+pub(super) struct Changed {
+    /// The peers of whom the next sync tells.
+    peers: BTreeSet<UserId>,
+    /// Whoever no rule has named so far.
+    others: BTreeSet<UserId>,
+}
+
+impl Changed {
+    /// The devices of `users` changed, while the device keeps to `rules`.
+    pub(super) fn note(&mut self, users: impl Iterator<Item = UserId>, rules: &HashMap<RoomId, KeyRule>) {
+        let is_peer = |user: &UserId| {
+            let mut rules = rules.values();
+            rules.any(|rule| matches!(rule, KeyRule::Direct { peer, .. } if peer == user))
+        };
+        let (peers, others): (Vec<_>, Vec<_>) = users.partition(is_peer);
+        self.peers.extend(peers);
+        self.others.extend(others);
+    }
+
+    /// A rule names `peer` from now on.
+    pub(super) fn is_named(&mut self, peer: &UserId) {
+        if let Some(peer) = self.others.take(peer) {
+            self.peers.insert(peer);
+        }
+    }
+
+    /// Whether the next sync has something to tell.
+    pub(super) fn is_news(&self) -> bool {
+        !self.peers.is_empty()
+    }
+
+    /// What a sync says of that.
+    pub(super) fn tell(&mut self) -> impl Iterator<Item = SyncItem> {
+        let peers = mem::take(&mut self.peers).into_iter();
+        peers.map(|user_id| SyncItem::PeerDevices { user_id })
+    }
+}
 
 impl Server {
     /// The devices of `user` as other accounts see them.
@@ -60,18 +101,14 @@ impl Server {
         !self.changed_peers(me).is_empty()
     }
 
-    /// What a sync of `me`, which keeps to `rules`, says of its peers' devices.
-    pub(super) fn peer_devices(&mut self, me: &(UserId, DeviceId), rules: &HashMap<RoomId, KeyRule>) -> Vec<SyncItem> {
+    /// Those whose devices have changed since the last sync of `me`, which
+    /// knows the new ones from now on.
+    pub(super) fn take_changed_peers(&mut self, me: &(UserId, DeviceId)) -> impl Iterator<Item = UserId> {
         let changed = self.changed_peers(me);
         if let Some(device) = self.device_mut(me) {
             device.peers.0.extend(changed.iter().cloned());
         }
-        let is_peer = |user: &UserId| {
-            let mut rules = rules.values();
-            rules.any(|rule| matches!(rule, KeyRule::Direct { peer, .. } if peer == user))
-        };
-        let told = changed.into_iter().map(|(peer, _)| peer).filter(is_peer);
-        told.map(|user_id| SyncItem::PeerDevices { user_id }).collect()
+        changed.into_iter().map(|(peer, _)| peer)
     }
 
     /// Fails when this server has nothing of `user` and theirs does not answer

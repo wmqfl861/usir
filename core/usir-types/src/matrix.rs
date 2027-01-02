@@ -1073,8 +1073,9 @@ pub enum SyncItem {
     PushRules,
     /// A device of another account came or went. Only of an account that the
     /// [`KeyRule::Direct`] of a room names, not of the thousands of people in
-    /// a community. As with [`SyncItem::OwnDevices`], only devices that show
-    /// encryption keys count.
+    /// a community. When a rule names the account only later, the first sync
+    /// after that tells what has changed since the app started. As with
+    /// [`SyncItem::OwnDevices`], only devices that show encryption keys count.
     ///
     /// The server tells it of accounts that are in a room with this one. As
     /// long as the peer has not come into the direct chat, and shares no
