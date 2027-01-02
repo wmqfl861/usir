@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.7.0
+  version: 0.7.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -112,7 +112,10 @@ paths:
         (fetchReport) with the Matrix discovery rules, and keeps the report only if that
         works. So a forged announcement is dropped: the named server does not know the
         token. The sender retries the announcement with backoff while the token is valid
-        if it got no 200, and gives up on any other 4xx than 429.
+        if it got no 200, and gives up on any other 4xx than 429. One that was answered 200
+        and not followed by a fetch for 10 minutes it makes again, also while the token is
+        valid: this server drops an announcement when its fetch fails, and forgets those
+        that wait when it restarts.
 
         A server that this server does not deal with (blocked, or not interoperating,
         GET /_usir/public/v1/version) gets 403 USIR_GOVERNANCE_SERVER_BLOCKED, and

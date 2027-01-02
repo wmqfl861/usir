@@ -305,6 +305,28 @@ def test_a_room_that_cannot_be_left_does_not_stop_the_rest(
         assert text not in caplog.text
 
 
+@pytest.mark.parametrize("what", ["a server", "a server in private chats", "a community"])
+def test_unblocking_in_the_middle_stops_the_leaves(what: str) -> None:
+    """Nobody is brought back, so an operator who takes a mistake back keeps the others."""
+    communities = Communities({room_id(1)}) if what == "a community" else None
+    s, rooms, blocked = sweep([] if communities else ["spam.example"], communities)
+    started_by = ALICE if what == "a server in private chats" else SPAMMER
+    for n in (1, 2):
+        rooms.add(room_id(n), started_by, ALICE, BOB, SPAMMER)
+    leave = rooms.leave
+
+    async def then_unblocked(user_id: str, room: str, errcode: str) -> None:
+        await leave(user_id, room, errcode)
+        blocked.replace([])
+        if communities is not None:
+            communities.rooms.clear()
+
+    s._leave = then_unblocked
+    assert resolve(s.run()) == SweepResult(rooms=2, left=1)
+    assert rooms.left == [(ALICE, room_id(1))]
+    assert rooms.members(room_id(1)) == {BOB, SPAMMER}
+
+
 def test_running_again_finds_nothing_left_to_do() -> None:
     s, rooms, _ = sweep(["spam.example"])
     rooms.add(room_id(1), SPAMMER, ALICE)
