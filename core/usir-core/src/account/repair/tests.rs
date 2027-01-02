@@ -13,7 +13,8 @@ use usir_types::{ConversationId, MessageId, RoomId, SecretStore as _, Timestamp}
 use super::*;
 use crate::account::Phase;
 use crate::test_phone::{
-    ALICE, Gone, Phone, World, by_mail, devices_of, eventually, has_note, in_time, stands, take_note,
+    ALICE, Gone, Phone, World, by_mail, devices_of, eventually, has_note, in_time, is_done_with_before, stands,
+    take_note,
 };
 
 const MESSAGES: u64 = 300;
@@ -182,6 +183,8 @@ async fn a_login_that_cannot_go_on_is_followed_by_another_one() {
         assert_eq!(stands(&account), SIGNED_IN);
         assert_eq!(count(&account).await, MESSAGES);
         assert!(!account.state().is_logged_in_as(&device));
+        // That one still has its keys, which did not help to go on with it.
+        assert_eq!(is_done_with_before(&account).await, [(device, true)]);
         eventually(|| phone.places() == (1, 1, 2)).await;
         phone.close(account).await;
         assert_eq!(stands(&phone.open().await), SIGNED_IN);

@@ -22,6 +22,9 @@ use usir_types::{DeviceId, ErrorKind, Result, UsirError};
 use super::file::{AccountFile, DeviceEntry, Entry};
 use super::{Account, Inner, Reason};
 
+#[cfg(test)]
+mod tests;
+
 /// How many of these logins are kept: so often the user would have to log in
 /// again before this phone had a minute for it.
 const KEPT: usize = 3;
@@ -46,6 +49,23 @@ impl AccountFile {
             ..device.clone()
         });
         last.into_iter().chain(entry.before.clone()).take(KEPT).collect()
+    }
+
+    /// Whether this phone, which is taking the account over, has keys from
+    /// before for it, and does not know yet whether there is another phone.
+    pub(super) fn may_be_alone(&self) -> bool {
+        let has_before = self.account.as_ref().is_some_and(|entry| !entry.before.is_empty());
+        has_before && self.takeover().is_some_and(|takeover| !takeover.is_alone)
+    }
+
+    /// There is none: the server has the devices `listed`.
+    pub(super) fn note_alone(&mut self, listed: &[DeviceId]) {
+        if let Some(entry) = &mut self.account {
+            entry.check_before(listed, &self.devices);
+        }
+        if let Some(takeover) = self.device_mut().and_then(|device| device.takeover.as_mut()) {
+            takeover.is_alone = true;
+        }
     }
 }
 

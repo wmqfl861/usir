@@ -12,6 +12,7 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_TAKEOVER_NOT_FOUND;
 use usir_types::{DeviceId, ErrorKind, Result, UsirError};
 
+use super::file::AccountFile;
 use super::{Inner, Login, Phase, State};
 
 /// How long this phone waits at most before it asks for more time again. The
@@ -93,18 +94,13 @@ impl Inner {
     /// do so again; `None` when the takeover is over.
     async fn ask_for_time(self: &Arc<Self>, login: &Login, knows_others: &mut bool) -> Option<Duration> {
         if !*knows_others {
-            let own_devices = self.file.lock().await.as_ref().map(|file| file.devices.clone());
-            let own_devices = own_devices.unwrap_or_default();
-            match self.listed(login).await {
-                Ok(listed) if login.is_alone(&listed, &own_devices) => {
-                    self.is_known_to_be_alone(login, &listed).await;
-                    if login.server.complete_takeover().await.is_ok() {
-                        self.takeover_is_done(login).await;
-                        return None;
-                    }
+            match self.is_on_another_phone(login).await {
+                Some(true) => *knows_others = true,
+                Some(false) if login.server.complete_takeover().await.is_ok() => {
+                    self.takeover_is_done(login).await;
+                    return None;
                 }
-                Ok(_) => *knows_others = true,
-                Err(_) => {}
+                _ => {}
             }
         }
         match login.server.keep_takeover().await {
@@ -125,6 +121,10 @@ impl Inner {
             (Phase::TakeoverPending, Some(login)) => login,
             _ => return Err(no_takeover()),
         };
+        if self.file.lock().await.as_ref().is_some_and(AccountFile::may_be_alone) {
+            // The user may be faster than this phone is at finding that out.
+            self.is_on_another_phone(&login).await;
+        }
         let completed = match login.server.complete_takeover().await {
             Ok(()) => self.takeover_is_done(&login).await,
             Err(e) if is_over(&e) => self.when_takeover_is_over(&login).await?,
@@ -174,23 +174,22 @@ impl Inner {
         Ok(Some(false))
     }
 
-    /// Writes down that no other phone has the account which `login` is taking
-    /// over: the devices of it are `listed`.
-    async fn is_known_to_be_alone(&self, login: &Login, listed: &[DeviceId]) {
-        let Ok(mut held) = self.hold().await else { return };
-        if !self.state.borrow().is_taking_over_as(&login.device_id) {
-            return;
+    /// Whether another phone has the account that `login` is taking over, and
+    /// writes it down when there is none. `None` when nobody can tell now.
+    async fn is_on_another_phone(&self, login: &Login) -> Option<bool> {
+        let listed = self.listed(login).await.ok()?;
+        let mut held = self.hold().await.ok()?;
+        let mut file = held.clone()?;
+        if !login.is_alone(&listed, &file.devices) {
+            return Some(true);
         }
-        let Some(mut file) = held.clone() else { return };
-        let own_devices = file.devices.clone();
-        if let Some(entry) = &mut file.account {
-            entry.check_before(listed, &own_devices);
+        let is_taking_over = self.state.borrow().is_taking_over_as(&login.device_id);
+        if is_taking_over && file.may_be_alone() {
+            file.note_alone(&listed);
+            // When this fails, the keys from before stay where they are.
+            let _ = self.commit(&mut held, file).await;
         }
-        if let Some(takeover) = file.device_mut().and_then(|device| device.takeover.as_mut()) {
-            takeover.is_alone = true;
-        }
-        // When this fails, the keys from before stay where they are.
-        let _ = self.commit(&mut held, file).await;
+        Some(false)
     }
 
     /// The account is on this phone, and on no other. Answers `false` when

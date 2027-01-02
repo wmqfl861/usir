@@ -256,7 +256,10 @@ impl Inner {
         let state = match (keep, &mut file.account, ended) {
             (true, Some(entry), Some(reason)) => {
                 entry.device = None;
-                entry.before.clear();
+                // Whoever gives a takeover up leaves everything as it was.
+                if reason != Reason::TakeoverEnded {
+                    entry.before.clear();
+                }
                 now.read_only(reason)
             }
             _ => {

@@ -8,12 +8,15 @@
 //! It also goes on with replacing the key of a key identity, which the user has
 //! begun (`replacement.rs`), once the server has been told: until everything is
 //! made anew, nothing encrypted goes out.
+//!
+//! When the user had to log in again on this phone, it takes the keys of the
+//! account over from the login before ([`Account::devices_before`]).
 
 use std::sync::Arc;
 
 use tokio::sync::watch;
 use usir_security::provider::{DeviceIdentity, Replacement, SetUp};
-use usir_types::Clock;
+use usir_types::{Clock, Result};
 
 use super::modules::Turn;
 use super::pace::Pace;
@@ -90,21 +93,49 @@ pub(super) async fn keep_set_up(
         let done = tokio::select! {
             biased;
             _ = user.wait_for(|contact| contact.at_keys > 0) => continue,
-            done = identity.set_up_with(&*login.server, &|_| {}) => done,
+            done = set_up(&identity, &login, &account, &says) => done,
         };
         pace.done(&done, clock.now(), now);
-        match &done {
-            Ok(set_up) => {
-                says.send_replace(Some(*set_up));
-            }
-            Err(e) => {
-                account.refused(&login.device_id, e).await;
-                if is_shutting_out(&identity).await {
-                    pace.hurry(e, clock.now());
-                }
+        if let Err(e) = &done {
+            account.refused(&login.device_id, e).await;
+            if is_shutting_out(&identity).await {
+                pace.hurry(e, clock.now());
             }
         }
     }
+}
+
+/// Has `identity` set up what it can, with the keys that the phone still has
+/// from the logins before `login`.
+async fn set_up(
+    identity: &DeviceIdentity,
+    login: &Login,
+    account: &Account,
+    says: &watch::Sender<Option<SetUp>>,
+) -> Result<()> {
+    let mut before = Vec::new();
+    for id in account.devices_before(&login.device_id).await? {
+        let device = account.open_before(&id).await?;
+        let has_no_more = match &device {
+            Some(device) => identity.take_private_keys_of(device).await?,
+            None => true,
+        };
+        before.push((id, device, has_no_more));
+    }
+    let set_up = identity.set_up_with(&*login.server, &|_| {}).await?;
+    // For who waits for that. The room keys of a long history take a while.
+    says.send_replace(Some(set_up));
+    for (id, device, has_no_more) in before {
+        if let Some(device) = device {
+            identity.take_room_keys_of(&device).await?;
+        }
+        // Once this phone holds the identity of the account, no other one is
+        // needed any more.
+        if has_no_more || set_up != SetUp::NotHeld {
+            account.forget_before(&id).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether the user has given the account a new key or a new encryption

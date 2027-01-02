@@ -283,7 +283,7 @@ impl DeviceIdentity {
             }),
             _ => None,
         };
-        let mut keys = PrivateKeys {
+        let keys = PrivateKeys {
             cross_signing,
             key_backup,
         };
@@ -295,21 +295,7 @@ impl DeviceIdentity {
             self.keep_record_key_of_backup(record_key).await?;
         }
         if keys != PrivateKeys::default() {
-            let failed_with = |taken: &Result<_>, code: &str| taken.as_ref().is_err_and(|e: &UsirError| e.code == code);
-            let mut taken = self.crypto.import_private_keys(&keys).await;
-            if failed_with(&taken, matrix_codes::CROSS_SIGNING_MISMATCH)
-                && keys.key_backup.is_some()
-                && keys.cross_signing.take().is_some()
-            {
-                // The key backup may still be the same one, for a device that
-                // holds the present private keys itself.
-                taken = self.crypto.import_private_keys(&keys).await;
-            }
-            let of_another_identity = failed_with(&taken, matrix_codes::CROSS_SIGNING_MISMATCH)
-                || failed_with(&taken, matrix_codes::CROSS_SIGNING_KEYS_MISSING);
-            if !of_another_identity {
-                taken?;
-            }
+            self.take_private_keys(keys).await?;
         }
         if let Some(own) = self.own().await?.filter(|own| own.user_id == front.user_id)
             && let Some(declaration) = front
@@ -325,6 +311,27 @@ impl DeviceIdentity {
             Some(Err(_)) | None => {}
         }
         Ok(KeysTaken::All)
+    }
+
+    /// Takes the private keys `keys`, which this account had somewhere else, as
+    /// far as they are its present ones. Answers whether they were.
+    pub(super) async fn take_private_keys(&self, mut keys: PrivateKeys) -> Result<bool> {
+        let failed_with = |taken: &Result<_>, code: &str| taken.as_ref().is_err_and(|e: &UsirError| e.code == code);
+        let mut taken = self.crypto.import_private_keys(&keys).await;
+        if failed_with(&taken, matrix_codes::CROSS_SIGNING_MISMATCH)
+            && keys.key_backup.is_some()
+            && keys.cross_signing.take().is_some()
+        {
+            // The key backup may still be the same one, for a device that
+            // holds the present private keys itself.
+            taken = self.crypto.import_private_keys(&keys).await;
+        }
+        let of_another_identity = failed_with(&taken, matrix_codes::CROSS_SIGNING_MISMATCH)
+            || failed_with(&taken, matrix_codes::CROSS_SIGNING_KEYS_MISSING);
+        match of_another_identity {
+            true => Ok(false),
+            false => taken.map(|_| true),
+        }
     }
 
     /// Takes room keys of a backup.
