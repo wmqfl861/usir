@@ -58,8 +58,20 @@ impl TaskShared {
         self.lock().latest.clone()
     }
 
+    /// Sends a progress update to every listener.
+    pub(crate) fn progress(&self, progress: TaskProgress) {
+        let mut state = self.lock();
+        state.sinks.retain(|sink| sink.add(progress.clone()).is_ok());
+        state.latest = Some(progress);
+    }
+
     pub(crate) fn cancel(&self) {
         self.cancelled.send_replace(true);
+    }
+
+    /// Whether the app asked the task to stop.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        *self.cancelled.borrow()
     }
 
     /// The outcome, once the task has ended.
@@ -93,14 +105,17 @@ impl TaskReporter {
 
     /// Sends a progress update to every listener.
     pub(crate) fn progress(&self, progress: TaskProgress) {
-        let mut state = self.shared.lock();
-        state.sinks.retain(|sink| sink.add(progress.clone()).is_ok());
-        state.latest = Some(progress);
+        self.shared.progress(progress);
     }
 
     /// Whether the app asked the task to stop.
     pub(crate) fn is_cancelled(&self) -> bool {
-        *self.shared.cancelled.borrow()
+        self.shared.is_cancelled()
+    }
+
+    /// The task, for what says how far it is and cannot have this.
+    pub(crate) fn task(&self) -> Arc<TaskShared> {
+        Arc::clone(&self.shared)
     }
 
     /// Completes once the app asks the task to stop.

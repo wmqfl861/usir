@@ -566,6 +566,9 @@ struct Device {
     /// Whose user signatures count, as it was when this was locked.
     signer: Option<Signer>,
     subscribers: Subscribers<IdentityEvent>,
+    /// Test control: the next `confirm_contact` fails with this, and changes
+    /// nothing ([`FakeIdentity::fail_next_confirm`]).
+    fail_next_confirm: Option<UsirError>,
 }
 
 /// Why what a device stores as its key identity cannot be read.
@@ -1271,12 +1274,20 @@ impl FakeIdentity {
                 declared: None,
                 signer: None,
                 subscribers: Subscribers::new(),
+                fail_next_confirm: None,
             }),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, Device> {
         self.state.lock().expect("fake identity lock")
+    }
+
+    /// Test control: the next [`IdentityProvider::confirm_contact`] fails with
+    /// `error`, as when the phone has no space to save the confirmation, and
+    /// changes nothing.
+    pub fn fail_next_confirm(&self, error: UsirError) {
+        self.lock().fail_next_confirm = Some(error);
     }
 
     fn session_user(&self) -> Result<UserId> {
@@ -2291,6 +2302,9 @@ impl IdentityProvider for FakeIdentity {
 
     async fn confirm_contact(&self, user: &UserId, shown: &ShownIdentity) -> Result<IdentityCheck> {
         let mut device = self.remembering().await?;
+        if let Some(error) = device.fail_next_confirm.take() {
+            return Err(error);
+        }
         let (fetched, check) = self.last_reread(&device, user)?;
         let master_key = check.master_key.clone().ok_or_else(|| {
             UsirError::new(

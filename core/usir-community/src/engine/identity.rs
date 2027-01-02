@@ -34,6 +34,7 @@
 //! [`MatrixGateway::invite_with_history`]: usir_types::MatrixGateway::invite_with_history
 
 use async_trait::async_trait;
+use usir_types::identity::codes as contact_codes;
 use usir_types::identity::{ContactAction, DeclarationStatus, IdentityCheck, IdentityVerdict, Registration};
 
 use super::*;
@@ -97,8 +98,12 @@ impl Engine {
     /// then goes on, as long as the account still uses it. Fails with the
     /// first of these codes when a later check found something else: then
     /// the call asks again. Fails with `ErrorKind::NotFound` when no call
-    /// asked since the engine was made. After any other error the user can
-    /// confirm once more.
+    /// asked since the engine was made. Only a `Conflict` that tells the
+    /// contact's check apart (`USIR_SECURITY_CHECK_CHANGED`,
+    /// `USIR_SECURITY_NOT_CONFIRMABLE`) counts as the identity changing; any
+    /// other error — for one, no space to save the confirmation
+    /// (`USIR_ARCHIVE_STORAGE_FULL`) — passes through unchanged and the
+    /// question stays, so the user can confirm once more.
     pub async fn confirm_identity(&self, user: &UserId) -> Result<()> {
         let shown = self.lock().asked.get(user).cloned();
         let shown = shown.ok_or_else(|| UsirError::not_found("no question about this account"))?;
@@ -110,7 +115,10 @@ impl Engine {
                 inner.reports.confirmed(user, now);
                 Ok(())
             }
-            Err(e) if e.kind == ErrorKind::Conflict => {
+            Err(e)
+                if e.kind == ErrorKind::Conflict
+                    && (e.code == contact_codes::CHECK_CHANGED || e.code == contact_codes::NOT_CONFIRMABLE) =>
+            {
                 self.lock().asked.remove(user);
                 Err(identity_changed())
             }

@@ -52,6 +52,8 @@ from usir_synapse.governance.handover import (
     ANNOUNCE_PATH,
     INBOUND_FETCHES,
     INBOUND_WAITING_PER_CALLER,
+    PICKUP_WAIT_MS,
+    TASK_INTERVAL_MS,
     TTL_MS,
     CopyInvalid,
     PeerError,
@@ -509,6 +511,57 @@ def test_an_unreachable_server_is_asked_again_with_backoff(net: Any) -> None:
     assert handed_over(hs1, report_id) == [("peer_server", THERE, "picked_up")]
 
 
+def announcements(network: Network) -> list[str]:
+    """The tokens of the announcements that went to the other server."""
+    return [b["pickup_token"] for _, to, path, b in network.sent if (to, path) == (THERE, ANNOUNCE)]
+
+
+@pytest.mark.parametrize("restarted", ["nobody", HERE, THERE])
+def test_a_report_that_was_not_picked_up_is_announced_again(net: Any, restarted: str) -> None:
+    """The other server took the announcement, but this one could not be reached when it
+    came for the report: it forgets the announcement then, as it does when it restarts."""
+    hs1, hs2, network, _ = net
+    network.down.add(HERE)
+    report_id = submit(hs1, report_body(dm(), room(DM_CAROL, "$carol")))
+    network.settle()
+    network.down.clear()
+    if restarted == HERE:
+        hs1.governance.handovers._pending.clear()
+    hs1.api.clock.advance(PICKUP_WAIT_MS - 1)
+    tick(hs1)
+    network.settle()
+    assert len(announcements(network)) == 1
+    assert handed_over(hs1, report_id) == [("peer_server", THERE, "pending")]
+    hs1.api.clock.advance(1)
+    tick(hs1)
+    network.settle()
+    assert len(inbound(hs2)) == 1
+    assert handed_over(hs1, report_id) == [("peer_server", THERE, "picked_up")]
+    first, second = announcements(network)
+    # Only its hash is in the database: a restart takes the token along.
+    assert (first == second) is (restarted != HERE)
+    for _ in range(10):
+        hs1.api.clock.advance(TTL_MS // 10)
+        tick(hs1)
+    assert len(announcements(network)) == 2
+
+
+def test_a_report_that_nobody_picks_up_is_announced_until_its_hour_is_over(net: Any) -> None:
+    hs1, hs2, network, directory = net
+    network.down.add(HERE)
+    report_id = submit(hs1, report_body(community()))
+    network.settle()
+    for _ in range(4 * TTL_MS // TASK_INTERVAL_MS):
+        hs1.api.clock.advance(TASK_INTERVAL_MS)
+        tick(hs1)
+        network.settle()
+    times = TTL_MS // PICKUP_WAIT_MS
+    assert len(announcements(network)) == len(directory.announced) == times
+    assert len({body["pickup_token"] for body in directory.announced}) == 1
+    assert {state for _, _, state in handed_over(hs1, report_id)} == {"expired"}
+    assert inbound(hs2) == []
+
+
 def test_a_server_that_refuses_is_not_asked_again(net: Any) -> None:
     hs1, hs2, network, _ = net
     resolve(hs2.governance.blocked.put(HERE, None, 1))
@@ -521,11 +574,13 @@ def test_a_server_that_refuses_is_not_asked_again(net: Any) -> None:
     assert handed_over(hs1, report_id) == [("peer_server", THERE, "pending")]
 
 
-def test_a_pickup_whose_announcement_answer_got_lost_is_not_announced_again(net: Any) -> None:
+@pytest.mark.parametrize("lost", [True, False])
+def test_who_picks_up_before_answering_is_not_told_again(net: Any, lost: bool) -> None:
     hs1, _, network, _ = net
 
     class Quick(Directory):
-        """Picks the report up at once, but its answer to the announcement is lost."""
+        """Picks the report up at once; its answer to the announcement comes later, or is
+        lost."""
 
         async def announce(self, body: dict[str, Any]) -> None:
             self.announced.append(dict(body))
@@ -538,12 +593,16 @@ def test_a_pickup_whose_announcement_answer_got_lost_is_not_announced_again(net:
             )
             status, _ = await hs1.module.ctx.router.dispatch(Group.PUBLIC, request)
             assert status == 200
-            raise PeerError(None)
+            if lost:
+                raise PeerError(None)
 
     quick = Quick()
     hs1.governance.handovers.directory = quick
     report_id = submit(hs1, report_body(community(), forward=False))
     network.settle()
+    [row] = resolve(hs1.governance.handovers.store.of_report(report_id))
+    assert row.next_try_ts is None
+    assert hs1.governance.handovers._pending[report_id].tokens == {}
     for _ in range(10):
         hs1.api.clock.advance(TTL_MS // 10 - 1)
         tick(hs1)

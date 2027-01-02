@@ -523,6 +523,52 @@ class MockAuthApi with MockOpaque implements AuthApi {
     return task;
   }
 
+  /// Whether [repairArchive] waits for the test, which then ends the tasks in
+  /// [repairs].
+  bool holdRepair = false;
+
+  /// The tasks of [repairArchive] so far, the latest last.
+  final List<MockTaskHandle> repairs = [];
+
+  /// What [repairArchive] cannot save.
+  ArchiveLosses? losses;
+
+  /// Whether [repairArchive] loses something that the core library itself
+  /// keeps, so that the user has to log in again.
+  bool repairEndsLogin = false;
+
+  /// What [repairArchive] fails with, for example [MockErrors.storageFull].
+  UsirError? repairError;
+
+  @override
+  Stream<ArchiveState> archiveState() => phone.archive.stream();
+
+  @override
+  Future<TaskHandle> repairArchive() async {
+    final task = MockTaskHandle();
+    repairs.add(task);
+    final session = phone.session.value;
+    if (session.userId == null && !phone.archive.value.damaged) {
+      task.finish(MockErrors.noSession);
+      return task;
+    }
+    // Before whoever waits for the task hears that it is over.
+    task
+        .wait()
+        .then((_) => phone.repair(lost: losses, endsLogin: repairEndsLogin))
+        .ignore();
+    if (!holdRepair) scheduleMicrotask(() => task.finish(repairError));
+    return task;
+  }
+
+  @override
+  Future<void> markLossesSeen() async {
+    final now = phone.archive.value;
+    if (now.lost != null) {
+      phone.archive.value = ArchiveState(damaged: now.damaged);
+    }
+  }
+
   /// The second verifications the app was asked for so far, the latest
   /// last.
   final List<MockReauth> reauths = [];

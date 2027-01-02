@@ -16,8 +16,8 @@ The directory only uses what it pulls (``listing``), so a submission (``POST
   community or take that back.
 
 A community that is not listed is never named to the directory, unless the directory
-was last told that it was listed: then it hears again, until it has pulled, got 404 and
-delisted it.
+was last told that it was listed, or may have been: no answer does not mean that it heard
+nothing. Then it hears again, until it has pulled, got 404 and delisted it.
 
 What the directory answers is kept, for the community's owner and the operators
 (``answers``). When it could not get the listing from this server, or has yet to try,
@@ -37,7 +37,7 @@ import logging
 import re
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from synapse.module_api import ModuleApi
@@ -141,6 +141,15 @@ def _row(values: tuple[Any, ...]) -> Submission:
     )
 
 
+def _get_txn(t: Any, space_id: str) -> Submission | None:
+    t.execute(
+        f"SELECT {_COLUMNS} FROM usir_directory_submissions WHERE space_id = ?",  # noqa: S608
+        (space_id,),
+    )
+    row = t.fetchone()
+    return None if row is None else _row(row)
+
+
 def _int(value: Any) -> int | None:
     return None if value is None else int(value)
 
@@ -186,16 +195,7 @@ class SubmissionStore:
         return await self._api.run_db_interaction("usir_directory_due", txn)
 
     async def get(self, space_id: str) -> Submission | None:
-        def txn(t: Any) -> Submission | None:
-            t.execute(
-                f"SELECT {_COLUMNS} FROM usir_directory_submissions"  # noqa: S608
-                " WHERE space_id = ?",
-                (space_id,),
-            )
-            row = t.fetchone()
-            return None if row is None else _row(row)
-
-        return await self._api.run_db_interaction("usir_directory_get", txn)
+        return await self._api.run_db_interaction("usir_directory_get", _get_txn, space_id)
 
     async def page(self, after: str, limit: int, *, problems: bool) -> list[Submission]:
         """In the order of the space IDs, those after ``after``."""
@@ -211,18 +211,32 @@ class SubmissionStore:
 
         return await self._api.run_db_interaction("usir_directory_page", txn)
 
-    async def claim(self, space_id: str, due_ts: int, until_ts: int) -> bool:
-        """Take a due row; False if another process took it or it changed meanwhile."""
+    async def claim(self, space_id: str, due_ts: int, until_ts: int) -> Submission | None:
+        """Take a due row, as it is now but for ``due_ts``, when it was due: it may have
+        waited for others since it was read, and its community have changed. None if another
+        process took it meanwhile."""
 
-        def txn(t: Any) -> bool:
+        def txn(t: Any) -> Submission | None:
             t.execute(
                 "UPDATE usir_directory_submissions SET due_ts = ?"
                 " WHERE space_id = ? AND due_ts = ?",
                 (until_ts, space_id, due_ts),
             )
-            return bool(t.rowcount == 1)
+            row = _get_txn(t, space_id) if t.rowcount == 1 else None
+            return None if row is None else replace(row, due_ts=due_ts)
 
         return await self._api.run_db_interaction("usir_directory_claim", txn)
+
+    async def told(self, space_id: str) -> None:
+        """The directory is about to hear of a listed community for the first time."""
+
+        def txn(t: Any) -> None:
+            t.execute(
+                "UPDATE usir_directory_submissions SET listed = ? WHERE space_id = ?",
+                (True, space_id),
+            )
+
+        await self._api.run_db_interaction("usir_directory_told", txn)
 
     async def answered(
         self,
@@ -436,13 +450,14 @@ class Submitter:
             if now < self._paused_until or row.due_ts is None:
                 break
             claim_ts = now + CLAIM_MS
-            if not await self.store.claim(row.space_id, row.due_ts, claim_ts):
+            claimed = await self.store.claim(row.space_id, row.due_ts, claim_ts)
+            if claimed is None:
                 continue
             try:
-                await self._submit(row, claim_ts)
+                await self._submit(claimed, claim_ts)
             except Exception:
                 logger.exception("submitting a community to the directory failed")
-                await self._failed(row, claim_ts)
+                await self._failed(claimed, claim_ts)
             sent += 1
         return sent
 
@@ -451,6 +466,8 @@ class Submitter:
         if not listed and not row.listed:
             await self.store.forget(row.space_id, claim_ts)
             return
+        if not row.listed:
+            await self.store.told(row.space_id)
         try:
             ask = await self._asks.of(row.space_id)
             answer = await self._client.submit(self._server_name, row.space_id, ask)
@@ -509,7 +526,12 @@ class Submitter:
         elif not listed and now - row.changed_ts > GIVE_UP_MS:
             await self.store.delisted(row.space_id, claim_ts, now)
         else:
-            wait_ms = self._wait(now - row.changed_ts, RESUBMIT_MS)
+            # Twice as long as after its last answer; but it may hear of the change only now,
+            # or have had to begin again, because it was down.
+            last_ts, waited_ms = row.answered_ts or 0, 0
+            if row.failures == 0 and last_ts >= row.changed_ts:
+                waited_ms = (row.due_ts or now) - last_ts
+            wait_ms = self._wait(2 * waited_ms, RESUBMIT_MS)
             await self.store.later(row.space_id, claim_ts, answered_ts=now, next_ts=now + wait_ms)
 
     async def _refused(

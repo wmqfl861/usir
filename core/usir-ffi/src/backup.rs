@@ -55,12 +55,15 @@ pub(crate) fn run<T: Send + 'static>(
 
 /// Tells the app how far a task is, and stops it once the app wants that.
 /// Nothing else stops it: when it ends, the file that it had begun is gone.
-pub(crate) fn steps<P: Into<TaskProgress>>(reporter: &TaskReporter) -> impl Fn(P) -> Result<(), UsirError> {
-    |progress| {
-        if reporter.is_cancelled() {
+pub(crate) fn steps<P: Into<TaskProgress>>(
+    reporter: &TaskReporter,
+) -> impl Fn(P) -> Result<(), UsirError> + Send + use<P> {
+    let task = reporter.task();
+    move |progress| {
+        if task.is_cancelled() {
             return Err(cancelled_error());
         }
-        reporter.progress(progress.into());
+        task.progress(progress.into());
         Ok(())
     }
 }

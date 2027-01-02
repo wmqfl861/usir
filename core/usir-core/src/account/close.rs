@@ -3,23 +3,24 @@
 //! How the app lets go of the account while its process goes on
 //! ([`Account::close`]).
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, Weak};
 use std::time::Duration;
 
 use tokio::sync::MutexGuard;
+use usir_store::SqlArchive;
 use usir_types::clock::timeout;
-use usir_types::{Result, UsirError};
+use usir_types::{MatrixGateway, Result, UsirError};
 
 use super::file::AccountFile;
-use super::{Account, Inner};
+use super::{Account, Inner, Login};
 use crate::disk::blocking;
 
 /// How long a server has for its answer in the middle of a change: a login
 /// that is nearly through gets in.
 const LAST_ANSWERS: Duration = Duration::from_secs(5);
 
-/// How long whoever uses the login or the archive has to let go of them, and
-/// how long until this looks again.
+/// How long whoever uses the login or the archive has to let go of them when
+/// the app closes, and how long until [`Inner::let_go`] looks again.
 const LETS_GO: Duration = Duration::from_secs(2);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
@@ -49,6 +50,40 @@ impl Inner {
     pub(super) async fn answer<T>(&self, request: impl Future<Output = Result<T>>) -> Result<T> {
         let answer = self.unless_closing(request).await;
         answer.unwrap_or_else(|| Err(UsirError::network("the app is closing")))
+    }
+
+    /// Waits until nobody uses `login` any more, for `limit` at most, and
+    /// closes `archive`, for everybody. The state has neither of them any
+    /// longer.
+    pub(super) async fn let_go(&self, archive: Option<Arc<SqlArchive>>, login: Option<Login>, limit: Duration) {
+        if let Some(login) = login {
+            *self.let_go_of() = Some(Arc::downgrade(&login.device.matrix));
+        }
+        let is_let_go = async {
+            while !self.is_let_go() {
+                self.clock.sleep(LOOK_AGAIN).await;
+            }
+        };
+        let _ = timeout(&*self.clock, limit, is_let_go).await;
+        if let Some(archive) = archive {
+            let closed = blocking("close the archive", move || {
+                archive.close();
+                Ok(())
+            });
+            let _ = closed.await;
+        }
+    }
+
+    /// Whether nobody has the login any more that [`Self::let_go`] was for.
+    /// Two of them with the same keys would encrypt different messages with
+    /// one key.
+    pub(super) fn is_let_go(&self) -> bool {
+        let client = self.let_go_of();
+        client.as_ref().is_none_or(|client| client.strong_count() == 0)
+    }
+
+    fn let_go_of(&self) -> std::sync::MutexGuard<'_, Option<Weak<dyn MatrixGateway>>> {
+        self.let_go_of.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Waits for `what`, but not once the app closes.
@@ -86,24 +121,8 @@ impl Account {
         now.new_phone = None;
         inner.state.send_replace(now);
         drop(held);
-
-        // Two of them with the same keys would encrypt different messages with
-        // one key. Nobody uses this one any more, but for requests that need
-        // none.
-        let client = login.map(|login| Arc::downgrade(&login.device.matrix));
-        let is_let_go = async || {
-            while client.as_ref().is_some_and(|client| client.strong_count() > 0) {
-                inner.clock.sleep(LOOK_AGAIN).await;
-            }
-        };
-        let _ = timeout(&*inner.clock, LETS_GO, is_let_go()).await;
-        if let Some(archive) = archive {
-            let closed = blocking("close the archive", move || {
-                archive.close();
-                Ok(())
-            });
-            let _ = closed.await;
-        }
+        // Nobody uses the login any more, but for requests that need no keys.
+        inner.let_go(archive, login, LETS_GO).await;
     }
 
     /// Whether the app is not closing.

@@ -166,7 +166,7 @@ impl Core {
 
     /// Ends what goes on here and lets go of what is on the phone, whoever still
     /// has this. What they call from now on fails with `USIR_CLIENT_CLOSED`.
-    async fn close(&self) {
+    pub(crate) async fn close(&self) {
         self.registering.0.abort();
         self.closes.send_replace(true);
         self.online.close().await;
