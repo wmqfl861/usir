@@ -20,8 +20,8 @@ use super::network::Reached;
 use super::recovering::Real;
 use super::resetting::{Before, backup, is_another, is_as_before, logged_in_again, opened_again, with_everything};
 use super::setting_up::{
-    BACKUP_SECRET, DAY, DEFAULT_KEY, MASTER_SECRET, default_key, reads_message, try_to_write, with_the_words_of,
-    write_another,
+    BACKUP_SECRET, DAY, DEFAULT_KEY, MASTER_SECRET, damage, default_key, reads_message, try_to_write,
+    with_the_words_of, write_another,
 };
 use super::*;
 use crate::stored_key::StoredKey;
@@ -1472,6 +1472,52 @@ fn nothing_is_made_anew_for_a_key_that_leaked() {
         assert_eq!(concerns(&next).await, []);
         for message in &replacing.before.messages {
             assert!(reads_message(&next, message).await);
+        }
+    });
+}
+
+/// A phone with the 12 words goes by the chain in secret storage. Once a day a
+/// phone in use makes sure that it is there, and writes it again when nobody
+/// could read it, but not because the connection has broken.
+#[test]
+fn a_phone_in_use_keeps_the_chain_readable() {
+    let harness = RealIdentityHarness::new();
+    let world = World::new(&harness);
+    block_on(async {
+        let replacing = world.about_to_replace(1864).await;
+        let phone = &replacing.before.phone;
+        let (server, user) = (world.reached_by(phone), phone.user_id());
+        assert_eq!(phone.identity.replace_key(&server, QUIET).await, Ok(SetUp::Ready));
+        let recovery = replacing.new.0.recovery().unwrap();
+        let chain = async || phone.client.secret(&recovery, IDENTITY_CHAIN_SECRET).await;
+        let whole = chain().await.unwrap().expect("it is there");
+        let writes_a_day_later = async || {
+            harness.clock.advance(DAY);
+            harness.network.requests();
+            let set_up = phone.identity.set_up_with(&server, QUIET).await;
+            let requests = harness.network.requests();
+            (set_up, requests.iter().filter(|name| **name == "set_secret").count())
+        };
+        for answered in 0.. {
+            harness.network.break_after(answered, false);
+            let (set_up, writes) = writes_a_day_later().await;
+            assert_eq!(writes, 0, "after {answered}");
+            if !harness.network.mend() {
+                assert!(answered > 3, "{answered}");
+                assert_eq!(set_up, Ok(SetUp::Ready));
+                break;
+            }
+        }
+        for is_damaged in [true, false] {
+            if is_damaged {
+                damage(&world.setup, &user, IDENTITY_CHAIN_SECRET);
+            } else {
+                let nonsense = SecretBytes::new(b"nonsense".to_vec());
+                let written = phone.client.set_secret(&recovery, IDENTITY_CHAIN_SECRET, &nonsense);
+                written.await.unwrap();
+            }
+            assert_eq!(writes_a_day_later().await, (Ok(SetUp::Ready), 1));
+            assert_eq!(chain().await.unwrap().unwrap().expose(), whole.expose());
         }
     });
 }

@@ -202,6 +202,7 @@ mod tests {
             "hs1.usir.test:8448",
             "[::1]",
             "[::1]:8008",
+            "[::ffff:1.2.3.4]",
             "127.0.0.1",
             "a",
         ] {
@@ -214,6 +215,7 @@ mod tests {
             "hs1:123456",
             "[::1",
             "[]",
+            "[::1%0]",
             "a b",
             "hs1.usir.test\n",
             "HS1.usir.test",
@@ -232,5 +234,25 @@ mod tests {
         assert_eq!(parse(&upper), Err(AccountIdError::InvalidServerName));
         assert_eq!(user_id("ua", "Hs1.usir.test"), Err(AccountIdError::InvalidServerName));
         assert_eq!(parse("@uaaaaaaaaaaaaaaaa:"), Err(AccountIdError::NotAUsirAccountId));
+    }
+
+    /// Both an account ID and a server name have at most 255 characters.
+    #[test]
+    fn the_longest_ones() {
+        let localpart = regular_localpart(&[7; REGULAR_RANDOM_BYTES]);
+        let server = |length: usize| "a".repeat(length);
+        for (length, is_one) in [(254, true), (255, true), (256, false)] {
+            assert_eq!(is_server_name(&server(length)), is_one, "a server name of {length}");
+            let server = server(length - "@:".len() - localpart.len());
+            let id = format!("@{localpart}:{server}");
+            assert_eq!(id.len(), length);
+            let expected = if is_one {
+                Ok(id.clone())
+            } else {
+                Err(AccountIdError::TooLong)
+            };
+            assert_eq!(user_id(&localpart, &server), expected, "an ID of {length}");
+            assert_eq!(parse(&id).map(|_| id.clone()), expected, "an ID of {length}");
+        }
     }
 }

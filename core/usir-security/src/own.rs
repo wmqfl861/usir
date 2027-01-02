@@ -970,7 +970,8 @@ pub(crate) mod tests {
     }
 
     /// A seed that is there is not written again, and one of a later version
-    /// is not written over. One that nobody can read any more is replaced.
+    /// is not written over. One that nobody can read any more is replaced, and
+    /// so is the one of another key.
     #[test]
     fn the_seed_is_written_only_when_it_has_to_be() {
         block_on(async {
@@ -987,9 +988,13 @@ pub(crate) mod tests {
             store_seed(&secrets, &key.seed).await.unwrap();
             assert_eq!(written(), 2);
             assert!(OwnKey::read(&secrets).await.unwrap().is_some());
+            change(&store, SEED_NAME, |bytes| bytes[1] ^= 1).await;
+            store_seed(&secrets, &key.seed).await.unwrap();
+            assert_eq!(written(), 3);
+            assert!(OwnKey::read(&secrets).await.unwrap().is_some());
             change(&store, SEED_NAME, |bytes| bytes[0] = 2).await;
             let error = key.store(&secrets).await.unwrap_err();
-            assert_eq!((error.code.as_str(), written()), (codes::KEY_IDENTITY_NEWER, 2));
+            assert_eq!((error.code.as_str(), written()), (codes::KEY_IDENTITY_NEWER, 3));
         });
     }
 
@@ -1017,6 +1022,8 @@ pub(crate) mod tests {
                 let current = key.own.chain.current_key();
                 let secrets = phone_with(&key).await;
                 let next = successor(&key, 5);
+                // One step on from the key that is here, and no further.
+                successor(&next, 6).store_as_next(&secrets).await.unwrap_err();
                 next.store_as_next(&secrets).await.unwrap();
                 assert_eq!(both(&secrets).await, [Some(current), Some(public_key(5))]);
                 assert_eq!(secrets.names(), [SECRET_NAME, SEED_NAME, SECOND_SEED_NAME]);

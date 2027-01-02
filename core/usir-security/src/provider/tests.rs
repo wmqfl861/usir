@@ -1490,6 +1490,40 @@ fn checks_at_once_forget_nothing() {
     });
 }
 
+/// A contact that makes a new encryption identity has a minute to declare it.
+/// From then on it is overdue, until the declaration is there. Only a check
+/// finds that out.
+#[test]
+fn a_contact_has_a_minute_to_declare_a_new_identity() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let bob = setup.key_account(532).await;
+        let carol = setup.regular_account("carol", 533).await;
+        let user = bob.user_id();
+        bob.identity.publish_declaration().await.unwrap();
+        let declared = setup.server.shown_identity(&user).unwrap();
+        let is_overdue = async || carol.identity.is_overdue(&user).await.unwrap();
+        assert!(!is_overdue().await, "nobody has looked yet");
+        carol.check(&user).await;
+        assert!(!is_overdue().await);
+
+        setup.server.replace_identity(&user).unwrap();
+        for (later, expected) in [(0, false), (59, false), (1, true)] {
+            harness.clock.advance(Duration::from_secs(later));
+            assert!(!is_overdue().await);
+            carol.check(&user).await;
+            assert_eq!(is_overdue().await, expected, "{later} s later");
+        }
+        assert!(restarted(&carol.identity).is_overdue(&user).await.unwrap());
+
+        setup.server.show_identity(&user, &declared).unwrap();
+        assert!(is_overdue().await);
+        carol.check(&user).await;
+        assert!(!is_overdue().await);
+    });
+}
+
 /// A root ID known from two accounts: when one of them cannot be checked
 /// again, a third account does not count as checked against them.
 #[test]
