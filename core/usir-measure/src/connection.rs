@@ -283,11 +283,13 @@ impl From<hyper::Error> for Failure {
 
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv4Addr;
+
     use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
     use rustls::pki_types::PrivatePkcs8KeyDer;
     use rustls::{RootCertStore, ServerConfig};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::{TcpListener, UdpSocket};
+    use tokio::net::{TcpListener, TcpSocket, UdpSocket};
     use tokio_rustls::TlsAcceptor;
     use usir_testkit::platform::SeededRng;
     use usir_types::Timestamp;
@@ -309,10 +311,25 @@ mod tests {
         }
     }
 
-    /// A server on this computer for the name `localhost`.
+    /// A port of this computer, over TCP and UDP. It refuses connections until
+    /// the first one listens. None of the other tests that run meanwhile gets it
+    /// as long as both live.
+    async fn port() -> (TcpSocket, UdpSocket) {
+        loop {
+            let tcp = TcpSocket::new_v4().unwrap();
+            tcp.bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+            // Over UDP, somebody else may have it.
+            if let Ok(udp) = UdpSocket::bind(tcp.local_addr().unwrap()).await {
+                return (tcp, udp);
+            }
+        }
+    }
+
+    /// A server on this computer for the name `localhost`, which nothing
+    /// reaches until it is told to answer.
     struct Stand {
         server: Server,
-        http: Option<TcpListener>,
+        http: Option<TcpSocket>,
         acceptor: TlsAcceptor,
     }
 
@@ -343,7 +360,7 @@ mod tests {
                 PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
             )
             .unwrap();
-        let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (http, _udp) = port().await;
         let address = format!("https://localhost:{}", http.local_addr().unwrap().port());
         Stand {
             server: Server::with_tls(&address, client).unwrap(),
@@ -356,7 +373,8 @@ mod tests {
         /// Gives `answers`, one after another, to the requests on one
         /// connection, and closes it. The next connection reaches the relay.
         fn answer(&mut self, answers: &'static [&'static str]) {
-            let (http, acceptor) = (self.http.take().unwrap(), self.acceptor.clone());
+            let http = self.http.take().unwrap().listen(8).unwrap();
+            let acceptor = self.acceptor.clone();
             tokio::spawn(async move {
                 let (stream, _) = http.accept().await.unwrap();
                 if let Ok(mut stream) = acceptor.accept(stream).await {
@@ -375,9 +393,9 @@ mod tests {
 
         /// A relay that answers over both.
         async fn relay(&mut self) {
-            let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let udp = UdpSocket::bind(tcp.local_addr().unwrap()).await.unwrap();
+            let (tcp, udp) = port().await;
             self.server.relay_port = tcp.local_addr().unwrap().port();
+            let tcp = tcp.listen(8).unwrap();
             tokio::spawn(async move {
                 let mut request = [0; 20];
                 // The first packet gets lost.
@@ -496,11 +514,9 @@ mod tests {
     #[tokio::test]
     async fn a_server_that_nothing_reaches() {
         let mut stand = stand("localhost").await;
-        // Nothing listens on the port any more, and none of the packets to the
-        // relay gets an answer.
-        drop(stand.http.take());
-        let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        stand.server.relay_port = silent.local_addr().unwrap().port();
+        // Nothing listens there either, and none of the packets gets an answer.
+        let (tcp, _udp) = port().await;
+        stand.server.relay_port = tcp.local_addr().unwrap().port();
         assert_eq!(
             over_ipv4(stand.measure().await),
             [

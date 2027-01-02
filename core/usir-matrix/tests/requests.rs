@@ -13,18 +13,21 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use futures::poll;
 use matrix_sdk::reqwest::Url;
 use serde_json::{Value, json};
+use tokio::net::TcpSocket;
 use usir_matrix::selfcheck::ask_versions;
 use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
-use usir_types::error::codes::{CANCELLED, M_FORBIDDEN, M_LIMIT_EXCEEDED};
+use usir_types::error::codes::{CANCELLED, CERTIFICATE_DATE, M_FORBIDDEN, M_LIMIT_EXCEEDED};
 use usir_types::matrix::{
     CreateRoom, GapPage, KeyRule, KeyRuleAlert, Membership, OUTSIDE_COMMUNITY_AFTER, Session, SyncItem, TimelineGap,
     codes,
@@ -643,6 +646,19 @@ fn a_late_answer_does_not_let_a_message_out_in_the_clear() {
     });
 }
 
+/// To a phone whose date is far off, every server looks like this.
+#[tokio::test]
+async fn a_certificate_that_is_not_good_today_is_told_apart() {
+    for year in [2020, 2100] {
+        let name = usir_testkit::tls::with_certificate_of(year).await;
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client_with(MatrixConfig::new(format!("https://{name}"), dir.path())).await;
+        let error = client.sync_once(Duration::ZERO).await.unwrap_err();
+        let about_the_date = (ErrorKind::Network, CERTIFICATE_DATE.to_owned());
+        assert_eq!((error.kind, error.code), about_the_date, "{year}");
+    }
+}
+
 /// A message counts as not sent only when nothing of it can be with the
 /// server: there was no connection, or already the question that comes before
 /// it had no answer. When the connection breaks off under the message itself,
@@ -780,9 +796,11 @@ async fn the_self_check_asks_for_the_versions() {
     let server = TestServer::answering(404, NOT_FOUND, "/");
     ask_versions(&server.url).await.expect("the server answers");
 
-    let nobody = TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port");
+    // Nobody listens on this port, and as long as it is taken none of the other
+    // tests gets it.
+    let taken = TcpSocket::new_v4().expect("a socket");
+    taken.bind((Ipv4Addr::LOCALHOST, 0).into()).expect("a free port");
+    let nobody = taken.local_addr().expect("its address");
     let err = ask_versions(&format!("http://{nobody}"))
         .await
         .expect_err("nobody listens");
@@ -1404,6 +1422,46 @@ fn who_left_while_the_account_was_away_is_not_there() {
     });
 }
 
+/// The list comes while somebody asks about one account that left while their
+/// own was away, however far they are with that. From then on it counts, and
+/// what they had read before it does not.
+#[test]
+fn a_list_can_come_while_somebody_asks_about_one_account() {
+    /// Each time long enough for the store to say what it was asked for.
+    const STEP: Duration = Duration::from_millis(10);
+    usir_testkit::block_on(async {
+        for steps in 1.. {
+            let test = Members::new().await;
+            let all = [ALICE, BOB, MALLORY].map(|user| member(user, "$joined", "join"));
+            assert!(!test.syncs(sync_with("s1", changes(3, &all))).await);
+            let back = member(ALICE, "$back", "join");
+            let mut news = changes(2, std::slice::from_ref(&back));
+            news["timeline"]["limited"] = json!(true);
+            assert!(!test.syncs(sync_with("s2", news)).await);
+            test.one.gets(200, r#"{"membership":"leave"}"#.to_owned());
+            test.has(&[back, all[1].clone(), member(MALLORY, "$left", "leave")]);
+
+            let mut asks = pin!(test.membership(MALLORY));
+            let mut has_heard = false;
+            for _ in 0..steps {
+                has_heard = has_heard || poll!(&mut asks).is_ready();
+                let step = tokio::task::spawn_blocking(|| thread::sleep(STEP));
+                step.await.expect("wait");
+            }
+            if has_heard {
+                assert!(steps > 2, "the list came each time before they asked, or after it");
+                return;
+            }
+            assert_eq!(test.there().await, Ok([ALICE, BOB].map(ToOwned::to_owned).to_vec()));
+            assert_eq!(
+                asks.await,
+                Ok(Some(json!("leave"))),
+                "the list came after {steps} steps"
+            );
+        }
+    });
+}
+
 /// Without an answer readers go on with what is here. The client asks again
 /// after a sync, but not all the time, and a sync tells when the list has
 /// come.
@@ -1624,7 +1682,7 @@ fn what_a_new_room_lacks_is_all_that_its_sync_did_not_give() {
             let answer = json!({ "start": "s", "end": end, "chunk": events });
             test.page.gets(200, answer.to_string());
             let page = test.client.fill_gap(&Members::room(), gap, 100).await;
-            let GapPage { events, left } = page.expect("fill the gap");
+            let GapPage { events, left, .. } = page.expect("fill the gap");
             let asked = test.page.asked.lock().expect("the pages");
             let url = asked.last().expect("a page");
             let of_url = |name: &str| {

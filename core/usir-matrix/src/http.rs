@@ -17,13 +17,13 @@
 //!   afterwards it cannot: the server gives most of a sync only once, and the
 //!   SDK writes down that it has it before anybody else has seen it.
 //!
-//! Files go with others ([`for_uploads`], [`for_downloads`]).
+//! Files go with others ([`Files`]).
 
 use std::error::Error;
 use std::iter;
 use std::pin::pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::future::{Either, select};
@@ -31,6 +31,8 @@ use matrix_sdk::reqwest::{self, redirect, retry, tls};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 use usir_types::{Result, UsirError};
+
+use crate::taking_in;
 
 /// How long connecting may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -57,21 +59,79 @@ pub(crate) fn client(waiting: Arc<Waiting>) -> Result<reqwest::Client> {
         .map_err(|_| UsirError::internal("http: no client"))
 }
 
-/// The client for files that go to the server. This one and the next have
-/// connections of their own, so that nothing else waits behind the bytes of a
-/// file. A request may take as long as it does.
-pub(crate) fn for_uploads() -> Result<reqwest::Client> {
-    of_files(SAY_WITHIN_AN_UPLOAD)
-        .build()
-        .map_err(|_| UsirError::internal("http: no client for uploads"))
+/// What files go with. The connections are their own, so that nothing else
+/// waits behind the bytes of a file.
+pub(crate) struct Files {
+    /// `None` when the next file is to have new connections.
+    clients: Mutex<Option<ForFiles>>,
+    builder: fn(Duration) -> reqwest::ClientBuilder,
 }
 
-/// The client for files that come from the server. It finds out sooner than
-/// the one for uploads that a connection is dead.
-pub(crate) fn for_downloads() -> Result<reqwest::Client> {
-    of_files(SAY_WITHIN)
-        .build()
-        .map_err(|_| UsirError::internal("http: no client for downloads"))
+/// The clients for the two ways. A request may take as long as it does.
+#[derive(Clone)]
+pub(crate) struct ForFiles {
+    pub(crate) uploads: reqwest::Client,
+    /// Finds out sooner that a connection is dead.
+    pub(crate) downloads: reqwest::Client,
+}
+
+impl Files {
+    pub(crate) fn new() -> Result<Self> {
+        Self::with(of_files)
+    }
+
+    fn with(builder: fn(Duration) -> reqwest::ClientBuilder) -> Result<Self> {
+        let files = Self {
+            clients: Mutex::default(),
+            builder,
+        };
+        files.clients()?;
+        Ok(files)
+    }
+
+    /// The clients for the next file.
+    pub(crate) fn clients(&self) -> Result<ForFiles> {
+        let mut clients = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(clients) = &*clients {
+            return Ok(clients.clone());
+        }
+        let client = |say_within| {
+            let client = (self.builder)(say_within).build();
+            client.map_err(|_| UsirError::internal("http: no client for files"))
+        };
+        let new = ForFiles {
+            uploads: client(SAY_WITHIN_AN_UPLOAD)?,
+            downloads: client(SAY_WITHIN)?,
+        };
+        Ok(clients.insert(new).clone())
+    }
+
+    /// The next file has new connections. Those from before may lead nowhere,
+    /// and it takes a while until that is found out.
+    pub(crate) fn leave(&self) {
+        *self.clients.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Runs `upload` to its end. Whoever drops this before gives the upload
+    /// up, because the server says nothing or the phone has another network.
+    /// Its connection may well be dead then, and still take more than a
+    /// minute to find that out, so that the next file has to have another.
+    pub(crate) async fn run<T>(&self, upload: impl Future<Output = T>) -> T {
+        struct GivenUp<'a>(Option<&'a Files>);
+
+        impl Drop for GivenUp<'_> {
+            fn drop(&mut self) {
+                if let Some(files) = self.0 {
+                    files.leave();
+                }
+            }
+        }
+
+        let mut given_up = GivenUp(Some(self));
+        let done = upload.await;
+        given_up.0 = None;
+        done
+    }
 }
 
 fn of_files(say_within: Duration) -> reqwest::ClientBuilder {
@@ -112,8 +172,12 @@ fn watch(waiting: Arc<Waiting>) -> retry::Builder {
     }
 
     retry::for_host(Homeserver).no_budget().classify_fn(move |attempt| {
-        if attempt.status().is_some() && attempt.uri().path().ends_with("/sync") {
-            waiting.answer_comes();
+        if attempt.status().is_some() {
+            let is_sync = attempt.uri().path().ends_with("/sync");
+            if is_sync {
+                waiting.answer_comes();
+            }
+            taking_in::answer_comes(is_sync);
         }
         if attempt.error().is_some_and(is_untouched) {
             attempt.retryable()
@@ -257,13 +321,9 @@ pub(crate) mod tests {
         builder.http2_prior_knowledge().build().unwrap()
     }
 
-    /// The clients for uploads and for downloads, to be used with such a
-    /// server.
-    pub(crate) fn clients_for_files() -> [reqwest::Client; 2] {
-        [SAY_WITHIN_AN_UPLOAD, SAY_WITHIN].map(|say_within| {
-            let builder = of_files(say_within);
-            builder.http2_prior_knowledge().build().unwrap()
-        })
+    /// To be used with such a server.
+    pub(crate) fn files() -> Files {
+        Files::with(|say_within| of_files(say_within).http2_prior_knowledge()).unwrap()
     }
 
     async fn ask(client: &reqwest::Client, server: &Homeserver) -> reqwest::Result<u16> {

@@ -132,6 +132,7 @@ mod senders;
 mod store_version;
 mod stores;
 mod syncs;
+mod taking_in;
 mod uia;
 mod verification;
 mod watch;

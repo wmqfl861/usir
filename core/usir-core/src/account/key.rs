@@ -42,7 +42,7 @@ impl Account {
     /// [`StoredKey::read`].
     pub async fn waiting_key(&self) -> Result<Option<StoredKey>> {
         let inner = Arc::clone(&self.inner);
-        self.run(async move { inner.waiting_key(&mut *inner.file.lock().await).await })
+        self.run(async move { inner.waiting_key(&mut *inner.hold().await?).await })
             .await?
     }
 
@@ -156,7 +156,7 @@ fn may_be_of(key: &StoredKey, user_id: &UserId) -> bool {
 
 impl Inner {
     async fn create_key(self: Arc<Self>, server_name: String, language: MnemonicLanguage) -> Result<StoredKey> {
-        let mut held = self.file.lock().await;
+        let mut held = self.hold().await?;
         if self.state.borrow().phase != Phase::SignedOut {
             return Err(UsirError::invalid_input("there is an account on this phone"));
         }
@@ -177,7 +177,7 @@ impl Inner {
     }
 
     async fn key_is_backed_up(self: Arc<Self>, user_id: UserId) -> Result<()> {
-        let mut held = self.file.lock().await;
+        let mut held = self.hold().await?;
         let waiting = self.waiting_key(&mut held).await?;
         let waiting = waiting.filter(|key| *key.user_id() == user_id);
         let mut key = waiting.ok_or_else(|| UsirError::not_found("that key does not wait on this phone"))?;
@@ -186,7 +186,7 @@ impl Inner {
     }
 
     async fn discard_key(self: Arc<Self>) -> Result<()> {
-        let _held = self.file.lock().await;
+        let _held = self.hold().await?;
         let now = self.state.borrow().clone();
         let is_in_use = match StoredKey::read(&*self.secrets).await {
             Ok(None) => return Ok(()),

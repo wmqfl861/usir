@@ -219,6 +219,44 @@ fn a_file_goes_to_its_address() {
     });
 }
 
+/// A change of the phone ends the sync that waits. The connections from before
+/// may lead nowhere as well, without anybody saying so.
+#[test]
+fn after_a_change_of_the_phone_files_have_new_connections() {
+    usir_testkit::block_on(async {
+        // Takes one file after another over a connection.
+        let (tell, files) = channel();
+        let server = Homeserver::new(move |stream| {
+            loop {
+                let _ = tell.send(stream.peer_addr()?);
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")?;
+                let (mut head, mut byte) = (Vec::new(), [0]);
+                while !head.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte)?;
+                    head.extend(byte);
+                }
+                stream.read_exact(&mut byte)?;
+            }
+        });
+        let (_dir, alice) = client(&server, true).await;
+        let connection = async || {
+            send(&alice).await.unwrap();
+            files.recv().unwrap()
+        };
+        // It takes a moment until a connection is free for the next file.
+        let mut last = connection().await;
+        let last = loop {
+            let next = connection().await;
+            if next == last {
+                break last;
+            }
+            last = next;
+        };
+        alice.interrupt_sync();
+        assert_ne!(connection().await, last);
+    });
+}
+
 /// The server has nothing of a file of which it did not get everything, so it
 /// is said here why it did not.
 #[test]

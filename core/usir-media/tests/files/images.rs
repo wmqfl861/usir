@@ -84,10 +84,10 @@ pub fn bare(file: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Whether there is nothing in it to be taken out, nor to be turned.
+/// Whether there is nothing in it to be taken out, nor to be turned: whoever
+/// sends it on sends the very same file.
 pub fn is_bare(file: &[u8]) -> bool {
-    let bare = Bare::of(Cursor::new(file)).unwrap();
-    bare.size() == file.len() as u64 && bare.orientation().is_upright()
+    bare(file) == file && Bare::of(Cursor::new(file)).unwrap().orientation().is_upright()
 }
 
 fn is_smaller<F>(image: &Image<F>) -> bool {

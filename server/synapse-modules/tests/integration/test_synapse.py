@@ -931,6 +931,29 @@ def test_server_info(server: Server) -> None:
     assert info["registration"]["challenge"]["key"]["difficulty"] == 2
 
 
+def test_the_operators_contact(server: Server) -> None:
+    """In server_info, and where the Matrix specification has it, beside what Synapse has
+    there itself."""
+    support, for_clients = (f"/.well-known/matrix/{name}" for name in ("support", "client"))
+    status, _, body = server.request("GET", support)
+    assert (status, body["errcode"]) == (404, "M_NOT_FOUND")
+    # Not at example.org, which the accounts in here are at: none of theirs may be in the database.
+    contact = {"email": "ops@hs1.usir.test", "page": "https://hs1.usir.test/contact"}
+    status, _, body = server.request(
+        "PUT", "/_usir/admin/v1/contact", {"v": 1, **contact}, headers=admin_cookie(server)
+    )
+    assert (status, body) == (200, {"v": 1, **contact})
+    assert server.request("GET", "/_usir/client/v1/server_info")[2]["contact"] == contact
+    status, headers, body = server.request("GET", support)
+    assert status == 200 and headers["Access-Control-Allow-Origin"] == "*"
+    assert body == {
+        "contacts": [{"email_address": "ops@hs1.usir.test", "role": "m.role.admin"}],
+        "support_page": "https://hs1.usir.test/contact",
+    }
+    status, _, body = server.request("GET", for_clients)
+    assert (status, body) == (200, {"m.homeserver": {"base_url": server.base + "/"}})
+
+
 def test_key_identity_registers_logs_in_and_takes_over(server: Server) -> None:
     first = key_login(server, SEEDS["key1"], register=True)
     assert first["user_id"] == "@kntpzws6lmootdoeeopwrjolmhcwhysu4:hs1.usir.test"

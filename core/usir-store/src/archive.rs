@@ -69,8 +69,8 @@ pub struct ArchiveConfig {
     pub key_name: String,
 }
 
-/// The [`Archive`] in a SQLCipher file. Dropping it waits for the writes
-/// that were handed over and closes the file.
+/// The [`Archive`] in a SQLCipher file. Dropping it closes it, as
+/// [`Self::close`] does.
 pub struct SqlArchive {
     /// Closed before the writer: the last connection to close moves the WAL
     /// into the file, which only the writer may do.
@@ -79,15 +79,16 @@ pub struct SqlArchive {
     writing: Option<Writing>,
     contents: Contents,
     subscribers: Subscribers,
+    dir: PathBuf,
     /// Given up once everything is closed.
-    claim: Claim,
+    claim: Mutex<Option<Claim>>,
 }
 
 /// What it takes to change an archive.
 struct Writing {
     writer: Workers<Connection>,
     /// Closed after the writer, which hands over the files to delete.
-    _files: Workers<()>,
+    files: Workers<()>,
     rng: Arc<dyn Rng>,
 }
 
@@ -121,7 +122,7 @@ impl SqlArchive {
         let dir = fs::create_dir_all(&config.dir).and_then(|()| config.dir.canonicalize());
         let dir = dir.map_err(|e| file_error("create the directory", &e))?;
         let path = config.dir.join(FILE_NAME);
-        let claim = Claim::take(dir, Access::Write, || connection::check_header(&path))?;
+        let claim = Claim::take(dir.clone(), Access::Write, || connection::check_header(&path))?;
         let key = archive_key(&path, &config.key_name, secrets, &*rng).await?;
         let writer = {
             let (path, key) = (path.clone(), key.clone());
@@ -141,17 +142,14 @@ impl SqlArchive {
         contents.sweep(&readers);
         // What an earlier run did not get to.
         space::give_back(&writer);
-        let writing = Writing {
-            writer,
-            _files: files,
-            rng,
-        };
+        let writing = Writing { writer, files, rng };
         Ok(Self {
             readers,
             writing: Some(writing),
             contents,
             subscribers: Subscribers::default(),
-            claim,
+            dir,
+            claim: Mutex::new(Some(claim)),
         })
     }
 
@@ -186,7 +184,7 @@ impl SqlArchive {
             .dir
             .canonicalize()
             .map_err(|e| file_error("find the archive", &e))?;
-        let claim = Claim::take(dir, Access::Read, || connection::check_header(&path))?;
+        let claim = Claim::take(dir.clone(), Access::Read, || connection::check_header(&path))?;
         let readers = Workers::start("archive-look", 1, move || connection::open(&path, &key, Access::Read)).await?;
         if !readers.run(|conn| is_current(conn, MODULES)).await? {
             return Ok(None);
@@ -196,14 +194,32 @@ impl SqlArchive {
             writing: None,
             contents: Contents::new(&config.dir, Handle::closed()),
             subscribers: Subscribers::default(),
-            claim,
+            dir,
+            claim: Mutex::new(Some(claim)),
         }))
     }
 
     /// Where it is. For small files beside it that go with it, and that others
     /// write than whoever has it open to write.
     pub fn dir(&self) -> &Path {
-        self.claim.dir()
+        &self.dir
+    }
+
+    /// Waits for the writes that were handed over and closes the files, for
+    /// everybody who has the archive: whatever they do with it from now on
+    /// fails with `USIR_CLIENT_CLOSED`, and what [`Archive::changes`] gave them
+    /// ends. Then it can be opened anew in this process, whether they let go of
+    /// it or not.
+    ///
+    /// It blocks, also for as long as there is something of [`Self::pause`].
+    pub fn close(&self) {
+        self.readers.close();
+        if let Some(writing) = &self.writing {
+            writing.writer.close();
+            writing.files.close();
+        }
+        self.subscribers.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        *self.claim.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn writing(&self) -> Result<&Writing> {
@@ -1145,11 +1161,13 @@ fn invalid(column: usize, why: &'static str) -> rusqlite::Error {
 #[cfg(test)]
 mod tests {
     use std::pin::pin;
+    use std::task::Poll;
 
-    use futures::poll;
+    use futures::{StreamExt, poll};
     use usir_testkit::platform::{MemorySecretStore, SeededRng};
     use usir_types::SecretBytes;
     use usir_types::archive::{FileOwner, FileRole};
+    use usir_types::error::codes as error_codes;
 
     use super::*;
 
@@ -1227,6 +1245,47 @@ mod tests {
             let locks = fs::read_to_string("/proc/locks").unwrap();
             locks.lines().any(|lock| lock.contains(&owner) && lock.contains(&range))
         })
+    }
+
+    /// As when the pages of an app are gone, and somebody who waits for a server
+    /// still has its archive.
+    #[test]
+    fn it_closes_for_everybody_who_has_it() {
+        usir_testkit::block_on(async {
+            let (_dir, config, secrets) = archive().await;
+            let put = |key: &str| {
+                let (key, value) = (key.to_owned(), Some(Value::from(1)));
+                vec![Mutation::SetSetting { key, value }]
+            };
+            let app = SqlArchive::open(&config, &secrets, rng()).await.unwrap();
+            let (mut changes, before) = (app.changes(), app.commits().unwrap());
+            {
+                // What was handed over is done first.
+                let mut commit = pin!(app.commit(put("privacy.a")));
+                let begun = poll!(&mut commit);
+                app.close();
+                let done = match begun {
+                    Poll::Ready(done) => done,
+                    Poll::Pending => commit.await,
+                };
+                done.unwrap();
+            }
+            assert_eq!(changes.by_ref().count().await, 1);
+            let is_closed = |failure: UsirError| failure.code == error_codes::CLOSED;
+            assert!(is_closed(app.commit(put("privacy.b")).await.unwrap_err()));
+            assert!(is_closed(app.setting("privacy.a").await.unwrap_err()));
+            assert!(is_closed(app.settle().await.unwrap_err()));
+            assert!(!before.writer.begin(|_| Ok(())));
+
+            let next = SqlArchive::open(&config, &secrets, rng()).await.unwrap();
+            // It has nothing left that it could take from this one.
+            app.close();
+            drop(app);
+            assert_eq!(next.setting("privacy.a").await.unwrap(), Some(Value::from(1)));
+            assert_eq!(next.setting("privacy.b").await.unwrap(), None);
+            let second = SqlArchive::open(&config, &secrets, rng()).await;
+            assert_eq!(second.err().unwrap().code, codes::BUSY);
+        });
     }
 
     /// Without its lock, another process could take the log of the commits
@@ -1474,7 +1533,7 @@ mod tests {
                 .unwrap();
             drop(writer);
 
-            let files = &kept.writing().unwrap()._files;
+            let files = &kept.writing().unwrap().files;
             let written = async || files.run(|()| Ok(())).await.unwrap();
             let occupied = async || (kept.readers.occupy(|_| ()).await, kept.readers.occupy(|_| ()).await);
             let readers = occupied().await;
@@ -1507,7 +1566,7 @@ mod tests {
         usir_testkit::block_on(async {
             let (dir, config, secrets) = archive().await;
             let kept = SqlArchive::open(&config, &secrets, rng()).await.unwrap();
-            let files = Handle::clone(&kept.writing().unwrap()._files);
+            let files = Handle::clone(&kept.writing().unwrap().files);
             let dir = dir.path().join("files");
             let there = async || {
                 let dir = dir.clone();

@@ -29,6 +29,7 @@ mod outgoing;
 mod places;
 mod queue;
 mod recalls;
+mod seen;
 mod stamp;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -62,6 +63,7 @@ pub use self::kept::KeptChannel;
 use self::kept::{About, Waiting};
 pub use self::outgoing::MAY_BE_SENT;
 use self::queue::Queue;
+pub use self::seen::mark_read;
 use self::stamp::Suspect;
 use self::work::Work;
 
@@ -89,6 +91,8 @@ struct Inner {
     writing: tokio::sync::Mutex<()>,
     /// The rooms of which this phone knows whether they are channels.
     rooms: Mutex<HashMap<RoomId, Option<Arc<Channel>>>>,
+    /// See [`Self::asking`].
+    asking: Mutex<HashMap<RoomId, Arc<tokio::sync::Mutex<()>>>>,
     /// The own messages on their way.
     queue: Queue,
     /// Whoever asks the server to take one of them has this until the archive
@@ -212,6 +216,7 @@ impl Channels {
             server,
             writing: tokio::sync::Mutex::default(),
             rooms: Mutex::default(),
+            asking: Mutex::default(),
             queue: Queue::default(),
             under_way: Arc::default(),
             suspended,
@@ -304,15 +309,21 @@ impl Channels {
 
     /// The message that is `event`, for whoever goes there: when the archive
     /// does not have it, asks the server for everything from there on up to
-    /// what the archive has next. `None` when the server does not have it, or
+    /// what the archive has next. `None` when it was deleted, or the server
     /// does not show it to this account.
+    ///
+    /// The server may not have it yet: what is from before it had anybody in
+    /// the channel, or from a time when it could not be reached, it gets from
+    /// the others only when somebody asks for what is missing. So this does,
+    /// from the latest gap on, and gives up after some requests.
     pub async fn fetch(&self, room: &RoomId, event: &EventId) -> Result<Option<MessageRecord>> {
         self.inner.fetch(room, event).await
     }
 
     /// The message that is `event`, for whoever only quotes it: from the
     /// archive, or else from the server, and then it does not go into the
-    /// archive. `None` as for [`Self::fetch`].
+    /// archive. `None` as for [`Self::fetch`], and when the server does not have
+    /// it yet.
     pub async fn message(&self, room: &RoomId, event: &EventId) -> Result<Option<MessageRecord>> {
         self.inner.message(room, event).await
     }
@@ -451,6 +462,13 @@ impl Inner {
         let channel = channel.map(Arc::new);
         self.rooms().insert(room.clone(), channel.clone());
         Ok(channel)
+    }
+
+    /// The lock for whoever asks the server for what is missing in `room`. They
+    /// hold it until the archive has that.
+    fn asking(&self, room: &RoomId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut asking = self.asking.lock().unwrap_or_else(PoisonError::into_inner);
+        asking.entry(room.clone()).or_default().clone()
     }
 
     /// How `room` was created: `Some(None)` when nothing proves that, `None`

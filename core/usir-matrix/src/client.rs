@@ -81,7 +81,7 @@ use usir_types::{
 };
 
 use crate::convert::{self, Senders};
-use crate::error::{http_error, join_error, never_connected, not_sent, sdk};
+use crate::error::{http_error, join_error, never_connected, not_sent, sdk, stores_error};
 use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Attempt, Waiting};
@@ -96,6 +96,7 @@ use crate::senders::{Timeline, stored_identity};
 use crate::store_version;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 use crate::syncs::{Stand, Syncs};
+use crate::taking_in::{self, NotOpened};
 use crate::verification::{self, SecretRequests, Verifier};
 use crate::{media, push_rules, pushers, uia};
 
@@ -255,8 +256,7 @@ pub struct MatrixClient {
     /// The sync that waits for the server.
     waiting: Arc<Waiting>,
     /// What files go to the server with, and what they come with.
-    uploads: reqwest::Client,
-    downloads: reqwest::Client,
+    files: http::Files,
 }
 
 /// What a sync has to know of those before it. Whoever syncs holds it.
@@ -269,6 +269,7 @@ struct LastSync {
     /// The last one failed. Over a slow network the answer may have been too
     /// long.
     has_failed: bool,
+    not_opened: NotOpened,
     /// The last answer, until somebody gets what it brings: the SDK has taken
     /// it in and does not ask for it again.
     kept: Option<Answer>,
@@ -309,6 +310,14 @@ impl MatrixClient {
     /// [`usir_types::SecretStore`]. Makes no request; call
     /// [`MatrixGateway::login_with_token`] or
     /// [`MatrixGateway::restore_session`] next.
+    ///
+    /// Both this and restoring a session fail with [`STORAGE_FULL`] when the
+    /// phone has no space for what the stores write as they open, and with
+    /// [`BUSY`] when another process has kept them locked for too long. Nothing
+    /// is wrong with them then, and they open later.
+    ///
+    /// [`STORAGE_FULL`]: usir_types::archive::codes::STORAGE_FULL
+    /// [`BUSY`]: usir_types::archive::codes::BUSY
     pub async fn new(config: MatrixConfig, store_key: &[u8; 32]) -> Result<Self> {
         let history = Arc::new(History::new(config.clock.clone()));
         let stores = open_stores(&config.store_dir, store_key, &history).await?;
@@ -376,8 +385,7 @@ impl MatrixClient {
             verifier: Arc::new(verifier),
             pending_reset: AsyncMutex::new(None),
             waiting,
-            uploads: http::for_uploads()?,
-            downloads: http::for_downloads()?,
+            files: http::Files::new()?,
         })
     }
 
@@ -652,11 +660,23 @@ impl MatrixClient {
     /// Asks the server for what has come, and has the SDK take in its part of
     /// that. `compares`: together with the list of the account's rooms.
     /// `limit`: how many events of a room are to come at most.
-    async fn ask(&self, attempt: Attempt<'_>, timeout: Duration, compares: bool, limit: u16) -> Result<Answer> {
+    async fn ask(
+        &self,
+        attempt: Attempt<'_>,
+        timeout: Duration,
+        compares: bool,
+        limit: u16,
+        before: &mut NotOpened,
+    ) -> Result<Answer> {
+        if before.is_ahead {
+            self.forget_sessions().await?;
+            before.is_ahead = false;
+        }
         let since = self.sync_token().await?;
         if since != self.syncs.last().token {
             self.syncs.lost_one();
         }
+        let as_a_whole = before.may_fail();
         let answered = attempt.run(async {
             self.verifier.send_what_waits().await;
             let unlisted = if compares { self.unlisted_rooms().await } else { None };
@@ -672,8 +692,13 @@ impl MatrixClient {
                 // Without a word about it this would say that the user is there.
                 let settings = SyncSettings::default().set_presence(PresenceState::Offline);
                 let settings = settings.timeout(timeout).filter(what_syncs_bring(limit));
+                let sync = self.client.sync_once(settings);
                 // Its type is too deep for the compiler.
-                Box::pin(self.client.sync_once(settings))
+                if as_a_whole {
+                    Box::pin(taking_in::as_a_whole(sync))
+                } else {
+                    Box::pin(sync)
+                }
             };
             // A list that has come, or comes meanwhile, is news as well.
             let response = match self.waiting.run_until(self.lists.news(), sync(timeout)).await {
@@ -689,11 +714,28 @@ impl MatrixClient {
                 "the sync was given up",
             ));
         };
+        match &response {
+            Ok(_) => *before = NotOpened::default(),
+            Err(matrix_sdk::Error::OlmError(e)) => {
+                before.add(e);
+                before.is_ahead = self.forget_sessions().await.is_err();
+            }
+            Err(_) => {}
+        }
         Ok(Answer {
             response: response.map_err(|e| sdk("sync", e))?,
             since,
             unlisted,
         })
+    }
+
+    /// Has the SDK go on from the Olm sessions as they are stored
+    /// ([`crate::taking_in`]).
+    async fn forget_sessions(&self) -> Result<()> {
+        let machine = self.base.olm_machine().await;
+        let machine = machine.as_ref().ok_or_else(UsirError::no_session)?;
+        let forgotten = taking_in::forget_sessions(machine).await;
+        forgotten.map_err(|e| store_error("read the sessions again", e))
     }
 
     /// What `answer` brings; `is_first` after the start. When this fails it
@@ -1413,7 +1455,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
         SqliteEventCacheStore::open_with_config(&config),
         SqliteMediaStore::open_with_config(&config),
     )
-    .map_err(|e| UsirError::internal(format!("open the matrix stores: {e}")))?;
+    .map_err(|e| stores_error("open the matrix stores", &e))?;
     store_version::note(dir);
     let state = state.into_state_store();
     let crypto = crypto.into_crypto_store();
@@ -1538,7 +1580,7 @@ impl MatrixGateway for MatrixClient {
         self.client
             .restore_session(session)
             .await
-            .map_err(|e| sdk("restore session", e))?;
+            .map_err(|e| stores_error("restore session", &e))?;
         self.rules.set_own_user(user_id);
         self.answer_room_key_requests().await;
         Ok(())
@@ -1606,6 +1648,7 @@ impl MatrixGateway for MatrixClient {
             room_list,
             has_begun,
             has_failed,
+            not_opened,
             kept,
             untold,
         } = &mut *last;
@@ -1614,7 +1657,8 @@ impl MatrixGateway for MatrixClient {
             None => {
                 let limit = self.timeline_limit;
                 let limit = if *has_failed { limit.min(FEW_EVENTS) } else { limit };
-                let answer = self.ask(attempt, timeout, room_list.is_due(self.now()), limit).await;
+                let compares = room_list.is_due(self.now());
+                let answer = self.ask(attempt, timeout, compares, limit, not_opened).await;
                 // One that was given up says nothing about the network.
                 if answer.as_ref().err().is_none_or(|e| e.code != codes::CANCELLED) {
                     *has_failed = answer.is_err();
@@ -1644,6 +1688,8 @@ impl MatrixGateway for MatrixClient {
     fn interrupt_sync(&self) {
         self.waiting.give_up();
         self.lists.give_up();
+        // The phone may have another network now, or was away.
+        self.files.leave();
     }
 
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
@@ -1834,17 +1880,19 @@ impl MatrixGateway for MatrixClient {
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>> {
         let room = self.room(room)?;
         let event_type = StateEventType::from(event_type);
-        let raw = room
-            .get_state_event(event_type.clone(), state_key)
-            .await
-            .map_err(|e| sdk("read state", e))?;
+        let read = async || {
+            let raw = room.get_state_event(event_type.clone(), state_key).await;
+            raw.map_err(|e| sdk("read state", e))
+        };
+        let mut raw = read().await?;
         // The syncs always tell of the account's own membership.
-        if event_type == StateEventType::RoomMember
-            && is_brought(&room)
-            && state_key != self.own_user()?.as_str()
-            && !self.lists.vouches(&room, raw.is_some()).await?
-        {
-            return self.ask_for_member(room.room_id(), state_key).await;
+        if event_type == StateEventType::RoomMember && is_brought(&room) && state_key != self.own_user()?.as_str() {
+            if !self.lists.vouches(&room, raw.is_some()).await? {
+                return self.ask_for_member(room.room_id(), state_key).await;
+            }
+            // The whole list may have come in between. Then what was here is
+            // from before it, and may be from an earlier stay.
+            raw = read().await?;
         }
         let event: Option<Value> = match raw {
             None => None,
@@ -1997,8 +2045,10 @@ impl MatrixGateway for MatrixClient {
         let senders = Senders::of(self.crypto_store.as_ref(), &timeline, &[]).await?;
         let room_id = sdk_room.room_id().to_owned();
         let is_known = |event: &TimelineEvent| known.iter().any(|known| event.event_id() == Some(known));
-        let events = page.chunk.iter().rev();
-        let events = events.filter(|event| !convert::is_deleted(event) && !is_known(event));
+        let (deleted, events): (Vec<_>, Vec<_>) = page.chunk.iter().rev().partition(|event| convert::is_deleted(event));
+        let deleted = deleted.into_iter().filter_map(TimelineEvent::event_id);
+        let deleted = deleted.map(|event| EventId::new(event.as_str())).collect();
+        let events = events.into_iter().filter(|event| !is_known(event));
         let mut events: Vec<RoomEvent> = events
             .filter_map(|event| convert::room_event(&room_id, event, &senders))
             .collect();
@@ -2010,7 +2060,7 @@ impl MatrixGateway for MatrixClient {
         let came: HashSet<_> = history::ids(&page.chunk).collect();
         known.retain(|event| !came.contains(&**event));
         let left = end.map(|from| Gap { from, to, known }.to_text());
-        Ok(GapPage { events, left })
+        Ok(GapPage { events, deleted, left })
     }
 
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
@@ -2023,6 +2073,10 @@ impl MatrixGateway for MatrixClient {
             false => Gap::from_text(earlier)?,
         };
         Some(earlier.up_to(later).to_text())
+    }
+
+    fn goes_to_the_beginning(&self, gap: &TimelineGap) -> bool {
+        *gap == TimelineGap::whole_timeline() || Gap::from_text(gap).is_some_and(|gap| gap.to.is_none())
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
@@ -2207,15 +2261,16 @@ impl MatrixGateway for MatrixClient {
 
     async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
         let path = ["upload", to.server_name(), to.media_id()];
-        let request = self.for_file(&self.uploads, Method::PUT, ["media", "v3"], &path, &[])?;
-        media::upload(request, media_type, size, bytes).await
+        let request = self.for_file(&self.files.clients()?.uploads, Method::PUT, ["media", "v3"], &path, &[])?;
+        self.files.run(media::upload(request, media_type, size, bytes)).await
     }
 
     async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
         let path = ["media", "download", from.server_name(), from.media_id()];
         // Whoever has the address of a file that is still to come asks again.
         let at_once = [("timeout_ms", "0")];
-        let request = self.for_file(&self.downloads, Method::GET, ["client", "v1"], &path, &at_once)?;
+        let client = self.files.clients()?.downloads;
+        let request = self.for_file(&client, Method::GET, ["client", "v1"], &path, &at_once)?;
         media::download(request).await
     }
 
@@ -2658,8 +2713,14 @@ impl CryptoGateway for MatrixClient {
         recovery.restore_room_keys(&self.history_lock, synced).await
     }
 
+    async fn restore_room_keys_with(&self, secret: &RecoverySecret) -> Result<u64> {
+        let recovery = self.recovery()?;
+        let synced = self.sync_token().await?.is_some();
+        recovery.restore_room_keys_with(secret, synced).await
+    }
+
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
-        self.recovery()?.reset_backup(recovery).await
+        self.recovery()?.reset_backup(recovery, self.clock.as_deref()).await
     }
 
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
@@ -2762,12 +2823,7 @@ impl CryptoGateway for MatrixClient {
 
     async fn discard_outbound_room_keys(&self) -> Result<()> {
         self.own_user()?;
-        for room in self.client.rooms() {
-            room.discard_room_key()
-                .await
-                .map_err(|e| sdk("discard the outbound room key", e))?;
-        }
-        Ok(())
+        room_keys::discard_outbound(&self.client).await
     }
 
     async fn finish_key_rotation(&self, recovery: &RecoverySecret) -> Result<OldKeyBackups> {

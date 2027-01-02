@@ -4,15 +4,14 @@
     tools/dev/env.sh up
     python3 tests/e2e/wp10/interop.py
 
-Uses only the standard library and talks to the client APIs of the dev servers directly,
-until usir-cli can drive these steps; the servers reach each other through their ingress
-proxies. hs3 is a Matrix server without the U社 module. The script starts it and stops it
-again at the end, unless it ran before. hs1 and hs2 restart once at the
-start, so that they meet hs3 afresh: how to reach another server, or that it cannot be
-reached, and whether it is a U社 one are kept for hours. The setting goes through the admin
-APIs, with sessions from one-time login links, takes effect without a restart, and is put
-back however the run ends. Every account it makes is new (a timestamp in the name). The
-findings are in docs/adr/0004-server-blocking.md.
+Uses only the standard library and talks to the client APIs of the dev servers directly; the
+servers reach each other through their ingress proxies. hs3 is a Matrix server without the
+U社 module. The script starts it and stops it again at the end, unless it ran before. hs1
+and hs2 restart once at the start, so that they meet hs3 afresh: how to reach another
+server, or that it cannot be reached, and whether it is a U社 one are kept for hours. The
+setting goes through the admin APIs, with sessions from one-time login links, takes effect
+without a restart, and is put back however the run ends. Every account it makes is new (a
+timestamp in the name). The findings are in docs/adr/0004-server-blocking.md.
 
 alice is on hs1, bob on hs2, carol and dave on hs3. carol's spaces stand in for communities
 there; alice's community on hs1 is made through the module.

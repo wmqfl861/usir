@@ -10,7 +10,7 @@
 //! before SQLite does. So only the first one in a process does that.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use usir_types::archive::codes;
@@ -61,10 +61,6 @@ impl Claim {
         holders.all += 1;
         holders.writes |= writes;
         Ok(Self { dir, access })
-    }
-
-    pub(crate) fn dir(&self) -> &Path {
-        &self.dir
     }
 }
 

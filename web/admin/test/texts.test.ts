@@ -4,6 +4,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { REPORT_REASONS } from "../src/reports.ts";
 import * as en from "../src/texts/en.ts";
 import * as zh from "../src/texts/zh.ts";
 
@@ -89,6 +90,17 @@ describe("the texts", () => {
     for (const { OUTCOME_LABELS, REPORT_TEXT } of [zh, en]) {
       expect(REPORT_TEXT.resolveHint).toContain(OUTCOME_LABELS.invalid);
       expect(REPORT_TEXT.resolveHint).toContain(OUTCOME_LABELS.no_action);
+    }
+  });
+
+  it("call the reasons of a report what the app calls them", () => {
+    for (const [language, { REASON_LABELS }] of Object.entries({ zh, en })) {
+      const file = `../../app/lib/features/reports/l10n/reports_${language}.arb`;
+      const app: Record<string, unknown> = JSON.parse(readFileSync(file, "utf8"));
+      for (const reason of REPORT_REASONS) {
+        const name = `reports${reason.charAt(0).toUpperCase()}${reason.slice(1)}`;
+        expect(REASON_LABELS[reason], name).toBe(app[name]);
+      }
     }
   });
 

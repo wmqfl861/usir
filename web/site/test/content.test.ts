@@ -8,8 +8,9 @@
 // it and the page about appeals give the module's own numbers. The guide calls the pages,
 // buttons and results of the console by the names that they have in its language, and has
 // the sections that the console links to. The privacy policy and the page about child
-// safety have what the two stores look for, the page with help says how to reach us, and
-// what the pages say about how long something takes or stays is what the servers do.
+// safety have what the two stores look for, the page with help says how to reach us and
+// what is in the copy of one's own data, and what the pages say about how long something
+// takes or stays is what the servers do.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -308,6 +309,21 @@ describe("the page with help", () => {
     }
   });
 
+  it("says what each part of the copy of one's own data is", () => {
+    const contract = read("contracts/http/client-governance.yaml");
+    const [, copy = ""] = /\n {4}OwnData:\n(.*?)\n {4}\w+:\n/s.exec(contract) ?? [];
+    const parts = [...copy.matchAll(/^ {8}(\w+):/gm)].map((m) => m[1]);
+    expect(parts).toContain("messages");
+    for (const language of LANGUAGES) {
+      const { text } = TEXTS[language].help.body;
+      const [, table = ""] = /<h2 id="your-data">.*?<tbody>(.*?)<\/tbody>/s.exec(text) ?? [];
+      const names = [...table.matchAll(/<tr>\s*<td>(.*?)<\/td>/gs)].flatMap((row) =>
+        [...(row[1] ?? "").matchAll(CODE)].map((m) => m[1]),
+      );
+      expect(names.sort()).toEqual([...parts].sort());
+    }
+  });
+
   it("gives the days of private chats that the official server has", () => {
     const dm = byDefault("retention", "retention.dm_days");
     expect(TEXTS.zh.help.body.text).toContain(`官方服务器上的私聊只留 ${dm} 天`);
@@ -527,8 +543,8 @@ describe("the self-hosting guide", () => {
     (_, language, texts, onPage) => {
       const guide = decode((pages[LANGUAGES.indexOf(language)] as Document).body.text);
       const { ACCOUNT_TEXT, COMMON_TEXT, EVIDENCE_LABELS, LOGINS_TEXT, PAGE_TITLES } = texts;
-      const { DELETION_TEXT, REASON_LABELS, REPORT_TEXT, SUBJECT_TEXT } = texts;
-      const { CONNECTIONS_TEXT, OIDC_TEXT, PUSH_TEXT } = texts;
+      const { ADVICE_TEXT, DELETION_TEXT, REASON_LABELS, REPORT_TEXT, SUBJECT_TEXT } = texts;
+      const { CONNECTIONS_TEXT, OIDC_TEXT, PUSH_TEXT, TOLD_TEXT } = texts;
       const { retention, storage, settings, ...named } = PAGE_TITLES;
       for (const page of Object.values(named)) {
         expect(guide).toContain(onPage(page));
@@ -537,7 +553,7 @@ describe("the self-hosting guide", () => {
         expect(guide).toContain(title);
       }
       const elsewhere = COMMON_TEXT.said("other.example", EVIDENCE_LABELS.verified);
-      const withoutColon = (label: string) => label.replace(/(：|: )$/, "");
+      const withoutColon = (label: string) => label.replace(/(：|: ?)$/, "");
       for (const words of [
         ...Object.values(EVIDENCE_LABELS),
         REASON_LABELS.minors,
@@ -546,6 +562,9 @@ describe("the self-hosting guide", () => {
         ACCOUNT_TEXT.removeGuard,
         ...[SUBJECT_TEXT.reports, SUBJECT_TEXT.actions, REPORT_TEXT.goTo].map(withoutColon),
         SUBJECT_TEXT.look,
+        // The reason stands before it.
+        ADVICE_TEXT.summary("").replace(/^“”(：|: )/, ""),
+        withoutColon(TOLD_TEXT.ready),
         DELETION_TEXT.open,
         CONNECTIONS_TEXT.retry,
       ]) {

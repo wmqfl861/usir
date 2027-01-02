@@ -150,7 +150,7 @@ impl Inner {
             Err(e) if e.is_login_over() => {}
             Err(e) => return Err(e),
         }
-        let mut held = self.file.lock().await;
+        let mut held = self.hold().await?;
         let now = self.state.borrow().clone();
         if now.is_taking_over_as(&login.device_id) {
             self.end_takeover(&mut held, now).await;
@@ -161,7 +161,7 @@ impl Inner {
     /// The account is on this phone, and on no other. Answers `false` when
     /// the user has given it up here meanwhile.
     async fn takeover_is_done(&self, login: &Login) -> bool {
-        let mut held = self.file.lock().await;
+        let Ok(mut held) = self.hold().await else { return false };
         let now = self.state.borrow().clone();
         if now.is_taking_over_as(&login.device_id) {
             if let Some(mut file) = held.clone() {

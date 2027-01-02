@@ -90,6 +90,11 @@ pub mod codes {
     pub const NOT_FOUND: &str = "USIR_CLIENT_NOT_FOUND";
     /// The network or the server could not be reached.
     pub const NETWORK: &str = "USIR_CLIENT_NETWORK";
+    /// The certificate of the server is not good at the time that this phone
+    /// has: the date of the phone is wrong, or the certificate has expired.
+    /// From here the two look the same. Like without a network, it is worth
+    /// another try.
+    pub const CERTIFICATE_DATE: &str = "USIR_CLIENT_CERTIFICATE_DATE";
     /// The operation was cancelled.
     pub const CANCELLED: &str = "USIR_CLIENT_CANCELLED";
     /// The channel, stream or session is closed.
@@ -296,6 +301,11 @@ impl UsirError {
     /// The network or the server could not be reached.
     pub fn network(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Network, codes::NETWORK, message)
+    }
+
+    /// See [`codes::CERTIFICATE_DATE`].
+    pub fn certificate_date(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::Network, codes::CERTIFICATE_DATE, message)
     }
 
     /// The channel, stream or session is closed.
@@ -531,6 +541,7 @@ mod tests {
             codes::INVALID_INPUT,
             codes::NOT_FOUND,
             codes::NETWORK,
+            codes::CERTIFICATE_DATE,
             codes::CANCELLED,
             codes::CLOSED,
             codes::NO_SESSION,

@@ -147,7 +147,7 @@ class MovingLocalizationsZh extends MovingLocalizations {
       '把服务器还留着的消息取回来：社群里的，和经过服务器的私聊。它们是加密的，选一种办法打开。';
 
   @override
-  String get movingRecoveryNone => '这个账号没有设过恢复密钥';
+  String get movingRecoveryNone => '这个账号没有能用的恢复密钥';
 
   @override
   String movingRecoveryNoneText(String hasPhone) {

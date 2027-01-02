@@ -3,18 +3,23 @@
 @TestOn('linux')
 library;
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/features/community_admin/applications_page.dart';
-import 'package:usir_app/features/me/own_announcements_page.dart';
 import 'package:usir_app/features/messages/notices_page.dart';
 import 'package:usir_app/features/messages/private_chat_page.dart';
 import 'package:usir_app/features/messages/request_page.dart';
+import 'package:usir_app/features/reports/handed_in_reports_page.dart';
 import 'package:usir_app/features/reports/received_reports_page.dart';
 import 'package:usir_app/features/reports/sent_reports_page.dart';
+import 'package:usir_app/shell/usir_shell.dart';
 
+import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import 'pages.dart';
 
@@ -31,6 +36,34 @@ void main() {
     page: () => const NoticesPage(),
     core: () => signedIn(SilentChats()),
   );
+
+  testWidgets('says the whole of what they are on a small phone', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = smallPhone;
+    addTearDown(tester.view.reset);
+    await withClock(Clock.fixed(pictureTime), () async {
+      final core = demoCore();
+      await tester.pumpWidget(
+        UsirShell(
+          core: core,
+          system: FakeSystem(core),
+          locale: const Locale('en'),
+          home: const NoticesPage(),
+        ),
+      );
+      await settle(tester);
+    });
+    for (final words in [
+      'Application to join',
+      'Identity does not match',
+      'No answer to your report',
+    ]) {
+      expect(showsWhole(tester, words), isTrue, reason: words);
+    }
+  });
 
   testWidgets('opens the request and the chat they are about', (tester) async {
     await pumpPage(tester, demoCore(), const NoticesPage());
@@ -49,7 +82,7 @@ void main() {
     await pumpPage(tester, core, const NoticesPage());
     for (final (kind, page) in [
       (NoticeKind.joinRequest, ApplicationsPage),
-      (NoticeKind.operatorAnnouncement, OwnAnnouncementsPage),
+      (NoticeKind.reportDecided, HandedInReportsPage),
       (NoticeKind.report, ReceivedReportsPage),
       (NoticeKind.reportUnanswered, SentReportsPage),
     ]) {
@@ -80,6 +113,33 @@ void main() {
 
     await chats.declineRequest(chatId: chat);
     await settle(tester);
+    expect(find.text('没有通知'), findsOneWidget);
+  });
+
+  testWidgets('what came of a report is no news once the user has looked', (
+    tester,
+  ) async {
+    final core = signedIn(MockChatsApi())
+      ..noticeList.value = const [
+        Notice(
+          id: 'report-decided',
+          kind: NoticeKind.reportDecided,
+          subjectId: '',
+          createdAtMs: 0,
+        ),
+      ];
+    await pumpPage(tester, core, const NoticesPage());
+    expect(find.text('运营者处理了你的举报'), findsOneWidget);
+    // A page that cannot be loaded has shown nothing.
+    core.reportsApi.error = MockErrors.offline;
+    await tapOn(tester, key('notice.report-decided'));
+    expect(find.byType(HandedInReportsPage), findsOneWidget);
+    await goBack(tester);
+    expect(find.text('运营者处理了你的举报'), findsOneWidget);
+
+    core.reportsApi.error = null;
+    await tapOn(tester, key('notice.report-decided'));
+    await goBack(tester);
     expect(find.text('没有通知'), findsOneWidget);
   });
 

@@ -56,6 +56,9 @@ impl DeviceIdentity {
     ///   the server shows another one than this device held before;
     /// - `Conflict` [`codes::CROSS_SIGNING_NOT_HELD`] without `secret` for a
     ///   regular account whose identity this device does not hold;
+    /// - `Conflict` [`NOT_SYNCED`](matrix_codes::NOT_SYNCED) until this device
+    ///   has completed a sync, where the account gets a new key backup and the
+    ///   room keys of the one before have to come first;
     /// - `Unsupported` for a key identity with `secret`.
     pub async fn restore_keys(&self, secret: Option<&str>) -> Result<RecoveryOutcome> {
         let is_key_identity = contacts::root_id(&self.session_user()?).is_some();

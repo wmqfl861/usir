@@ -5,16 +5,20 @@
 use std::collections::{HashMap, HashSet};
 
 use usir_community::KeptCommunity;
-use usir_types::archive::{Mutation, Window};
+use usir_types::archive::{MessageRecord, Mutation, Window};
 use usir_types::matrix::{KeyRule, RoomEvent, SyncItem, TimelineGap};
-use usir_types::{ConversationId, MessageId, Result, RoomId, Timestamp, UserId};
+use usir_types::{ConversationId, Result, RoomId, Timestamp, UserId};
 
 use super::kept::{About, Here};
 use super::stamp::is_proven;
 use super::work::{
-    Entry, Next, Work, is_creation, is_join_of, is_member_event, is_message, says_encrypted, turns_encryption_on,
+    Entry, Where, Work, is_creation, is_join_of, is_member_event, is_message, says_encrypted, turns_encryption_on,
 };
 use super::{Inner, Start, messages};
+
+/// How many events of the last sync of a channel a phone knows again. The
+/// server leaves out those that somebody has deleted since.
+const LATEST: usize = 10;
 
 /// What a sync brings of one room.
 pub(crate) struct News<'a> {
@@ -185,13 +189,26 @@ impl Work<'_> {
         let cut_off = joined.filter(|_| cut.is_some()).unwrap_or_default();
         let events = events.split_off(cut_off);
 
-        // The archive has no gap where it has the first of them.
+        // Of a room that is new to this device a sync brings the latest events,
+        // in the order of the room. Later ones bring what reaches the server,
+        // one after the other. When the app had ended before it noted how far
+        // it was, that begins with what has come before.
+        let here = Here::read(&*self.inner.archive, self.room, &self.inner.device).await?;
         let known = self.look_up(&events).await?;
+        let is_in_order = is_first || joined.is_some();
+        let has_come = |event: &&RoomEvent| here.as_ref().is_some_and(|here| here.latest.contains(&event.event_id));
+        let again = match is_in_order {
+            true => known.len(),
+            false => events.iter().rposition(has_come).map_or(0, |last| last + 1),
+        };
+
+        // Where the archive has the first of the latest in the room, it has what
+        // was before that, or there is a gap.
         let first = events.iter().position(|event| is_message(event));
-        let until_first = &known[..first.map_or(known.len(), |at| at + 1)];
-        let is_connected = until_first.iter().flatten().any(is_proven);
-        let gap = stretch.gap.filter(|_| cut.is_none() && !is_connected);
-        let mut gap = gap.map(|gap| (MessageId::new(format!("gap/{gap}")), gap.clone()));
+        let mut up_to_first = known[..first.map_or(known.len(), |at| at + 1)].iter().flatten();
+        let has_first = is_in_order && up_to_first.any(is_proven);
+        let gap = stretch.gap.filter(|_| cut.is_none() && !has_first);
+        let mut gap = gap.map(|gap| (self.id_of(gap), gap.clone()));
 
         // What the user has sent stays behind what comes, for as long as it
         // is not among that.
@@ -202,24 +219,30 @@ impl Work<'_> {
 
         // Two gaps with nothing between them are one, and what was missing may
         // all have come now.
-        if known.iter().all(Option::is_none)
-            && let Some(other) = &last
+        let next = first_in_place(known[..again].iter().flatten());
+        let mut ahead = match next {
+            Some(next) => self.ahead_of(&next.id).await?,
+            None => last.clone(),
+        };
+        let mut closed = None;
+        if let Some(other) = &ahead
             && let Some(earlier) = other.marks().gap
         {
             let nothing_had_come = earlier == TimelineGap::whole_timeline();
             let is_all_here = match cut {
                 Some(_) => nothing_had_come,
-                None => stretch.gap.is_none() && events.iter().any(|event| is_creation(event)),
+                None => events.iter().any(|event| is_creation(event)),
             };
             let both = gap
                 .as_ref()
                 .and_then(|(_, later)| self.inner.matrix.join_gaps(&earlier, later));
             if is_all_here || both.is_some() {
-                if both.is_none() {
-                    self.delete(&other.id);
-                }
+                closed = both.is_none().then(|| other.id.clone());
                 gap = both.map(|both| (other.id.clone(), both));
-                last = self.ahead_of(&other.id).await?;
+                ahead = self.ahead_of(&other.id).await?;
+                if next.is_none() {
+                    last.clone_from(&ahead);
+                }
                 if nothing_had_come {
                     // The user has written something before the first sync came.
                     // What that brings is as new to them as it would be
@@ -239,15 +262,18 @@ impl Work<'_> {
                 is_gap: true,
             });
         }
-        entries.extend(events.iter().zip(&known).map(|(event, known)| Entry {
+        entries.extend(events.iter().zip(&known).enumerate().map(|(at, (event, known))| Entry {
             time: event.origin_server_ts,
-            known: known.as_ref(),
+            known: known.as_ref().filter(|_| at < again),
             is_gap: false,
         }));
         let last_place = last.as_ref().map(|last| last.timestamp);
         // The user has not seen any of them.
         let after = last_place.max(self.about.read);
-        let places = self.lay_out(&entries, after, Next::Nothing).await?;
+        let places = self.lay_out(&entries, Where::Last(after)).await?;
+        if let Some(gap) = closed {
+            self.delete(&gap);
+        }
         let of_events = &places[usize::from(gap.is_some())..];
 
         let first_place = places.first().copied().or(last_place).unwrap_or(now);
@@ -264,7 +290,7 @@ impl Work<'_> {
             (None, first) => first.copied().map(just_before),
         };
         let came = came.or(last_place).unwrap_or(now);
-        self.be_here(came, joined).await?;
+        self.be_here(here, came, joined, &events)?;
         if self.about.read.is_none() {
             let had = last_place.filter(|_| self.is_known);
             self.about.read = Some(had.unwrap_or(came));
@@ -277,10 +303,10 @@ impl Work<'_> {
         }
         if let Some((id, gap)) = gap {
             self.put_gap(id, &gap, first_place);
-        } else if last.is_none() {
+        } else if ahead.is_none() {
             let begins = events.iter().any(|event| is_creation(event));
-            let reached = if begins { Start::Beginning } else { Start::Deleted };
-            self.about.start = cut.map(Start::Joined).or(self.about.start).or(Some(reached));
+            let reached = cut.map(Start::Joined).or(begins.then_some(Start::Beginning));
+            self.about.start = reached.or(self.about.start).or(Some(Start::Deleted));
         }
         self.take_in(&events, known, of_events).await?;
         Ok(())
@@ -289,20 +315,42 @@ impl Work<'_> {
     /// Finds out since when this device is in the channel, where it `came` at
     /// that place if this is the first that it hears of it. `joined` is where
     /// the account came into it just now.
-    async fn be_here(&mut self, came: Timestamp, joined: Option<Timestamp>) -> Result<()> {
-        let archive = &*self.inner.archive;
-        let known = Here::read(archive, self.room, &self.inner.device).await?;
-        let known = known.map(|here| here.since);
+    fn be_here(
+        &mut self,
+        here: Option<Here>,
+        came: Timestamp,
+        joined: Option<Timestamp>,
+        events: &[&RoomEvent],
+    ) -> Result<()> {
+        let known = here.as_ref().map(|here| here.since);
         self.since = known.max(known.and(joined)).unwrap_or(came);
-        if known != Some(self.since) {
-            let here = Here {
-                device: self.inner.device.clone(),
-                since: self.since,
-            };
-            self.change(here.write(self.room)?);
+        let latest = events.iter().rev().take(LATEST).map(|event| event.event_id.clone());
+        let latest = match events {
+            [] => here.as_ref().map(|here| here.latest.clone()).unwrap_or_default(),
+            _ => latest.collect(),
+        };
+        let now = Here {
+            device: self.inner.device.clone(),
+            since: self.since,
+            latest,
+        };
+        if here.as_ref() != Some(&now) {
+            self.change(now.write(self.room)?);
         }
         Ok(())
     }
+}
+
+/// The first of `known`, which follow each other on the server, as far as they
+/// do so in the archive: one that came late stands behind others that come
+/// after it.
+fn first_in_place<'a>(known: impl DoubleEndedIterator<Item = &'a MessageRecord>) -> Option<&'a MessageRecord> {
+    known
+        .rev()
+        .reduce(|next, message| match message.timestamp <= next.timestamp {
+            true => message,
+            false => next,
+        })
 }
 
 /// Whether `events` are the beginning of a room in which nobody has said

@@ -220,30 +220,34 @@ class _ListingPageState extends State<ListingPage> {
                   ],
                 ),
               if (_tags.length < ListingPage.maxTags)
-                TextField(
-                  key: const Key('listing.field'),
+                HintedField(
+                  hint: texts.adminListingTagField,
                   controller: _tag,
-                  enabled: !locked,
-                  textInputAction: TextInputAction.done,
-                  // The keyboard stays for the next one.
-                  onEditingComplete: _onTag,
-                  decoration: InputDecoration(
-                    hintText: texts.adminListingTagField,
-                    errorText: _isTwice
-                        ? texts.adminListingTagTwice
-                        : tooLongText(
-                            context,
-                            _typed,
-                            ListingPage.maxTagLength,
-                          ),
-                    suffixIcon: _typed.isEmpty
-                        ? null
-                        : IconButton(
-                            key: const Key('listing.addTag'),
-                            tooltip: texts.adminListingTagAdd,
-                            icon: const Icon(Icons.add),
-                            onPressed: locked || !_fits ? null : _onTag,
-                          ),
+                  field: (hint) => TextField(
+                    key: const Key('listing.field'),
+                    controller: _tag,
+                    enabled: !locked,
+                    textInputAction: TextInputAction.done,
+                    // The keyboard stays for the next one.
+                    onEditingComplete: _onTag,
+                    decoration: InputDecoration(
+                      hintText: hint,
+                      errorText: _isTwice
+                          ? texts.adminListingTagTwice
+                          : tooLongText(
+                              context,
+                              _typed,
+                              ListingPage.maxTagLength,
+                            ),
+                      suffixIcon: _typed.isEmpty
+                          ? null
+                          : IconButton(
+                              key: const Key('listing.addTag'),
+                              tooltip: texts.adminListingTagAdd,
+                              icon: const Icon(Icons.add),
+                              onPressed: locked || !_fits ? null : _onTag,
+                            ),
+                    ),
                   ),
                 ),
             ],

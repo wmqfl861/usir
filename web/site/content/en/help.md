@@ -2,7 +2,7 @@
 
 Look below first: the usual questions are answered here. If yours is not, write to {{mail}}. We usually answer within 7 days.
 
-If your account or community is on a self-hosted server, please ask the operator of that server. We can neither look into it nor change anything there.
+If your account or community is on a self-hosted server, please ask the operator of that server. If they left a contact, it is in “Me” under “About the server”. We can neither look into it nor change anything there.
 
 ## Logging in {#login}
 
@@ -48,13 +48,43 @@ If the update did not help, [write to us](#contact).
 
 ## Somebody harasses you, or breaks the rules {#report}
 
-The fastest way is to report it in the app; the [Rules of use](/en/rules#reports) say how. After you report a community or a private chat, “Reports to operators” under “Me” shows whether it was dealt with. If you do not want to hear from somebody any more, block them.
+The fastest way is to report it in the app; the [Rules of use](/en/rules#reports) say how. After you report a community or a private chat, “Reports to operators” under “Me” shows whether it was dealt with, and once it was, there is a line about it under “Notices” on the “Messages” tab. If you do not want to hear from somebody any more, block them.
 
 For harm to minors, see [Child safety standards](/en/child-safety#report). If you do not have the app and want us to remove something, see [Asking us to remove something](/en/rules#removal).
 
 ## A suspended account or a closed community {#suspended}
 
 For the reasons, and for how to appeal, see [Suspensions and appeals](/en/appeals). That page is also for a community that was taken out of the community directory.
+
+## Your data {#your-data}
+
+You can save a copy of what the server has about you yourself: under “Me”, open “Private chats and privacy”, then “What the server has about you”. That also works while your account is suspended.
+
+You get a file in the JSON format. It is easiest to read on a computer, in a browser or a text editor. It is not encrypted, so put it where only you can open it.
+
+The messages of private chats and encrypted communities are not in it, because the server cannot read them. They are on your phone: save them with “Export a backup file”. Three more things are left out: what would let somebody pass for you, such as the tokens that keep you logged in; what is about other people, such as who reported you; and records that are gone after a few days and are only there to keep the server running.
+
+| Name in the file | What it is |
+| --- | --- |
+| `user_id`, `created_ts` | Your account ID, and when the account was made |
+| `as_of_ts` | When this copy was taken |
+| `profile` | Your name and picture |
+| `logins` | What you log in with: an email address, a phone number, a Google or an Apple account. Of an address or a number the server only has a hash, so it cannot say which one it is |
+| `identity_keys` | With a key identity, your public keys |
+| `login_passphrase` | If you have one, since when, and how often in a row a wrong one was typed. The passphrase itself is kept nowhere |
+| `suspension` | If the account is suspended, since when and why |
+| `devices` | The phones that are logged in, and when each was last connected |
+| `reminders`, `reminder_rules` | Which phone is woken for a new message, and which messages remind you |
+| `settings` | What the app keeps on the server. Where it says `encrypted`, the server cannot read it |
+| `key_backups` | The keys of your messages that are kept encrypted: only how many there are |
+| `relay_traffic` | How much went through the server's relay in the last days |
+| `rooms` | Your private chats, communities and channels, also those that you left or were invited to. A private chat says with whom, and a community whether you are its owner or an admin |
+| `reports` | What you reported, and what came of it |
+| `deleted_messages` | Which of your messages the operator of the server deleted, and why |
+| `files` | The files that you sent and the server still has |
+| `messages` | Your messages in communities that are not encrypted, as far as the server still has them |
+
+A name that ends in `_ts` is a time, in milliseconds since the beginning of 1970 (UTC).
 
 ## Deleting your account {#delete}
 

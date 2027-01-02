@@ -4,7 +4,8 @@
 //! a message, or those of the directory to a community, and what they say
 //! about it to its owner (C3, `getAccountStanding`, `getCommunityClosure`,
 //! `getMessageDeletion` and `getDirectoryListing` of
-//! `client-governance.yaml`).
+//! `client-governance.yaml`). And that they have decided about a report of
+//! the account's.
 
 use std::fmt;
 
@@ -16,6 +17,18 @@ use crate::{ReportReason, Timestamp};
 /// [`Suspension::message`], [`Closing::message`], [`Removal::message`] and
 /// [`Deletion::message`].
 pub const MAX_OPERATOR_MESSAGE: usize = 1000;
+
+/// What the operator of its server has done that concerns an account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Standing {
+    /// What they say about suspending it. `None` while it is in good standing.
+    pub suspension: Option<Suspension>,
+    /// When they last decided about a report that the account handed in: the
+    /// latest time of a [`ReportDecision`](super::ReportDecision) in
+    /// [`ServerApi::own_reports`](super::ServerApi::own_reports). `None` while
+    /// there is none.
+    pub report_decided: Option<Timestamp>,
+}
 
 /// The operator of its server has suspended an account. Its owner can still
 /// log in, read, leave, take their own messages back and delete the account.

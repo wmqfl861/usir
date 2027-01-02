@@ -3,6 +3,8 @@
 @TestOn('linux')
 library;
 
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,10 +16,16 @@ import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/account/address_page.dart';
 import 'package:usir_app/features/account/code_page.dart';
+import 'package:usir_app/features/account/forgotten_guard_page.dart';
 import 'package:usir_app/features/account/l10n/account_localizations.dart';
+import 'package:usir_app/features/account/welcome_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/generated/usir_error_codes.g.dart';
+import 'package:usir_app/shell/navigation.dart';
 
+import '../../support/clipboard.dart';
+import '../../support/fake_system.dart';
 import '../../support/opened_page.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
@@ -44,7 +52,7 @@ Widget _page({Object? error, LoginMethod method = LoginMethod.email}) =>
               throw MockLoginErrors.guardInvalid(const Duration(minutes: 1));
             }
           },
-          guardForgotten: texts.accountGuardForgotText(official),
+          onGuardForgotten: () {},
         );
       },
     );
@@ -209,6 +217,47 @@ void main() {
       await tapOn(tester, key('code.guardForgotten'));
       expect(find.textContaining('联系 $official 的运营者'), findsOneWidget);
       expect(find.textContaining('收一次验证码'), findsOneWidget);
+      await tapOn(tester, key('forgottenGuard.help'));
+      expect(systemOf(tester).opened, [
+        'https://${UsirConstants.websiteDomain}/help',
+      ]);
+      // The code still counts for whoever comes back.
+      await goBack(tester);
+      await give(tester, _passphrase);
+      expect(find.byType(CodePage), findsNothing);
+    });
+
+    testWidgets('when forgotten says how to reach the operator', (
+      tester,
+    ) async {
+      final server = MockServer(name: own, contact: ownContact);
+      await startApp(tester, newPhone(servers: [server]));
+      final app = tester.element(find.byType(WelcomePage));
+      Future<void> open() async {
+        unawaited(openPage<void>(app, const ForgottenGuardPage(server: own)));
+        await settle(tester);
+      }
+
+      await open();
+      expect(find.textContaining('联系 $own 的运营者'), findsOneWidget);
+      expect(key('forgottenGuard.help'), findsNothing);
+      final copied = watchClipboard(tester);
+      await tapOn(tester, find.text('help@example.org'));
+      expect(copied, ['help@example.org']);
+      await goBack(tester);
+
+      // It asks the server, which may not answer.
+      server.error = MockErrors.offline;
+      await open();
+      expect(find.text('help@example.org'), findsNothing);
+      server.error = null;
+      await tapOn(tester, key('contact.retry'));
+      expect(find.text('help@example.org'), findsOneWidget);
+      await goBack(tester);
+
+      server.update(contact: MockServer.noContact);
+      await open();
+      expect(find.textContaining('运营者没有留下联系方式'), findsOneWidget);
     });
   });
 

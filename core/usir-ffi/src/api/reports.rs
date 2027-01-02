@@ -513,6 +513,9 @@ impl ReportsApi {
     ///
     /// `None` when the account's server is too old to tell. Its operator can
     /// be asked, with the number of the report.
+    ///
+    /// The first page counts as seen: the notice that the operator has decided
+    /// about something goes (`NoticeKind::ReportDecided`).
     pub async fn handed_in(&self, cursor: Option<String>) -> Result<Option<HandedInPage>, UsirError> {
         reports::handed_in(&self.core, cursor).await
     }

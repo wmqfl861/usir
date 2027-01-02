@@ -76,9 +76,13 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
       "help",
       [
         ["account", "accountCodeResend"],
+        ["backup", "backupExport"],
         ["me", "meTab"],
         ["me", "meNotifications"],
+        ["me", "mePrivacy"],
+        ["me", "meOwnData"],
         ["me", "meAbout"],
+        ["me", "meServer"],
         ["messages", "messagesMute"],
         ["moving", "movingPhone"],
         ["moving", "movingFile"],
@@ -104,6 +108,7 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
       [
         ["communities", "communitiesByOperator"],
         ["conversation", "conversationNudge"],
+        ["me", "meServer"],
         ["me", "meTab"],
         ["messages", "messagesHideIp"],
         ["messages", "messagesNeverServer"],
@@ -127,8 +132,11 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
       "self-host",
       [
         ["me", "meTab"],
+        ["me", "mePrivacy"],
+        ["me", "meOwnData"],
         ["me", "meNotifications"],
         ["me", "meNoticeOwn"],
+        ["me", "meServer"],
         ["messages", "messagesHideIp"],
       ],
     ],

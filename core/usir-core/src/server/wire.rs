@@ -5,6 +5,7 @@
 //! ignored: a newer server may have more.
 
 pub(super) mod communities;
+pub(super) mod own_data;
 pub(super) mod reports;
 pub(super) mod standing;
 
@@ -16,8 +17,8 @@ use usir_security::b64;
 use usir_types::crypto::ReauthCredential;
 use usir_types::server_api::{
     self as api, Announcement, Challenge, CodeSent, CodeSession, KeyChallenge, LoginGuard, LoginMethod, LoginResult,
-    Reauthenticated, RelayCredentials, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceNonce,
-    Takeover,
+    OperatorContact, Reauthenticated, RelayCredentials, ServerAddress, ServerInfo, ServerLimits, ServerRetention,
+    ServiceNonce, Takeover,
 };
 use usir_types::{DeviceId, ErrorKind, Result, Timestamp, UserId, UsirError};
 
@@ -55,6 +56,9 @@ pub(super) struct Info {
     relay: Relay,
     directory: bool,
     announcements: Vec<Value>,
+    /// Servers from before 0.5.6 have none.
+    #[serde(default)]
+    contact: Value,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +92,11 @@ const MAX_VERSION_CHARS: usize = 64;
 const MAX_ANNOUNCEMENTS: usize = 10;
 const MAX_TITLE_CHARS: usize = 200;
 const MAX_BODY_CHARS: usize = 10_000;
+
+/// How long the email address and the web page of an operator are at most
+/// (C3).
+const MAX_EMAIL_BYTES: usize = 254;
+const MAX_PAGE_BYTES: usize = 500;
 
 impl Wire<ServerInfo> for Info {
     fn check(self, _: &Answer, server: &ServerAddress) -> Result<ServerInfo> {
@@ -133,6 +142,7 @@ impl Wire<ServerInfo> for Info {
                 .filter_map(announcement)
                 .take(MAX_ANNOUNCEMENTS)
                 .collect(),
+            contact: contact(&self.contact),
             server_name: self.server_name,
         })
     }
@@ -159,6 +169,49 @@ fn announcement(value: Value) -> Option<Announcement> {
         body: plain(&wire.body, MAX_BODY_CHARS, |c| c == '\n' || c == '\t'),
         language: wire.lang.filter(is_tag),
     })
+}
+
+/// How to reach the operator. The app shows it to people who look for help,
+/// so what is not in the form of C3 is left out: nothing in it can look like
+/// something that it is not.
+fn contact(fields: &Value) -> OperatorContact {
+    let text = |key: &str| fields.get(key).and_then(Value::as_str);
+    OperatorContact {
+        email: text("email").filter(|email| is_email(email)).map(str::to_owned),
+        page: text("page").filter(|page| is_page(page)).map(str::to_owned),
+    }
+}
+
+/// Whether `text` is one email address, in ASCII.
+fn is_email(text: &str) -> bool {
+    let of_a_name = |b: u8| b.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(&b);
+    let fits =
+        |(name, host): (&str, &str)| (1..=64).contains(&name.len()) && name.bytes().all(of_a_name) && is_host(host);
+    text.len() <= MAX_EMAIL_BYTES && text.split_once('@').is_some_and(fits)
+}
+
+/// Whether `text` is an `https://` address of a host with a dot in its name,
+/// with no user name before it, and with nothing in it that no address has.
+fn is_page(text: &str) -> bool {
+    let of_an_address = |b: u8| b.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&b);
+    let Some(rest) = text.strip_prefix("https://") else {
+        return false;
+    };
+    let (authority, _) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let (host, port) = authority.split_once(':').unwrap_or((authority, "443"));
+    let is_port = (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit());
+    text.len() <= MAX_PAGE_BYTES && text.bytes().all(of_an_address) && is_host(host) && is_port
+}
+
+/// Whether `name` is the name of a host, in ASCII and with a dot in it.
+fn is_host(name: &str) -> bool {
+    let is_label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+    name.contains('.') && name.split('.').all(is_label)
 }
 
 /// The first `max` characters of `text` without its control characters,

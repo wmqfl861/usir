@@ -39,6 +39,7 @@ export const PAGE_TITLES = {
   media: "文件",
   servers: "屏蔽的服务器",
   announcements: "公告",
+  contact: "联系方式",
   invites: "邀请码",
   retention: "保留期",
   storage: "存储额度",
@@ -249,10 +250,15 @@ export const ACCOUNT_TIERS = {
  * why (told.tsx). */
 export const TOLD_TEXT = {
   noReason: "不写",
+  /** Buttons with the two languages follow (letters.ts). */
+  ready: "现成的开头：",
+  fillIn: "括号里的还没有换成你要写的。换掉或者删掉，才能提交。",
+  /** Instead of those, when the reason is harm to minors. */
+  onlyReason: "这一类只选理由就够了：不要写是哪几条，也不要说你报告了谁。",
   account: {
     reason: "告诉账号的主人：违反了哪一条",
     message: "写给账号主人的话（App 里看得到，最多 1000 字）",
-    hint: "账号的主人在 App 里看得到被暂停了、申诉期到什么时候，还有上面这两项。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    hint: "账号的主人在 App 里看得到被暂停了、申诉期到什么时候，还有上面这两项。写明因为什么内容。想申诉的话怎样找到你，App 照“联系方式”页写在下面；那里没有留的，在这里写上。不要写是谁举报的，也不要写让人猜得出是谁的话。",
     why: (rule: string) => `告诉账号主人的理由：${rule}`,
     words: (words: string) => `写给账号主人的话：${words}`,
     nothing: "没有告诉账号的主人为什么暂停。",
@@ -260,7 +266,7 @@ export const TOLD_TEXT = {
   community: {
     reason: "告诉群主：违反了哪一条",
     message: "写给群主的话（App 里看得到，最多 1000 字）",
-    hint: "社群里每个人都看得到它正在关闭、哪天解散，上面这两项只有群主在 App 里看得到。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    hint: "社群里每个人都看得到它正在关闭、哪天解散，上面这两项只有群主在 App 里看得到。写明因为什么内容。想申诉的话怎样找到你，App 照“联系方式”页写在下面；那里没有留的，在这里写上。不要写是谁举报的，也不要写让人猜得出是谁的话。",
     why: (rule: string) => `告诉群主的理由：${rule}`,
     words: (words: string) => `写给群主的话：${words}`,
     nothing: "没有告诉群主为什么关闭。",
@@ -268,7 +274,7 @@ export const TOLD_TEXT = {
   message: {
     reason: "告诉发消息的人：违反了哪一条",
     message: "写给发消息的人的话（App 里看得到，最多 1000 字）",
-    hint: "消息被服务器的运营者删掉了，频道里每个人都看得到。上面这两项只有发消息的人在 App 里看得到，账号要在这台服务器上；别的服务器上的账号看不到。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    hint: "消息被服务器的运营者删掉了，频道里每个人都看得到。上面这两项只有发消息的人在 App 里看得到，账号要在这台服务器上；别的服务器上的账号看不到。写明因为什么内容。想申诉的话怎样找到你，App 照“联系方式”页写在下面；那里没有留的，在这里写上。不要写是谁举报的，也不要写让人猜得出是谁的话。",
     why: (rule: string) => `告诉发消息的人的理由：${rule}`,
     words: (words: string) => `写给发消息的人的话：${words}`,
     nothing: "没有告诉发消息的人为什么删除。",
@@ -281,6 +287,21 @@ export const TOLD_TEXT = {
     words: (words: string) => `写给群主的话：${words}`,
     nothing: "没有告诉群主为什么下架。",
   },
+} as const;
+
+/**
+ * A few words to begin with for whomever an operator tells why (letters.ts). The app shows the
+ * reason, the day and how to appeal by itself, so what is left to say is what it is about and
+ * what can be done: that is in brackets, for the operator to fill in.
+ */
+export const LETTERS = {
+  account:
+    "账号被暂停，是因为你发的内容：【是什么内容，大约什么时候发的；在私聊里的，不要写是和谁】。【怎样会恢复；或者写：再有一次，账号会被停用。】",
+  community:
+    "社群要关闭，是因为里面的内容：【是什么内容，在哪个频道，大约什么时候发的】。【改好了可以撤销的，写明要改什么；不会撤销的，提醒成员早点导出聊天记录。】",
+  message: "这条消息被删掉，是因为【里面哪一点违反了规则】。【改了可以再发的，写明要改什么。】",
+  listing:
+    "社群从目录下架，是因为【名称、简介、头像或者频道里的什么内容】。【改好了可以再上架的，写明要改什么，改好以后怎样告诉我们。】",
 } as const;
 
 export const COMMUNITY_TEXT = {
@@ -921,6 +942,28 @@ export const UPDATE_TEXT = {
     "这台服务器不查有没有新版本，有安全更新时这里也不会提示，请自己留意版本记录。要它每天查，在服务器上运行：sudo usir-admin upgrade --update-check yes。",
 } as const;
 
+/** How users reach the operator (contact-page.tsx), on its page and on the overview. */
+export const CONTACT_TEXT = {
+  title: "联系方式",
+  hint: "账号被暂停、社群正在关闭、消息被删掉、忘了登录保护口令的人，App 都请他们来找这台服务器的运营者。在这里留下邮箱或者网页，App 就在那里写出来，“我的”里的“服务器信息”页上也有。别的服务器的运营者也查得到。",
+  isPublic:
+    "它是公开的，不登录也读得到，因为来找你的人可能正好登录不了。所以不要用自己平常的邮箱。App 写明这是运营者留的，能复制，点不开。",
+  email: "邮箱",
+  page: "网页（你的网站上的一页，或者一个群的链接）",
+  save: "保存",
+  saved: "已经保存，App 几分钟以后就看得到。",
+  removed: "已经去掉。App 请人来找你的时候，说不出怎样找。",
+  problems: {
+    email: "这不是一个邮箱。要像 name@example.org 这样，只能写一个。",
+    page: "这不是一个网址，或者不是用 https:// 开头的。",
+  },
+  none: "没有留。App 请人来找你的时候，说不出怎样找。",
+  atEmail: (email: string) => `邮箱：${email}`,
+  atPage: (page: string) => `网页：${page}`,
+  write: "去写",
+  change: "去改",
+} as const;
+
 export const ANNOUNCEMENT_TEXT = {
   hint: "公告显示在这台服务器的每个 App 里。服务器没法给用户发邮件或短信，停止服务、停机维护这样的事要在这里提前公告。公告是公开的，不登录也读得到；标题和内容都按纯文本显示，换行会保留。",
   publish: "发布公告",
@@ -972,6 +1015,7 @@ export const ACTION_KINDS: Readonly<Record<string, string>> = {
   media: "文件",
   server: "屏蔽的服务器",
   announcement: "公告",
+  contact: "联系方式",
   invite: "邀请码",
   config: "可调数值",
   directory: "目录",
@@ -1008,6 +1052,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "announcement.publish": "发布公告",
   "announcement.update": "修改公告",
   "announcement.delete": "撤下公告",
+  "contact.set": "改联系方式",
   "directory.session": "取得目录的管理凭据",
   "invite.create": "签发邀请码",
   "invite.revoke": "撤销邀请码",
@@ -1186,18 +1231,77 @@ export const STATUS_LABELS = {
 };
 
 /** client-governance.yaml ReportReason; unknown values show as other. */
+/** As the app offers them to whoever reports, and as the rules of use on the website begin. */
 export const REASON_LABELS = {
-  spam: "垃圾信息",
+  spam: "垃圾广告、刷屏",
   scam: "诈骗",
-  harassment: "骚扰",
-  hate: "仇恨",
-  violence: "暴力",
-  sexual: "色情",
+  harassment: "骚扰、辱骂",
+  hate: "仇恨、歧视",
+  violence: "暴力、威胁",
+  sexual: "色情内容",
   minors: "伤害未成年人",
-  illegal: "违法",
-  impersonation: "冒充",
+  illegal: "其他违法内容",
+  impersonation: "冒充别人",
   other: "其他",
 };
+
+/** What to look at first and what to do, by the reason of a report (advice.tsx). */
+export const ADVICE_TEXT = {
+  summary: (reason: string) => `“${reason}”：先看什么，怎么处理`,
+  look: "先看",
+  act: "怎么处理",
+  communityElsewhere: (server: string) =>
+    `这个社群建在 ${server} 上，关闭它、删掉里面的消息，只有那里的运营者做得到。你能在“${PAGE_TITLES.communities}”页屏蔽它，在“${PAGE_TITLES.media}”页隔离里面的文件。发消息的账号在你这里的，照样可以暂停。`,
+  accountElsewhere: (server: string) =>
+    `这个账号在 ${server} 上，只有那里的运营者能暂停它。你能做的是在“${PAGE_TITLES.servers}”页屏蔽整台服务器。举报的人自己能拉黑对方。`,
+  privateChat: "私聊里的消息你删不掉。不到要暂停账号的，可以不处理：举报的人自己能拉黑对方。",
+  unconfirmed: "证据里没有一条是你的服务器“核对属实”的，所以只能当作线索，不要只凭它们处理。",
+  /** In place of what to do, about a community in the directory. */
+  listing: `属实的，把它从目录下架，写明为什么、改好了怎样再上架。建在这台服务器上的，再到“${PAGE_TITLES.reports}”页看有没有同一份，在那里处理账号和社群。`,
+  minorsListing: "这一类核实了马上下架。写给群主的话只选理由，不写是哪几条，也不说你报告了谁。",
+  reasons: {
+    spam: {
+      look: "同样的内容是不是发给了很多人，或者在频道里发了很多遍；以前有没有人举报过它。",
+      act: "头一次、不多的，删掉消息，写明为什么就够了。专门用来发广告的，或者处理过又来的，暂停账号。",
+    },
+    scam: {
+      look: "有没有要钱、要验证码、要密钥，有没有假的链接、投资、中奖和兼职。",
+      act: `核实了就暂停账号，不用等第二次：别的人可能正在上当。整个社群都是骗局的，关闭它。收款码、安装包这些文件，在“${PAGE_TITLES.media}”页隔离。`,
+    },
+    harassment: {
+      look: "对方不愿意了是不是还一直发，有没有威胁，有没有公开别人的住址、电话和证件。附上的只有几条，两个人互相骂的，从这几条看不全。",
+      act: "公开了别人住址、电话的，先删掉那条消息。一直纠缠、组织别人围攻的，暂停账号。一时的争吵，可以不处理。",
+    },
+    hate: {
+      look: "针对的是不是一群人的民族、国籍、宗教、性别、性取向、残疾这些；是他自己这样说，还是引用来批评。",
+      act: "删掉消息，写明为什么。一再这样发、鼓动别人的，暂停账号。整个社群都是这个的，关闭它。",
+    },
+    violence: {
+      look: "有没有说到具体的人、时间和地方。",
+      act: "有人的生命或者安全正受到威胁的，先报警。威胁伤害别人、鼓动暴力的，核实了就暂停账号。说的是想伤害自己的，没有违反规则，不要暂停他：那会断了他求助的路。看得出他在哪里、情况紧急的，联系当地的急救或者警方。",
+    },
+    sexual: {
+      look: `画面里的人有没有可能还没有成年。有一点可能，就照“${REASON_LABELS.minors}”处理。`,
+      act: "没有经过本人同意的私密照片和视频，用软件生成的也一样：马上隔离文件、删掉消息、暂停账号。别的照你自己的规则来，轻的删掉消息就够了。",
+    },
+    minors: {
+      look: "看到能判断为止。不要下载、截图，不要发给别人看：在很多地方，这样做本身就违法。",
+      act: "核实了马上隔离文件、暂停账号；是社群的，关闭它，上架的从目录下架。先不要删除文件，它是证据。写给他的话只选理由，不写是哪几条，也不说你报告了谁。很多地方的法律要求运营者向警方或者专门的机构报告。处理完的举报，证据只再留一段时间（可调数值 governance.report_retention_days），所以等事情了结了，再写处理结果。",
+    },
+    illegal: {
+      look: "买卖毒品、枪支、假证件和个人信息的，多半看得出来。著作权、诽谤这类，从证据里看不出谁对谁错。",
+      act: "看得出来的，暂停账号，专门做这个的社群关闭。说自己的著作权被侵犯的，请作者或者他请的人写信来，写明是哪一件作品。拿不准的先隔离文件，再问律师：隔离可以解除，删掉的收不回来。",
+    },
+    impersonation: {
+      look: "名字、头像和简介像谁，有没有写明是玩笑，或者是爱好者建的。",
+      act: `冒充熟人或者运营者来要钱、要验证码的，照“${REASON_LABELS.scam}”处理。别的暂停账号，写明为什么。暂停着的改不了名字和头像，所以答应改的，先恢复，过几天再看改了没有。`,
+    },
+    other: {
+      look: "举报的人写了什么，照他说的去看证据。",
+      act: `传播木马和病毒的，隔离文件，暂停账号。你的规则里没有说不行的，选“${OUTCOME_LABELS.no_action}”。`,
+    },
+  },
+} as const;
 
 export const EVIDENCE_LABELS = {
   verified: "核对属实",

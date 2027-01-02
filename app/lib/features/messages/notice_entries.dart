@@ -30,7 +30,8 @@ class NoticeEntry {
   /// What it is about.
   final NoticeKind kind;
 
-  /// The chat, community or announcement it concerns.
+  /// The chat or the community it concerns; empty for the user's reports to
+  /// operators.
   final String subjectId;
 
   /// When it came, milliseconds since the Unix epoch.
@@ -51,7 +52,7 @@ class NoticeEntry {
       NoticeKind.report => texts.messagesNoticeReport,
       NoticeKind.reportUnanswered => texts.messagesNoticeReportUnanswered,
       NoticeKind.identityChanged => texts.messagesNoticeIdentity,
-      NoticeKind.operatorAnnouncement => texts.messagesNoticeAnnouncement,
+      NoticeKind.reportDecided => texts.messagesNoticeReportDecided,
     };
   }
 

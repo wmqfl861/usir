@@ -12,7 +12,9 @@ import '../../design/design.dart';
 import '../../generated/usir_constants.g.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../../shell/core_scope.dart';
+import '../../shell/core_values.dart';
 import '../../shell/website.dart';
+import '../account/operator_contact.dart';
 import '../common/common.dart';
 import '../communities/community_value.dart';
 import '../reports/why_operator.dart';
@@ -180,6 +182,29 @@ class _ListingAnswerState extends State<ListingAnswer>
       _error?.code == UsirErrorCodes.directoryUnavailable ||
       _isListed && _status?.state is ListingState_Refused;
 
+  /// Whether [_notice] sends the user to the operator of the server. How to
+  /// reach the one of the official server is on the website.
+  bool get _isUpToOperator {
+    if (widget.serverName == UsirConstants.officialServerName) return false;
+    if (_error?.code == UsirErrorCodes.directoryUnavailable) return true;
+    return _isListed &&
+        switch (_status) {
+          ListingStatus(state: ListingState_Unreachable()) => true,
+          ListingStatus(
+            state: ListingState_Refused(:final reason),
+            :final directory,
+          ) =>
+            switch (reason) {
+              ListingRefusal.communityRemoved => !_isOfficialDirectory(
+                directory,
+              ),
+              ListingRefusal.inviteOnly => false,
+              ListingRefusal.serverRefused || ListingRefusal.other => true,
+            },
+          _ => false,
+        };
+  }
+
   /// Whether it may help to ask again after [error].
   static bool _passes(UsirError error) => switch (error.kind) {
     ErrorKind.network || ErrorKind.rateLimited => true,
@@ -191,14 +216,22 @@ class _ListingAnswerState extends State<ListingAnswer>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: Gaps.m,
-      children: [
-        ?_notice(context),
-        ?_whyRemoved(),
-        if (!_isInVain) widget.child,
-      ],
+    return CoreValue(
+      stream: (core) => core.settings().server(),
+      builder: (context, own) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: Gaps.m,
+        children: [
+          ?_notice(context),
+          ?_whyRemoved(),
+          if (own?.serverName == widget.serverName && _isUpToOperator)
+            OperatorContactSection(
+              server: own!,
+              saysNeeds: _status?.removal?.message == null,
+            ),
+          if (!_isInVain) widget.child,
+        ],
+      ),
     );
   }
 

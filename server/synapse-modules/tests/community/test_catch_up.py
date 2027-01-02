@@ -177,20 +177,33 @@ def test_of_too_many_only_the_latest_comes(servers: tuple[str, str]) -> None:
     many, few = happens(here, space_id, 210), happens(third, space_id, 3)
     assert gets(there, space_id, servers, most=100) == Gained(answered=[*servers], events=4)
     assert questions(there).count(HS1) == 1
-    came = [event.event_id for event in (*few, many[-1])]
-    assert latest(there, space_id, 4) == came
-    # That is Synapse's own way: the state of here and that of there are merged.
-    assert gaps(there) == [many[-1].event_id]
+    # That is Synapse's own way: it gets ten more, and the state of here and that of there are
+    # merged.
+    came = [event.event_id for event in (*few, *many[-11:])]
+    assert latest(there, space_id, 14) == came
+    assert gaps(there) == [many[-11].event_id]
 
 
-def test_if_something_in_between_is_not_there_any_more_only_the_latest_comes() -> None:
-    """As if it were too much."""
+def test_what_nobody_has_any_more_does_not_keep_back_what_follows_it() -> None:
     here, there, space_id, _ = two_servers()
     happened = happens(here, space_id, 150)
     here.api.room(space_id).timeline.remove(happened[20])
     there.api._hs.others.latest = [happened[-1].event_id]
-    assert gets(there, space_id) == Gained(answered=[HS1], events=1)
-    assert gaps(there) == [happened[-1].event_id]
+    assert gets(there, space_id) == Gained(answered=[HS1], events=129)
+    assert latest(there, space_id, 129) == [event.event_id for event in happened[21:]]
+    assert gaps(there) == [happened[21].event_id]
+
+
+@pytest.mark.parametrize("servers", [(HS1, HS3), (HS3, HS1)])
+def test_what_one_server_has_no_more_comes_from_another(servers: tuple[str, str]) -> None:
+    here, there, space_id, _ = two_servers()
+    third = a_third(here, there, space_id)
+    happened = happens(here, space_id, 30)
+    hears(third, here, space_id)
+    here.api.room(space_id).timeline.remove(happened[20])
+    assert gets(there, space_id, servers) == Gained(answered=[*servers], events=30)
+    assert latest(there, space_id, 30) == [event.event_id for event in happened]
+    assert gaps(there) == []
 
 
 @pytest.mark.parametrize(("limit", "value"), [("MAX_MEMORY", 100_000), ("ALL_ANSWERS_MS", -1)])
@@ -206,16 +219,34 @@ def test_there_are_limits_to_the_size_and_the_time_of_it(
     assert len(questions(there)) == 1
 
 
-def test_an_event_that_is_refused_leaves_out_what_follows_it() -> None:
+def test_an_event_that_is_refused_does_not_keep_back_the_others() -> None:
     here, there, space_id, _ = two_servers()
     before = last(here, space_id)
     happened = happens(here, space_id, 15)
     beside(here, before, "$beside")
     there.api._hs.federation_events.refused.add(happened[1].event_id)
-    assert gets(there, space_id) == Gained(answered=[HS1], events=3)
-    came = latest(there, space_id, 3)
-    assert sorted(came[:2]) == ["$beside", happened[0].event_id]
-    assert came[2] == happened[-1].event_id  # in Synapse's own way
+    assert gets(there, space_id) == Gained(answered=[HS1], events=15)
+    came = latest(there, space_id, 15)
+    came.remove("$beside")
+    assert came == [event.event_id for event in (happened[0], *happened[2:])]
+    assert gaps(there) == [happened[2].event_id]
+
+
+def test_if_many_are_refused_it_goes_on_with_the_latest(monkeypatch: pytest.MonkeyPatch) -> None:
+    here, there, space_id, _ = two_servers()
+    happened = happens(here, space_id, 40)
+    tried: list[str] = []
+
+    async def refuse(hs: Any, server: str, event: FakeEvent) -> bool:
+        tried.append(event.event_id)
+        return False
+
+    monkeypatch.setattr(catch_up, "take_first", refuse)
+    monkeypatch.setattr(catch_up, "MOST_REFUSED", 5)
+    there.api._hs.federation_events.refused.add(happened[0].event_id)
+    assert gets(there, space_id) == Gained(answered=[HS1], events=1)
+    assert tried == [event.event_id for event in happened[1:6]]
+    assert latest(there, space_id, 11) == [event.event_id for event in happened[-11:]]
 
 
 def test_what_happened_before_anybody_of_this_server_was_there_is_not_missing() -> None:

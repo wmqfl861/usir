@@ -555,6 +555,12 @@ abstract class ConversationLocalizations {
   /// **'发送失败'**
   String get conversationFailed;
 
+  /// How far a message in a channel is: the server did not answer when the phone sent it, so nobody knows whether the others have it. Below it says why the phone does not send it again by itself.
+  ///
+  /// In zh, this message translates to:
+  /// **'可能已发出'**
+  String get conversationMayBeSent;
+
   /// How far a message is: the user wanted to recall it, and the server refused. Everybody can still see it.
   ///
   /// In zh, this message translates to:
@@ -698,6 +704,12 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'发送'**
   String get conversationSendNow;
+
+  /// Button that sends a message or a file again that may have arrived already (conversationMayBeSent). Then others may see it twice, as it says above the button.
+  ///
+  /// In zh, this message translates to:
+  /// **'再发一次'**
+  String get conversationSendAgain;
 
   /// Below a message.
   ///

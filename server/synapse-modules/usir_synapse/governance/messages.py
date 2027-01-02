@@ -111,6 +111,12 @@ class DeletedMessages:
             "usir_governance_deleted_messages_get", _get_txn, event_ids
         )
 
+    async def of_sender(self, sender: str) -> list[Deleted]:
+        """Those that one account wrote, the newest first."""
+        return await self._db.run_db_interaction(
+            "usir_governance_deleted_messages_of_sender", _of_sender_txn, sender
+        )
+
 
 def _get_txn(txn: Any, event_ids: Sequence[str]) -> dict[str, Deleted]:
     if not event_ids:
@@ -121,12 +127,21 @@ def _get_txn(txn: Any, event_ids: Sequence[str]) -> dict[str, Deleted]:
         f" WHERE event_id IN ({places})",
         tuple(event_ids),
     )
-    return {
-        str(event_id): Deleted(
-            str(event_id), str(room_id), str(sender), int(ts), note, Told(reason, message)
-        )
-        for event_id, room_id, sender, ts, note, reason, message in txn.fetchall()
-    }
+    return {deleted.event_id: deleted for deleted in map(_deleted, txn.fetchall())}
+
+
+def _of_sender_txn(txn: Any, sender: str) -> list[Deleted]:
+    txn.execute(
+        f"SELECT {_COLUMNS} FROM usir_governance_deleted_messages"  # noqa: S608
+        " WHERE sender = ? ORDER BY deleted_ts DESC, event_id",
+        (sender,),
+    )
+    return [_deleted(row) for row in txn.fetchall()]
+
+
+def _deleted(row: tuple[Any, ...]) -> Deleted:
+    event_id, room_id, sender, ts, note, reason, message = row
+    return Deleted(str(event_id), str(room_id), str(sender), int(ts), note, Told(reason, message))
 
 
 def _write_txn(txn: Any, messages: Sequence[Deleted]) -> list[tuple[Deleted, Deleted | None]]:

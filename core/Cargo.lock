@@ -4983,10 +4983,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "usir-cli"
-version = "0.0.0"
-
-[[package]]
 name = "usir-community"
 version = "0.0.0"
 dependencies = [
@@ -5102,6 +5098,7 @@ dependencies = [
  "hkdf",
  "matrix-sdk",
  "matrix-sdk-base",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5282,6 +5279,7 @@ dependencies = [
  "ed25519-dalek",
  "futures",
  "getrandom 0.4.4",
+ "rcgen",
  "reqwest",
  "rustls",
  "serde",
@@ -5289,6 +5287,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "usir-async-trait",
  "usir-types",
 ]
@@ -5299,6 +5298,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
  "futures",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.3",

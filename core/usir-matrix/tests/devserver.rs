@@ -1424,6 +1424,82 @@ fn a_pause_waits_only_so_long_for_an_upload() {
     });
 }
 
+/// The key of a new key backup takes the place of the one before once the room
+/// keys are in there, and at the latest after some seconds of this device's
+/// clock: a server that never answers their upload does not hold it up, nor
+/// one that refuses it. They get there later. What this device writes meanwhile
+/// has room keys that are not in the one before.
+#[test]
+fn a_new_key_backup_waits_only_so_long_for_its_room_keys() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let alice = harness.new_account().await;
+        let key = enable_recovery(&alice).await;
+        alice.crypto.reset_key_backup(&key).await.expect("a key backup");
+        let room = alice.matrix.create_room(CreateRoom::default()).await;
+        let room = room.expect("create a room");
+        alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        let rule = alice.matrix.set_key_rule(&room, its_own_space(&room)).await;
+        rule.expect("set the key rule");
+        send_text(&alice, &room, "in the first key backup").await;
+        let mut room_keys = 1;
+        let is_there = async || harness.key_backup(&alice, None).await.expect("the version");
+        while is_there().await.count == 0 {
+            alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        }
+
+        let stored = async || harness.account_data(&alice, "m.megolm_backup.v1").await;
+        for (upload, uploads) in [
+            ("/room_keys/keys?version=2", Uploads::Hold),
+            ("/room_keys/keys?version=3", Uploads::Refuse),
+        ] {
+            let gateway = Gateway::to(harness.server.homeserver_url(), upload, uploads);
+            let clock = Arc::new(ManualClock::new(Timestamp::from_millis(1_800_000_000_000)));
+            let phone = harness.new_device(&alice).await;
+            let session = phone.matrix.session().expect("session");
+            let (dir, store_key) = harness.store_of(&phone);
+            drop(phone);
+            let config = MatrixConfig::new(&gateway.url, &dir).with_clock(clock.clone());
+            let phone = MatrixClient::new(config, &store_key).await.expect("open the client");
+            phone.restore_session(session).await.expect("restore the session");
+            let phone = TestAccount::new(Arc::new(phone));
+            phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            assert_eq!(phone.crypto.recover(&key).await, Ok(RecoveryOutcome::Complete));
+            assert_eq!(phone.crypto.restore_room_keys_from_backup().await, Ok(room_keys));
+            let rule = phone.matrix.set_key_rule(&room, its_own_space(&room)).await;
+            rule.expect("set the key rule");
+            let first = send_text(&phone, &room, "in the key backup before").await;
+            let second = send_text(&phone, &room, "with the same room key").await;
+            let session = harness.session_of(&alice, &room, &first).await;
+            assert_eq!(harness.session_of(&alice, &room, &second).await, session);
+            room_keys += 1;
+
+            let (before, version) = (stored().await, is_there().await.version);
+            let mut resetting = phone.crypto.reset_key_backup(&key);
+            if uploads == Uploads::Hold {
+                let waiting = timeout(&DevClock, Duration::from_secs(2), &mut resetting).await;
+                assert!(waiting.is_err(), "it waits for the upload");
+                assert_eq!(stored().await, before);
+                let third = send_text(&phone, &room, "while it waits").await;
+                assert_ne!(harness.session_of(&alice, &room, &third).await, session);
+                room_keys += 1;
+                clock.advance(Duration::from_secs(10));
+            }
+            let reset = timeout(&DevClock, Duration::from_secs(10), resetting).await;
+            reset.expect("the wait ends").expect("a new key backup");
+            gateway.catches_one().await;
+            assert_ne!(stored().await, before);
+            let current = is_there().await;
+            assert_ne!(current.version, version);
+            assert_eq!(current.count, 0, "{uploads:?}");
+            gateway.tell(Uploads::PassOn);
+            while is_there().await.count < room_keys {
+                phone.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            }
+        }
+    });
+}
+
 /// A phone at the end of a key rotation, behind a [`Gateway`]: it has a room
 /// key from the second message on, the old key backup has it from the first
 /// on, and the gateway has caught the upload of the phone's copy to the new

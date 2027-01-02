@@ -9,6 +9,7 @@
 
 import { Fragment } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { ListingAdvice } from "./advice.tsx";
 import { type AdminApi, segment } from "./api.ts";
 import {
   type Categories,
@@ -708,6 +709,7 @@ function ReportEntry({
           <Foreign text={details.comment} />
         </blockquote>
       )}
+      {report.state === "open" && <ListingAdvice reason={details.reason} />}
       <EvidenceList
         evidence={details.evidence}
         api={api}

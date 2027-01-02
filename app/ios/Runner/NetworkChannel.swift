@@ -18,8 +18,9 @@ final class NetworkChannel: NSObject, FlutterStreamHandler {
     _ = onCancel(withArguments: nil)
     // One that has been cancelled does not start again.
     let monitor = NWPathMonitor()
-    monitor.pathUpdateHandler = { [weak self] path in
-      guard let self, self.monitor === monitor else { return }
+    // It keeps this, also when it is cancelled, so this must not keep it.
+    monitor.pathUpdateHandler = { [weak self, weak monitor] path in
+      guard let self, let monitor, self.monitor === monitor else { return }
       let now = (kind: Self.kind(of: path), interface: path.availableInterfaces.first?.name)
       if let last = self.last {
         if last == now { return }

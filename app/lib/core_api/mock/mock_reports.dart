@@ -538,6 +538,10 @@ class MockReportsApi with MockOpaque implements ReportsApi {
   /// Whether the server tells what came of the reports. An old one does not.
   bool tells = true;
 
+  /// The user has got the first page of [handedIn]: `MockUsirApp` takes the
+  /// notice about it away.
+  void Function() onSeen = () {};
+
   /// How many of [own] go on a page.
   int pageSize = 50;
 
@@ -646,6 +650,7 @@ class MockReportsApi with MockOpaque implements ReportsApi {
   Future<HandedInPage?> handedIn({String? cursor}) async {
     if (error case final error?) throw error;
     if (!tells) return null;
+    if (cursor == null) onSeen();
     final start = cursor == null ? 0 : int.parse(cursor);
     final end = start + pageSize;
     return HandedInPage(

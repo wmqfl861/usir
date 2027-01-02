@@ -164,11 +164,7 @@ class _ResetIdentityPageState extends State<ResetIdentityPage> {
           Section(
             title: texts.recoveryResetAfter,
             children: [
-              SectionRow(
-                leading: const Icon(Icons.cloud_off_outlined),
-                title: texts.recoveryResetMessages,
-                subtitle: texts.recoveryResetMessagesText,
-              ),
+              _messages(texts, state),
               SectionRow(
                 leading: const Icon(Icons.people_outline),
                 title: texts.recoveryResetContacts,
@@ -187,6 +183,24 @@ class _ResetIdentityPageState extends State<ResetIdentityPage> {
       ),
     );
   }
+
+  /// What becomes of the messages that the server keeps. A phone that has the
+  /// present encryption keys takes them along. Without them, the key of a key
+  /// identity opens what the server has kept for it, and nothing opens the
+  /// messages of a regular account.
+  static Widget _messages(RecoveryLocalizations texts, SecurityState state) =>
+      state.encryption == EncryptionState.ready
+      ? SectionRow(
+          leading: const Icon(Icons.cloud_done_outlined),
+          title: texts.recoveryResetMessagesStay,
+        )
+      : SectionRow(
+          leading: const Icon(Icons.cloud_off_outlined),
+          title: state.keyIdentity
+              ? texts.recoveryResetMessagesMay
+              : texts.recoveryResetMessages,
+          subtitle: texts.recoveryResetMessagesText,
+        );
 
   /// What went wrong. That the key was replaced before is the one thing that
   /// the core library does not support here.

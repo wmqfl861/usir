@@ -9,12 +9,20 @@
 //! URLs or anything from the request, so it cannot carry tokens, content or
 //! addresses.
 
+use std::error::Error as StdError;
+use std::iter;
+
 use matrix_sdk::ruma::api::error::{ErrorBody, ErrorKind as RumaErrorKind, RetryAfter};
 use matrix_sdk::{Error, HttpError};
+use rusqlite::ErrorCode;
+use rusqlite::ffi::{Error as SqliteError, SQLITE_IOERR_SHMSIZE};
 use serde_json::{Map, Value};
+use usir_types::archive::codes as archive_codes;
 use usir_types::error::codes;
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, UsirError};
+
+use crate::request::failed;
 
 /// The start of Synapse's text when a restricted join rule refuses a join
 /// (`synapse/handlers/event_auth.py`, 403 `M_FORBIDDEN`). Only compared,
@@ -32,6 +40,31 @@ pub(crate) fn sdk(step: &str, err: Error) -> UsirError {
         }
         other => UsirError::internal(format!("{step}: {other}")),
     }
+}
+
+/// An error of the SDK's stores during `step`. Those that pass without anything
+/// being wrong with the stores get the code that the archive has for them.
+pub(crate) fn stores_error(step: &str, err: &(dyn StdError + 'static)) -> UsirError {
+    let message = format!("{step}: {err}");
+    // The SDK wraps what SQLite says more than once.
+    let sqlite = iter::successors(Some(err), |&err| err.source()).find_map(|err| err.downcast_ref::<SqliteError>());
+    let (kind, code) = match sqlite.map(|err| (err.code, err.extended_code)) {
+        // The second is for the file that the connections share, which is made
+        // anew with the first one.
+        Some((ErrorCode::DiskFull, _) | (_, SQLITE_IOERR_SHMSIZE)) => {
+            (ErrorKind::Conflict, archive_codes::STORAGE_FULL)
+        }
+        Some((ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked, _)) => (ErrorKind::Unavailable, archive_codes::BUSY),
+        _ => return UsirError::internal(message),
+    };
+    UsirError::new(kind, code, message)
+}
+
+/// Whether the SDK's stores only failed with `err` because there is no space,
+/// or somebody else is at them: later they work again.
+pub(crate) fn passes(err: &(dyn StdError + 'static)) -> bool {
+    let code = stores_error("", err).code;
+    [archive_codes::STORAGE_FULL, archive_codes::BUSY].contains(&code.as_str())
 }
 
 /// An error of a message that did not go, before anything of it could reach
@@ -85,11 +118,7 @@ pub(crate) fn http_error(step: &str, err: &HttpError) -> UsirError {
         return UsirError::from_answer(step, api.status_code.as_u16(), &fields(&api.body));
     }
     match err {
-        HttpError::Reqwest(e) => UsirError::network(format!(
-            "{step}: request failed (timeout: {}, connect: {})",
-            e.is_timeout(),
-            e.is_connect()
-        )),
+        HttpError::Reqwest(e) => failed(step, e),
         HttpError::Cached(inner) => http_error(step, inner),
         other => UsirError::internal(format!("{step}: {}", describe(other))),
     }
@@ -139,10 +168,13 @@ mod tests {
     use matrix_sdk::ruma::api::client::uiaa::UiaaResponse;
     use matrix_sdk::ruma::api::error::{Error as RumaError, FromHttpResponseError};
     use matrix_sdk::ruma::exports::http;
+    use matrix_sdk_base::StoreError;
+    use rusqlite::ffi::{SQLITE_BUSY, SQLITE_CORRUPT, SQLITE_FULL, SQLITE_IOERR_READ, SQLITE_LOCKED};
     use serde_json::json;
     use usir_types::ErrorParams;
 
     use super::*;
+    use crate::{MatrixClient, MatrixConfig};
 
     /// What a request to a server that answers `status` and `body` fails with.
     fn answered(status: u16, body: &Value) -> UsirError {
@@ -151,6 +183,40 @@ mod tests {
         let error = RumaError::from_http_response(response.expect("a response"));
         let error = FromHttpResponseError::Server(UiaaResponse::MatrixError(error));
         http_error("test", &HttpError::Api(Box::new(error)))
+    }
+
+    #[test]
+    fn stores_that_open_later_are_not_damaged() {
+        let said = |code| {
+            let said = rusqlite::Error::SqliteFailure(SqliteError::new(code), None);
+            let error = stores_error("test", &StoreError::backend(said));
+            (error.kind, error.code)
+        };
+        for code in [SQLITE_FULL, SQLITE_IOERR_SHMSIZE] {
+            let full = (ErrorKind::Conflict, archive_codes::STORAGE_FULL.to_owned());
+            assert_eq!(said(code), full, "{code}");
+        }
+        for code in [SQLITE_BUSY, SQLITE_LOCKED] {
+            let busy = (ErrorKind::Unavailable, archive_codes::BUSY.to_owned());
+            assert_eq!(said(code), busy, "{code}");
+        }
+        for code in [SQLITE_CORRUPT, SQLITE_IOERR_READ] {
+            let other = (ErrorKind::Internal, codes::INTERNAL.to_owned());
+            assert_eq!(said(code), other, "{code}");
+        }
+    }
+
+    /// Through all that the SDK wraps it in, which can change with every
+    /// version. Here another process holds one of the stores.
+    #[tokio::test]
+    async fn the_sdk_passes_on_what_sqlite_says() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let other = rusqlite::Connection::open(dir.path().join("matrix-sdk-crypto.sqlite3"));
+        let other = other.expect("open one of the stores");
+        other.execute_batch("BEGIN EXCLUSIVE").expect("lock it");
+        let config = MatrixConfig::new("https://hs1.usir.test", dir.path());
+        let refused = MatrixClient::new(config, &[7; 32]).await.err().expect("it is locked");
+        assert_eq!(refused.code, archive_codes::BUSY, "{refused}");
     }
 
     /// What Synapse answers when a callback of ours refuses something

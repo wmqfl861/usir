@@ -12,6 +12,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/selfcheck.dart';
 import 'package:usir_app/core_api/library.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/platform/data_directory.dart';
 
 /// The machine the emulator runs on.
@@ -19,10 +20,11 @@ const _host = '10.0.2.2';
 
 // The ports of tests/e2e/wp9/https_servers.py.
 const _good = 18440;
+const _expired = 18442;
 const _userCaOnly = 18444;
 const _refused = {
   (18441, 'for another name'): 'certificate not valid for name "$_host"',
-  (18442, 'that has expired'): 'invalid peer certificate: Expired',
+  (_expired, 'that has expired'): 'invalid peer certificate: Expired',
   (18443, 'that signs itself'): 'invalid peer certificate: UnknownIssuer',
   (_userCaOnly, 'from an authority that only the user has installed'):
       'invalid peer certificate: UnknownIssuer',
@@ -72,6 +74,11 @@ void main() {
         throwsA(
           isA<UsirError>()
               .having((e) => e.kind, 'kind', ErrorKind.network)
+              .having(
+                (e) => e.code == CoreErrorCodes.certificateDate,
+                'is about the date',
+                port == _expired,
+              )
               .having((e) => e.message, 'message', contains(reason)),
         ),
       );

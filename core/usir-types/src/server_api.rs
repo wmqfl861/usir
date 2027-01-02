@@ -8,10 +8,10 @@
 //! `client-auth.yaml`: signing up and logging in, the takeover, the second
 //! verification, and the relay; those about communities, how much their
 //! files take, the directory and other servers ([`communities`]); the
-//! reports to the operators ([`reports`]); and why the operator has
-//! suspended the account, is closing one of its communities or deleted one of
-//! its messages ([`standing`]). Declaring files follows with the module that
-//! needs it.
+//! reports to the operators ([`reports`]); why the operator has suspended
+//! the account, is closing one of its communities or deleted one of its
+//! messages ([`standing`]); and a copy of what the server keeps about the
+//! account. Declaring files follows with the module that needs it.
 //! The real implementation is `usir_core::server`, the fake
 //! `usir_testkit::server_api`.
 //!
@@ -54,7 +54,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::crypto::ReauthCredential;
 use crate::identity::{IdentityPublicKey, ReauthPurpose};
@@ -69,7 +69,7 @@ pub use reports::{
     DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, OwnReport, OwnReports, ReportDecision,
     ReportOperator, ReportOutcome, ReportReceipt, ReportTarget,
 };
-pub use standing::{Closing, Deletion, Removal, Suspension};
+pub use standing::{Closing, Deletion, Removal, Standing, Suspension};
 
 /// Client codes of [`Servers`], never sent by a server.
 pub mod codes {
@@ -572,12 +572,13 @@ pub trait ServerApi: Send + Sync {
         Err(UsirError::unsupported("own_reports"))
     }
 
-    /// Whether the operator of this server has suspended the account, and
-    /// what they say about it: `None` while the account is in good standing,
-    /// and also from a server that is too old to tell. Never says who
-    /// reported it. A suspended account may ask as well. Needs a login.
-    async fn suspension(&self) -> Result<Option<Suspension>> {
-        Err(UsirError::unsupported("suspension"))
+    /// Whether the operator of this server has suspended the account, what
+    /// they say about it, and when they last decided about a report that it
+    /// handed in. From a server that is too old to tell as if there were
+    /// neither. Never says who reported the account. A suspended account may
+    /// ask as well. Needs a login.
+    async fn standing(&self) -> Result<Standing> {
+        Err(UsirError::unsupported("standing"))
     }
 
     /// What the operator of this server tells the account about closing its
@@ -599,6 +600,17 @@ pub trait ServerApi: Send + Sync {
     async fn deletion(&self, room_id: &RoomId, event_id: &EventId) -> Result<Option<Deletion>> {
         let _ = (room_id, event_id);
         Err(UsirError::unsupported("deletion"))
+    }
+
+    /// What this server keeps about the account, for whoever it belongs to, a
+    /// page at a time. `cursor` is [`OwnDataPage::next_cursor`] of the page
+    /// before. `None` from a server that is too old to tell.
+    ///
+    /// An account can begin only a few times an hour (`M_LIMIT_EXCEEDED`). A
+    /// suspended one may ask as well. Needs a login.
+    async fn own_data(&self, cursor: Option<&str>) -> Result<Option<OwnDataPage>> {
+        let _ = cursor;
+        Err(UsirError::unsupported("own_data"))
     }
 }
 
@@ -717,6 +729,9 @@ pub struct ServerInfo {
     pub directory: bool,
     /// What its operator announces, the newest first.
     pub announcements: Vec<Announcement>,
+    /// How to reach its operator.
+    #[serde(default)]
+    pub contact: OperatorContact,
 }
 
 /// How long a server keeps messages, in days (`retention` in C3).
@@ -748,6 +763,16 @@ pub struct ServerLimits {
     /// The size of one file, in bytes.
     #[serde(default)]
     pub file_bytes: Option<u64>,
+}
+
+/// How to reach the operator of a server, as the operator wrote it
+/// (`contact` in C3). Nobody has checked whose these are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperatorContact {
+    /// An email address.
+    pub email: Option<String>,
+    /// A web page: an `https://` address without a user name.
+    pub page: Option<String>,
 }
 
 /// An announcement of a server's operator.
@@ -1120,11 +1145,45 @@ impl fmt::Debug for RelayCredentials {
     }
 }
 
+/// A page of what a server keeps about an account ([`ServerApi::own_data`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct OwnDataPage {
+    /// Those of `OwnData` in C3 that are on this page, by name, also what
+    /// this version does not know. They are whole, except for a list that
+    /// takes more than one page: it is alone on each of them.
+    pub sections: Map<String, Value>,
+    /// Set while there is more: where the next page begins.
+    pub next_cursor: Option<String>,
+}
+
+impl fmt::Debug for OwnDataPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let sections: Vec<_> = self.sections.keys().collect();
+        f.debug_struct("OwnDataPage")
+            .field("sections", &sections)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// The app keeps what its server says for when that does not answer.
+    #[test]
+    fn what_an_older_version_of_the_app_kept_of_a_server_is_still_read() {
+        let kept = json!({
+            "server_name": "example.org", "version": "1.2.3", "sign_up_methods": ["email"],
+            "login_methods": ["email"], "invite_code_required": false, "retention": {},
+            "limits": { "members": 5000 }, "relay_available": false, "relay_max_file_bytes": null,
+            "directory": false, "announcements": [],
+        });
+        let info: ServerInfo = serde_json::from_value(kept).unwrap();
+        assert_eq!((info.limits.members, info.limits.file_bytes), (Some(5000), None));
+        assert_eq!(info.contact, OperatorContact::default());
+    }
 
     #[test]
     fn codes_never_reuse_a_server_code() {

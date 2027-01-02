@@ -12,6 +12,7 @@
 
 mod communities;
 mod media;
+mod own_data;
 mod reports;
 
 use std::fmt::Debug;
@@ -19,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use usir_types::crypto::{CrossSigningReset, ReauthCredential};
 use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_UNKNOWN_TOKEN, NO_SESSION};
 use usir_types::error_codes::*;
@@ -27,12 +28,13 @@ use usir_types::identity::{IdentityPublicKey, ReauthPurpose};
 use usir_types::matrix::{Device, Session};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, KeyLogin, LoginMethod, LoginResult, LoginService, ReauthProof,
-    ReauthScope, ReauthSigner, ServiceLogin, Takeover,
+    ReauthScope, ReauthSigner, ServiceLogin, Standing, Takeover,
 };
 use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, ServerApi, UserId};
 
 pub use self::communities::*;
 pub use self::media::*;
+pub use self::own_data::*;
 pub use self::reports::*;
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
@@ -158,6 +160,7 @@ macro_rules! server_conformance_tests {
             a_message_of_a_chat_opens_with_its_own_key,
             whoever_reported_sees_their_own,
             reports_need_a_login,
+            an_account_gets_what_the_server_keeps_about_it,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -748,12 +751,12 @@ pub async fn the_relay_has_credentials<H: ServerHarness>(h: &H) {
     assert_eq!(code(refused), M_FORBIDDEN);
 }
 
-/// Only the operator can suspend an account, and the suite is none. What the
-/// server says then is in `tests/e2e/wp10/`.
+/// Only the operator can suspend an account or decide about a report, and the
+/// suite is none. What the server says then is in `tests/e2e/wp10/`.
 pub async fn a_new_account_is_in_good_standing<H: ServerHarness>(h: &H) {
     let key = h.new_key();
     let (_, account) = log_in(h, &sign_up_with_key(h, &*key).await).await;
-    assert_eq!(account.suspension().await, Ok(None));
+    assert_eq!(account.standing().await, Ok(Standing::default()));
 }
 
 pub async fn some_calls_need_a_login<H: ServerHarness>(h: &H) {
@@ -761,7 +764,7 @@ pub async fn some_calls_need_a_login<H: ServerHarness>(h: &H) {
     assert_eq!(code(server.takeover().await), NO_SESSION);
     assert_eq!(code(server.relay_credentials().await), NO_SESSION);
     assert_eq!(code(server.login_guard().await), NO_SESSION);
-    assert_eq!(code(server.suspension().await), NO_SESSION);
+    assert_eq!(code(server.standing().await), NO_SESSION);
     let over = h.with_login(&Session {
         user_id: UserId::new(format!("@nobody:{}", server.address().name)),
         device_id: DeviceId::new("NOBODY"),

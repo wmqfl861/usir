@@ -3,6 +3,7 @@
 // Opens a page as the app does, for the tests that use it.
 
 import 'package:clock/clock.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
@@ -56,6 +57,13 @@ Finder keyStarting(String start) => find.byWidgetPredicate(
     _ => false,
   },
 );
+
+/// Whether [text] shows to its end.
+bool showsWhole(WidgetTester tester, String text) => !tester
+    .renderObject<RenderParagraph>(
+      find.descendant(of: find.text(text), matching: find.byType(RichText)),
+    )
+    .didExceedMaxLines;
 
 /// The button of a question that agrees, and the one that does not.
 final agree = key('dialog.confirm');

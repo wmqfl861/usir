@@ -35,16 +35,19 @@ pub(super) struct Login {
 #[derive(Default)]
 pub(super) struct Network {
     down: bool,
+    wrong_date: bool,
     /// How many requests get their answer before one does not.
     lose_answer_after: Option<u32>,
+    pub(super) slow_to_log_in: bool,
 }
 
 impl Network {
     /// A request goes to the server.
     pub(super) fn reach(&self) -> Result<()> {
-        match self.down {
-            true => Err(UsirError::network("the server cannot be reached")),
-            false => Ok(()),
+        match (self.down, self.wrong_date) {
+            (true, _) => Err(UsirError::network("the server cannot be reached")),
+            (_, true) => Err(UsirError::certificate_date("the certificate is not good at this time")),
+            _ => Ok(()),
         }
     }
 
@@ -188,6 +191,16 @@ impl FakeMatrix {
     /// See [`crate::server_api::FakeServer::set_reachable`].
     pub(crate) fn set_reachable(&self, reachable: bool) {
         self.lock().network.down = !reachable;
+    }
+
+    /// See [`crate::server_api::FakeServer::set_wrong_date`].
+    pub(crate) fn set_wrong_date(&self, wrong: bool) {
+        self.lock().network.wrong_date = wrong;
+    }
+
+    /// See [`crate::server_api::FakeServer::set_slow_to_log_in`].
+    pub(crate) fn set_slow_to_log_in(&self, slow: bool) {
+        self.lock().network.slow_to_log_in = slow;
     }
 
     /// See [`crate::server_api::FakeServer::lose_answer_after`].

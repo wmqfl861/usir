@@ -2,7 +2,7 @@
 
 //! Files on their way to the homeserver and back, a piece at a time: the SDK
 //! would have all of a file in the memory. The requests go with clients of
-//! their own ([`crate::http::for_uploads`], [`crate::http::for_downloads`]).
+//! their own ([`crate::http::Files`]).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -74,18 +74,21 @@ pub(crate) async fn download(request: RequestBuilder) -> Result<MediaDownload> {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
     use std::thread;
     use std::time::Duration;
 
     use bytes::Bytes;
+    use futures::future::{Either, select};
     use matrix_sdk::ruma::exports::http::{Request, Response};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, copy};
     use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::Notify;
     use tokio::time::Instant;
     use usir_types::ErrorKind;
 
     use super::*;
-    use crate::http::tests::{Connection, Homeserver, clients_for_files};
+    use crate::http::tests::{Connection, Homeserver, files};
 
     /// Takes a file at `/file`, and none at another path, without a look at it.
     async fn answer(mut request: Request<h2::RecvStream>, mut respond: h2::server::SendResponse<Bytes>) {
@@ -154,7 +157,8 @@ mod tests {
     async fn an_upload_gets_through_a_slow_network() {
         tokio::spawn(wait_for_the_system());
         let server = Homeserver::new(|_, connection| answer_all(connection)).await;
-        for (client, gets_through) in clients_for_files().into_iter().zip([true, false]) {
+        let clients = files().clients().unwrap();
+        for (client, gets_through) in [(clients.uploads, true), (clients.downloads, false)] {
             let url = slow_network(&server).await;
             let request = client.put(format!("{url}/file"));
             let bytes = stream::iter(vec![Ok(vec![1; 500_000]); 3]).boxed();
@@ -174,7 +178,7 @@ mod tests {
             answer_all(connection)
         })
         .await;
-        let [client, _] = clients_for_files();
+        let client = files().clients().unwrap().uploads;
         let upload = async |path: &str, rest: MediaStream| {
             let request = client.put(format!("{}{path}", server.url));
             let bytes = stream::iter([Ok(vec![1; 500_000])]).chain(rest);
@@ -193,5 +197,45 @@ mod tests {
 
         let rest = stream::iter([Ok(vec![2; 500_000])]).boxed();
         assert_eq!(upload("/file", rest).await, Ok(()));
+    }
+
+    /// A connection can be dead without anybody saying so. Until that is found
+    /// out, every further file would go the same way.
+    #[tokio::test]
+    async fn an_upload_that_is_given_up_leaves_its_connection() {
+        // The first connection takes one file and is silent from then on.
+        let is_waiting = Arc::new(Notify::new());
+        let server = Homeserver::new({
+            let is_waiting = Arc::clone(&is_waiting);
+            move |number, mut connection| {
+                let is_waiting = Arc::clone(&is_waiting);
+                async move {
+                    if number > 0 {
+                        return answer_all(connection).await;
+                    }
+                    let (request, respond) = connection.accept().await.unwrap().unwrap();
+                    tokio::spawn(answer(request, respond));
+                    let mut unanswered = Vec::new();
+                    while let Some(Ok(request)) = connection.accept().await {
+                        unanswered.push(request);
+                        is_waiting.notify_one();
+                    }
+                }
+            }
+        })
+        .await;
+        let files = files();
+        let upload = async || {
+            let request = files.clients()?.uploads.put(format!("{}/file", server.url));
+            let bytes = stream::iter([Ok(vec![1; 9000])]).boxed();
+            files.run(upload(request, "image/jpeg", 9000, bytes)).await
+        };
+        assert_eq!(upload().await, Ok(()));
+        {
+            let given_up = pin!(upload());
+            let is_waiting = pin!(is_waiting.notified());
+            assert!(matches!(select(given_up, is_waiting).await, Either::Right(_)));
+        }
+        assert_eq!(upload().await, Ok(()));
     }
 }

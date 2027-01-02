@@ -19,9 +19,9 @@ from synapse.storage.databases.main.stream import StreamWorkerStore
 from synapse.types import RoomStreamToken
 from twisted.internet import defer
 
-from tests.common.history import LAST, OTHER, ROOM, Server, done, down, names
+from tests.common.history import LAST, OTHER, ROOM, THERE, Server, done, down, names
 from tests.common.test_missed_messages import a_room, before
-from usir_synapse.common.older_messages import PATIENCE_S, OlderMessages
+from usir_synapse.common.older_messages import AGAIN_S, PATIENCE_S, SERVERS, OlderMessages
 
 #: How many messages this server lacks of the room.
 OLDER = 20
@@ -152,22 +152,23 @@ def test_a_round_that_takes_too_long_holds_nobody_up_forever() -> None:
 
 def test_a_round_that_breaks_off_lets_the_others_go_on() -> None:
     server = a_server()
+    server.others = {THERE: set(), "hs3.usir.test": set()}
     first = page(server, 30, 100)
     server.write(3)
     second = page(server, 30, 5)
     assert server.writing is not None
     (_, broken), server.writing = server.writing, None
     broken.errback(RuntimeError("the database went away"))
-    assert first.result.check(RuntimeError)
-    first.addErrback(lambda _: None)
     assert got(second) == down("m", 30, 26)
+    server.write(OLDER - 3)  # Synapse goes on with the next server
+    assert got(first) == down("m", 30)
     assert server.older_messages._rooms == {}
 
 
 def test_one_message_that_comes_by_itself_counts_as_well() -> None:
     """Synapse tries again in the background to write those that it could not write before."""
     server = a_server()
-    server.reachable = False
+    server.away = {THERE}
     waiting = server.go(server.federation.maybe_backfill(ROOM, 30, 100))
     assert done(waiting) is False
     late = server.all["m20"]
@@ -191,6 +192,89 @@ def test_new_messages_hold_nobody_up() -> None:
     assert got(page(server, 32, 5)) == down("m", 32, 28)
     server.go(server.events._process_pulled_events("hs1.usir.test", [], backfilled=True))
     assert server.older_messages._rooms == {}
+
+
+#: One that was cut off for a while: it has the messages from ``m16`` on, and by itself the one
+#: before them, so that it cannot tell the state of the room there.
+CUT_OFF = {f"m{n}" for n in range(1, 15)}
+#: One where somebody came in later.
+NEWER = {f"m{n}" for n in range(1, 31)}
+
+
+@pytest.mark.parametrize("limit", [1, 7, 100])
+@pytest.mark.parametrize("lacks", [CUT_OFF, NEWER])
+def test_what_one_server_lacks_comes_from_the_next(lacks: set[str], limit: int) -> None:
+    server = Server()
+    server.talk("m", 30, server.talk("m", 20, here=False), first=21)
+    server.others = {"hs3.usir.test": lacks, THERE: set()}
+    assert server.everything(limit) == down("m", 30)
+
+
+def test_without_the_repair_the_next_one_is_not_asked() -> None:
+    """If this fails after an upgrade, Synapse does it by itself: take ``_ask_one`` out."""
+    for lacks, last in ((CUT_OFF, 16), (NEWER, 21)):
+        server = Server(repaired=False)
+        server.talk("m", 30, server.talk("m", 20, here=False), first=21)
+        server.others = {"hs3.usir.test": lacks, THERE: set()}
+        assert server.everything(7) == down("m", 30, last)
+        assert {asked for asked, _ in server.asked} == {"hs3.usir.test"}
+
+
+def beginning(others: int) -> tuple[Server, list[str]]:
+    """Nobody has more than the ten latest messages, and there are so many other servers; these."""
+    server = Server()
+    server.talk("m", 30, server.talk("m", 20, here=False), first=21)
+    server.others = {f"s{n}.usir.test": NEWER for n in range(others)}
+    return server, [*server.others]
+
+
+def test_what_nobody_has_is_not_looked_for_everywhere() -> None:
+    """Everybody who opens the room asks for it, wherever its messages are deleted after a
+    while."""
+    server, others = beginning(SERVERS + 3)
+    for _ in range(3):
+        assert server.everything(100) == down("m", 30, 21)
+    assert [asked for asked, _ in server.asked] == others[:SERVERS]
+    server.reactor.advance(AGAIN_S - 1)
+    assert server.everything(100) == down("m", 30, 21)
+    assert len(server.asked) == SERVERS
+    server.reactor.advance(1)
+    assert server.everything(100) == down("m", 30, 21)
+    assert [asked for asked, _ in server.asked] == others[:SERVERS] * 2
+
+
+def test_if_there_are_few_each_is_asked_once() -> None:
+    server, others = beginning(SERVERS - 1)
+    for _ in range(3):
+        assert server.everything(100) == down("m", 30, 21)
+    assert [asked for asked, _ in server.asked] == others
+
+
+def test_who_could_not_be_reached_is_asked_again() -> None:
+    server, others = beginning(1)
+    server.others[THERE] = set()
+    server.away = {THERE}
+    for _ in range(2):  # the second page is empty each time
+        assert server.everything(100) == down("m", 30, 21)
+    assert [asked for asked, _ in server.asked] == [*others, *[THERE] * 4]
+    server.away = set()
+    assert server.everything(100) == down("m", 30)
+
+
+def test_who_lacks_the_beginning_is_asked_for_what_is_missing_later() -> None:
+    server, _ = beginning(SERVERS)
+    assert server.everything(100) == down("m", 30, 21)
+    server.get(server.talk("late", 5, "m30", here=False))
+    assert server.everything(100) == down("late", 5) + down("m", 30, 21)
+
+
+def test_what_is_known_of_the_others_does_not_pile_up() -> None:
+    server, _ = beginning(2)
+    server.everything(100)
+    assert list(server.older_messages._lacking) == ["m20"]
+    server.reactor.advance(AGAIN_S)
+    server.older_messages._who_lacks("x")
+    assert list(server.older_messages._lacking) == ["x"]
 
 
 @pytest.mark.parametrize("seed", range(30))
@@ -256,8 +340,10 @@ def test_synapse_still_has_what_the_repair_reaches_into() -> None:
     def parameters(method: Any) -> list[str]:
         return list(inspect.signature(method).parameters)[1:]
 
+    ask = FederationEventHandler.backfill
     take_all = FederationEventHandler._process_pulled_events
     write = FederationEventHandler._run_push_actions_and_persist_event
+    assert parameters(ask) == ["dest", "room_id", "limit", "extremities"]
     assert parameters(take_all) == ["origin", "events", "backfilled"]
     assert parameters(write) == ["event", "context", "backfilled"]
     assert parameters(FederationHandler.maybe_backfill)[:2] == ["room_id", "current_depth"]

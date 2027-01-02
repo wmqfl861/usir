@@ -1018,6 +1018,23 @@ void main() {
       expect(find.text('还没有消息'), findsOneWidget);
     });
 
+    testWidgets('asks before it recalls what may be there', (tester) async {
+      final conversation = _conversation([
+        item(
+          outgoing(
+            'own',
+            '发错了',
+            sending: const SendState.failed(error: unsure),
+          ),
+        ),
+      ]);
+      await pumpPage(tester, conversationPage(conversation));
+      await _choose(tester, 'own', Icons.undo);
+      expect(find.text('撤回这条消息？'), findsOneWidget);
+      await _tap(tester, find.text('取消'));
+      expect(find.text('发错了'), findsOneWidget);
+    });
+
     testWidgets('leaves alone what goes while the menu is open', (
       tester,
     ) async {
@@ -1190,6 +1207,24 @@ void main() {
       await _tap(tester, find.text('重试'));
 
       expect(conversation.message('own')!.sending, const SendState.sending());
+    });
+
+    testWidgets('that may be there goes as another one', (tester) async {
+      final conversation = await show(
+        tester,
+        const SendState.failed(error: unsure),
+      );
+      expect(find.text('可能已发出'), findsOneWidget);
+      expect(find.text('发送失败'), findsNothing);
+      expect(find.text('重试'), findsNothing);
+      // The menu calls it the same as the button below the message.
+      await tester.longPress(bubble('own'));
+      await settle(tester);
+      expect(find.text('再发一次'), findsNWidgets(2));
+      await _tap(tester, find.byIcon(Icons.send_outlined));
+
+      expect(conversation.message('own')!.sending, const SendState.sending());
+      expect(find.text('再发一次'), findsNothing);
     });
 
     testWidgets('whose file is not on this phone says so', (tester) async {

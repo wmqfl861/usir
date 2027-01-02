@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
@@ -31,6 +32,11 @@ const me = '@ume:usir.test';
 /// The community in most of these tests, and its server.
 const hiking = 'community-hiking';
 const elsewhere = 'other.test';
+
+/// The server of [me], and how its operator says to reach them, for a test
+/// that gives it to the server.
+const here = 'usir.test';
+const hereContact = OperatorContact(email: 'help@usir.test');
 
 /// An error of the network.
 const offline = UsirError(

@@ -188,6 +188,31 @@ def write_config(
     return path
 
 
+def start(directory: Path, config: Path, srv: Synapse) -> subprocess.Popen[bytes]:
+    """Synapse, once it answers."""
+    said = directory / "stdout.txt"
+    with open(said, "w") as output:
+        process = subprocess.Popen(  # noqa: S603
+            [sys.executable, "-m", "synapse.app.homeserver", "-c", str(config)],
+            cwd=directory,
+            env=dict(os.environ, PYTHONPATH=os.pathsep.join([str(MODULES_ROOT), str(HERE)])),
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+    deadline = time.monotonic() + 90
+    while True:
+        if process.poll() is not None:
+            raise RuntimeError("Synapse exited:\n" + said.read_text()[-4000:])
+        try:
+            with urllib.request.urlopen(srv.base + "/health", timeout=2):  # noqa: S310
+                return process
+        except OSError:
+            if time.monotonic() > deadline:
+                process.kill()
+                raise RuntimeError("Synapse did not come up") from None
+            time.sleep(0.25)
+
+
 @contextmanager
 def running(
     directory: Path,
@@ -200,30 +225,9 @@ def running(
     ran before it goes on with what it had. ``probes`` are more modules, of this directory."""
     port = free_port()
     config = write_config(directory, port, tunables=tunables, resources=resources, probes=probes)
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(MODULES_ROOT), str(HERE)]))
-    output = open(directory / "stdout.txt", "w")  # noqa: SIM115
-    process = subprocess.Popen(  # noqa: S603
-        [sys.executable, "-m", "synapse.app.homeserver", "-c", str(config)],
-        cwd=directory,
-        env=env,
-        stdout=output,
-        stderr=subprocess.STDOUT,
-    )
     srv = Synapse(f"http://127.0.0.1:{port}", directory / "homeserver.log")
+    process = start(directory, config, srv)
     try:
-        deadline = time.monotonic() + 90
-        while True:
-            if process.poll() is not None:
-                raise RuntimeError(
-                    "Synapse exited:\n" + (directory / "stdout.txt").read_text()[-4000:]
-                )
-            try:
-                with urllib.request.urlopen(srv.base + "/health", timeout=2):  # noqa: S310
-                    break
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise RuntimeError("Synapse did not come up") from None
-                time.sleep(0.25)
         yield srv
     finally:
         process.terminate()
@@ -231,7 +235,6 @@ def running(
             process.wait(timeout=20)
         except subprocess.TimeoutExpired:
             process.kill()
-        output.close()
 
 
 def module_errors(synapse: Synapse) -> list[str]:

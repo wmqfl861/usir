@@ -3,6 +3,8 @@
 //! What C1 hands in to the operators of servers ([`crate::api::reports`]),
 //! as the account's server takes it, and what that answers.
 
+use futures::StreamExt;
+use futures::stream::BoxStream;
 use usir_community::ChannelView;
 use usir_core::online::Modules;
 use usir_dm::delivery::is_copy;
@@ -20,6 +22,7 @@ use usir_types::{
     server_api,
 };
 
+use crate::api::app::{Notice, NoticeKind};
 use crate::api::reports;
 use crate::chats;
 use crate::communities::{named, same_names};
@@ -122,12 +125,32 @@ pub(crate) async fn submit(
     })
 }
 
-/// What the user handed in, and what came of it.
+/// That the operator of the account's server has decided about something that
+/// the user reported, until they have seen what came of it. Without a login
+/// nobody can look.
+pub(crate) fn notices(core: &Core) -> BoxStream<'static, Vec<Notice>> {
+    let notice = |at: Timestamp| Notice {
+        id: "report-decided".to_owned(),
+        kind: NoticeKind::ReportDecided,
+        subject_id: String::new(),
+        created_at_ms: at.as_millis(),
+    };
+    let decided = core.online.unseen_decision();
+    decided.map(move |at| at.map(notice).into_iter().collect()).boxed()
+}
+
+/// What the user handed in, and what came of it. The first page tells them
+/// about the latest decision.
 pub(crate) async fn handed_in(core: &Core, cursor: Option<String>) -> Result<Option<reports::HandedInPage>, UsirError> {
+    let (is_first, account) = (cursor.is_none(), core.account.clone());
     let asked = core.online.with(|modules| async move {
+        // Whatever is decided from here on may be missing on the page.
+        let known = account.state().report_decided;
         let Some(page) = modules.login.server.own_reports(cursor.as_deref()).await? else {
-            return Ok(None);
+            return Ok((None, None));
         };
+        let decided = page.reports.iter().filter_map(|report| report.decision);
+        let latest = decided.map(|decision| decision.at).chain(known).max();
         let mut items = Vec::with_capacity(page.reports.len());
         for report in page.reports {
             items.push(reports::HandedInReport {
@@ -142,12 +165,18 @@ pub(crate) async fn handed_in(core: &Core, cursor: Option<String>) -> Result<Opt
                 }),
             });
         }
-        Ok(Some(reports::HandedInPage {
+        let page = reports::HandedInPage {
             items,
             next_cursor: page.next_cursor,
-        }))
+        };
+        Ok((Some(page), latest))
     });
-    asked.await
+    let (page, latest) = asked.await?;
+    if let Some(latest) = latest.filter(|_| is_first) {
+        // When that fails, the notice stays until the next time.
+        let _ = core.online.mark_decided_seen(latest).await;
+    }
+    Ok(page)
 }
 
 /// What a report was about, as the app can show it.
@@ -441,7 +470,7 @@ mod tests {
         OperatorKind, OperatorOutcome, OperatorRecipient, OperatorReport, OperatorReportTarget, ReportReason,
         ReportsApi,
     };
-    use crate::session::tests::{Phone, World};
+    use crate::session::tests::{Phone, Screen, World};
 
     const ELSEWHERE: &str = "other.usir.test";
 
@@ -960,5 +989,53 @@ mod tests {
             ..on_the_chat
         };
         assert_eq!(shown.items[1], expected);
+    }
+
+    /// The phone asks every few minutes whether the operator has decided, and
+    /// the notice goes once the user has looked.
+    #[tokio::test]
+    async fn a_decision_is_among_the_notices_until_the_user_has_looked() {
+        let world = World::new();
+        let (alice, _) = logged_in(&world, "alice").await;
+        let api = ReportsApi::new(alice.core.clone());
+        let mut screen = Screen::of(crate::notices::notices(&alice.core));
+        screen.shows(Vec::is_empty).await;
+        let club = about(book_club(&world).id());
+        let first = api.submit(club.clone()).await.unwrap().report_id;
+        // The operator deals with it later than the user has looked.
+        assert_eq!(api.handed_in(None).await.unwrap().unwrap().items[0].decision, None);
+        world.clock.advance(Duration::from_secs(1));
+        let decided = |report: &str| {
+            let done = server_api::ReportOutcome::NothingWrong;
+            world.server.decide_report(report, Some(done));
+            Notice {
+                id: "report-decided".to_owned(),
+                kind: NoticeKind::ReportDecided,
+                subject_id: String::new(),
+                created_at_ms: world.clock.now().as_millis(),
+            }
+        };
+        let minute = Duration::from_secs(60);
+        let expected = decided(&first);
+        let shown = world.meanwhile(minute, screen.shows(|all| !all.is_empty())).await;
+        assert_eq!(shown, std::slice::from_ref(&expected));
+
+        // One for all of them, with the time of the last one.
+        let second = api.submit(club).await.unwrap().report_id;
+        let expected = decided(&second);
+        let is_expected = |all: &Vec<Notice>| *all == [expected.clone()];
+        world.meanwhile(minute, screen.shows(is_expected)).await;
+        // What comes after the first page has nothing of that.
+        let more = api.handed_in(Some(second.clone())).await.unwrap().unwrap();
+        assert_eq!(more.items.len(), 1);
+        screen.shows(is_expected).await;
+        // Nor has the user looked when the server does not answer.
+        world.server.set_reachable(false);
+        api.handed_in(None).await.unwrap_err();
+        world.server.set_reachable(true);
+        screen.shows(is_expected).await;
+        let page = api.handed_in(None).await.unwrap().unwrap();
+        assert!(page.items.iter().all(|report| report.decision.is_some()));
+        screen.shows(Vec::is_empty).await;
     }
 }

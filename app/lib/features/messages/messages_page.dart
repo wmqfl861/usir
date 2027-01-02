@@ -122,6 +122,7 @@ class _NoticesRow extends StatelessWidget {
       key: const Key('messages.notices'),
       leading: const RowIcon(icon: Icons.notifications_none),
       title: texts.messagesNotices,
+      wholeTitle: true,
       time: listTime(context, DateTime.fromMillisecondsSinceEpoch(latest.atMs)),
       line: TextSpan(text: latest.summary(context)),
       badge: CountBadge(

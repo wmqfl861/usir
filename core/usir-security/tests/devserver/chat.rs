@@ -45,6 +45,7 @@ impl Chat {
         let of_old = old.own().await.master_key.expect("a master key");
         old.is_with(&room, &bob.id(), &of_bob).await;
         bob.is_with(&room, &old.id(), &of_old).await;
+        bob.knows(old).await;
 
         let mut chat = Self {
             bob,
@@ -71,14 +72,7 @@ impl Chat {
     /// Bob writes to the new phone, which nobody but the account's identity
     /// has introduced to him, and gets an answer.
     pub(super) async fn goes_on(&mut self, new: &Phone) {
-        let session = new.matrix.session().expect("logged in");
-        let known = async || {
-            let devices = self.bob.matrix.devices(&session.user_id).await.expect("the devices");
-            devices
-                .iter()
-                .any(|device| device.device_id == session.device_id && device.signed_by.is_some())
-        };
-        self.bob.until("the new phone", known).await;
+        self.bob.knows(new).await;
         self.bob_says("to the new phone").await;
         let (event, body) = self.said.last().expect("it was said");
         new.reads(&self.room, event, body).await;
@@ -95,6 +89,20 @@ impl Phone {
         while !self.sync().await.iter().any(&this) {
             assert!(DevClock.now() < deadline, "{} waited {STEP:?} for {what}", self.id());
         }
+    }
+
+    /// Syncs until this phone sees that the account of `other` vouches for
+    /// that phone. Its server may hear of a device before it hears of the
+    /// account's keys, and nothing goes to `other` until then.
+    async fn knows(&self, other: &Phone) {
+        let session = other.matrix.session().expect("logged in");
+        let known = async || {
+            let devices = self.matrix.devices(&session.user_id).await.expect("the devices");
+            devices
+                .iter()
+                .any(|device| device.device_id == session.device_id && device.signed_by.is_some())
+        };
+        self.until("the other phone", known).await;
     }
 
     /// Registers `peer` as the other side of the direct chat `room`, once

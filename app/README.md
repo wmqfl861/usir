@@ -42,14 +42,17 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 - **文件**：要交给用户的文件先写到 `SystemServices.newFile()` 给的路径，再用 `keepFile` 让用户选地方存，页面关掉时 `deleteFile`；读用户的文件用 `PickedFile` 和 `FileField`，它们只读一份复制件，关掉页面就删；知道这种文件最大多少的给 `limit`，更大的不复制，直接说不是。要发出去的图片用 `pickPictures` 选，一次可以选几张，每张一份复制件；核心库没有接手的，页面自己删，显示时用 `ResizeImage` 缩小了再解码。给文件设密码用 `NewPassword` 和 `NewPasswordFields`，可以自己设，也可以让 App 生成。打开一个有密码的文件用 `OpenFilePage`，打开以后它接着给出 `next` 做的那一页，两页都关掉才放开文件；关掉以后还要用的，拿着那个 `OpenedBackup` 调 `hold()`，用完 `release()`。这几个在 `lib/features/backup/`，密钥文件和备份文件共用。
 - **颜色和间距**：只用 `UsirColors.of(context)` 和 `Gaps`，不写颜色的数值。提示的轻重用 `Tone`。
 - **屏幕的边上**：页面铺满整个屏幕，顶上的时间和底下的返回键浮在页面上面。`UsirPage` 和 `StepPage` 已经照顾到：滚到底时最后一行在按键上面，时间和按键跟着页面的深浅变色。自己写 `Scaffold`、列表或者固定在底部的东西时，底下留出 `MediaQuery.paddingOf(context).bottom`；深浅和主题相反的页面，外面套一层 `SystemBars`（`lib/design/system_bars.dart`）。
-- **大字体**：手机上把字调大以后，页面照样要读得完、点得到。组件已经照顾到的：标题比别的字少放大一些；一行只放得下几个字的时候（`TextSizes.areLarge`），图标和头像放到文字上面；一直在屏幕上的提示条最多放大一倍，也不超过页面高度的四成（字小到放得下为止），键盘弹出来、剩下的地方很少时先让开。写页面时要注意三件事：
+- **大字体**：手机上把字调大以后，页面照样要读得完、点得到。组件已经照顾到的：标题比别的字少放大一些；一行只放得下几个字的时候（`TextSizes.areLarge`），图标和头像放到文字上面；一直在屏幕上的提示条最多放大一倍，也不超过页面高度的四成（字小到放得下为止），键盘弹出来、剩下的地方很少时先让开。写页面时要注意这几件事：
   - 标题、名字和按钮上的字用 `WholeText`，有一个词放不下时字小一点，不把词拆成两行。
-  - 输入框外面套一层 `LabeledField`，不用 `labelText`：名称在框里放不下时写到框的上面，不会切掉。
+  - 列表里的一行（`ListRow`）放不下时，别人起的名字和消息切掉，App 自己的话要换行写完：加上 `wholeTitle: true`、`wholeLine: true`。
+  - 输入框外面套一层 `LabeledField`，不用 `labelText`：名称在框里放不下时写到框的上面，不会切掉。查找这样只在空着时有一句提示的，套 `HintedField`。`test/checks/source_rules_test.dart` 会查。
+  - 宽度要跟着字变大时，按正文的字算，例如十个字宽是 `10 * textScaler.scale(16)`。`textScaler.scale(160)` 不行：它当成 160 号的字，标题那样大的字放大得很少。
   - 固定在屏幕上、不跟着滚动的部分，如底部的按钮，限定最多占多高，超过了自己滚动。
-- **读屏**：看不见屏幕的人靠手机把页面念出来。组件已经照顾到的：打开一页先念它的标题，这一页换了标题再念新的；一节下面的说明念在它说的那几行后面；进度只在开始和换一步的时候念，不跟着数字反复念。写页面时要注意三件事：
+- **读屏**：看不见屏幕的人靠手机把页面念出来。组件已经照顾到的：打开一页先念它的标题，这一页换了标题再念新的；一节下面的说明念在它说的那几行后面；进度只在开始和换一步的时候念，不跟着数字反复念。写页面时要注意这几件事：
   - 每一页都有标题：`UsirPage` 的 `title`，`StepPage` 的 `heading`。
   - 自己排的一块里，文字和按钮穿插着的，外面套一层 `ReadInOrder`，不然全部文字连成一段，念在按钮前面。几行字说的是同一样东西的，反过来用 `MergeSemantics` 合成一段。
   - 要用户对照或者抄写的编号和密钥，一个一个字符念：`SectionRow` 加上 `isCode: true`，别处用 `TextSpan(spellOut: true)`。
+  - 输入框一直要有名称。只有一句提示的，打了字以后提示就没了，`HintedField` 替读屏软件把它留住。
 - **别人起的名字**：设备、账号和社群的名字没有人核实过，可以带换行、改变文字方向的字符和看不见的字符，冒充页面上的另一行字。显示之前过一遍 `nameLine`（`lib/features/common/names.dart`），它只留一行看得见的字，太长的截短。
 - **App 的图标**：画在 `lib/design/app_mark.dart` 里，页面上用 `AppMark(size: …)`。两个平台工程里的图片由 `flutter test --update-goldens test/design/app_icon_test.dart` 画出来，不手改；安卓的几个矢量图和两边启动画面的底色是手写的，同一个测试核对它们和图标、`UsirColors.page` 一致。
 - **文案**：写进自己功能的 ARB 文件，运行 `../tools/gen_l10n.sh`。新的功能目录还要把文案类登记到 `lib/shell/usir_shell.dart` 的 `localizationsDelegates`。

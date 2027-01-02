@@ -305,6 +305,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationFailed => 'Failed';
 
   @override
+  String get conversationMayBeSent => 'Possibly sent';
+
+  @override
   String get conversationNotRecalled => 'Not recalled';
 
   @override
@@ -390,6 +393,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationSendNow => 'Send';
+
+  @override
+  String get conversationSendAgain => 'Send it again';
 
   @override
   String get conversationNotReceivedText =>

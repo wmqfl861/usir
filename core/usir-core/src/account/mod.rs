@@ -15,6 +15,7 @@
 //! which it did not have before, and one on which the user has just deleted
 //! the account, when the server's answer to that got lost.
 
+mod close;
 mod device;
 mod enter;
 mod file;
@@ -45,6 +46,7 @@ use usir_types::{
     Archive, Clock, DeviceId, ErrorKind, Result, Rng, SecretStore, ServerApi, Servers, Timestamp, UserId, UsirError,
 };
 
+use self::close::Closing;
 pub use self::device::{KeptLogin, kept_login};
 use self::enter::Pass;
 use self::file::{AccountFile, Held};
@@ -167,6 +169,11 @@ pub struct State {
     /// ([`Reason::AccountStopped`], [`Reason::AccountGone`]), it is what they
     /// had said before, if this phone has heard of that.
     pub suspension: Option<Suspension>,
+    /// When the operator of the server last decided about something that the
+    /// user reported, as far as the server has said since the app has started,
+    /// or since this phone has logged in. `None` without a login: nobody could
+    /// look at what came of it.
+    pub report_decided: Option<Timestamp>,
 }
 
 /// Another phone that has logged in to the account.
@@ -220,6 +227,7 @@ impl State {
             login: None,
             new_phone: None,
             suspension: None,
+            report_decided: None,
         }
     }
 
@@ -232,6 +240,7 @@ impl State {
             login: None,
             new_phone: None,
             suspension: None,
+            report_decided: None,
         }
     }
 
@@ -243,6 +252,7 @@ impl State {
             login: None,
             new_phone: None,
             suspension: self.suspension.filter(|_| reason.may_be_the_operator()),
+            report_decided: None,
             ..self
         }
     }
@@ -317,6 +327,7 @@ struct Inner {
     awake: Arc<Notify>,
     /// See [`Account::doubts`].
     doubts: watch::Sender<u64>,
+    closing: watch::Sender<Closing>,
 }
 
 impl Account {
@@ -359,6 +370,7 @@ impl Account {
             state: watch::Sender::new(State::signed_out(None)),
             awake: Arc::default(),
             doubts: watch::Sender::default(),
+            closing: watch::Sender::default(),
         });
         let mut held = inner.file.try_lock().map_err(|_| {
             let message = "the account is about to change in this process";
@@ -578,7 +590,7 @@ impl Account {
     /// The server says that `phone` is taking the account over from `device`,
     /// or that none is. Nothing happens unless this phone is that device.
     pub(crate) async fn set_new_phone(&self, device: &DeviceId, phone: Option<NewPhone>) {
-        let _held = self.inner.file.lock().await;
+        let Ok(_held) = self.inner.hold().await else { return };
         self.inner.state.send_if_modified(|now| {
             let is_news = now.phase == Phase::SignedIn && now.is_logged_in_as(device) && now.new_phone != phone;
             if is_news {
@@ -651,6 +663,7 @@ impl Inner {
             reason: None,
             account: Some(known),
             suspension: standing::last_known(&archive).await,
+            report_decided: None,
             archive: Some(archive),
             login: None,
             new_phone: None,

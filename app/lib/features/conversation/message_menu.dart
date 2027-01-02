@@ -4,10 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
-import '../common/common.dart';
 import '../reports/l10n/reports_localizations.dart';
 import 'attachments.dart';
 import 'l10n/conversation_localizations.dart';
+import 'message_texts.dart';
 import 'outside.dart';
 
 /// What the user can do with a message.
@@ -100,9 +100,7 @@ Future<Object?> chooseForMessage(
     if (can(MessageAction.sendNow))
       Choice(
         value: MessageChoice.sendNow,
-        label: message.sending is SendState_Failed
-            ? CommonLocalizations.of(context).commonRetry
-            : texts.conversationSendNow,
+        label: message.sending?.sendLabel(context) ?? texts.conversationSendNow,
         icon: Icons.send_outlined,
       ),
     if (can(MessageAction.allowServer))
@@ -147,11 +145,13 @@ bool mayForward(MessageView message) =>
       },
     };
 
-/// Asks whether to take [message] back. One that never left the phone goes
-/// without a question: nobody has it.
+/// Asks whether to take [message] back. One that did not go goes without a
+/// question: nobody has it.
 Future<bool> confirmRecall(BuildContext context, MessageView message) async {
   switch (message.sending) {
-    case SendState_Waiting() || SendState_AsksForServer() || SendState_Failed():
+    case SendState_Waiting() || SendState_AsksForServer():
+      return true;
+    case final SendState_Failed failed when !failed.mayBeSent:
       return true;
     default:
   }

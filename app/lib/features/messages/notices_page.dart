@@ -8,7 +8,7 @@ import '../../shell/navigation.dart';
 import '../common/common.dart';
 import '../community_admin/applications_page.dart';
 import '../conversation/message_texts.dart';
-import '../me/own_announcements_page.dart';
+import '../reports/handed_in_reports_page.dart';
 import '../reports/received_reports_page.dart';
 import '../reports/sent_reports_page.dart';
 import 'chat_texts.dart';
@@ -19,7 +19,8 @@ import 'request_page.dart';
 
 /// What waits for the user, the latest first: requests for private chats,
 /// applications and reports in the communities they manage, reports of
-/// theirs that nobody confirmed, changed identities, and announcements.
+/// theirs that nobody confirmed or that an operator has dealt with, and
+/// changed identities.
 class NoticesPage extends StatelessWidget {
   const NoticesPage({super.key});
 
@@ -79,11 +80,10 @@ class _NoticeRow extends StatelessWidget {
           icon: Icons.gpp_maybe_outlined,
           tone: Tone.warning,
         ),
-        NoticeKind.operatorAnnouncement => const RowIcon(
-          icon: Icons.campaign_outlined,
-        ),
+        NoticeKind.reportDecided => const RowIcon(icon: Icons.flag_outlined),
       },
       title: entry.title(context),
+      wholeTitle: true,
       time: listTime(context, DateTime.fromMillisecondsSinceEpoch(entry.atMs)),
       line: about == null
           ? null
@@ -106,9 +106,9 @@ class _NoticeRow extends StatelessWidget {
           context,
           ApplicationsPage(communityId: entry.subjectId),
         ),
-        NoticeKind.operatorAnnouncement => () => openPage(
+        NoticeKind.reportDecided => () => openPage(
           context,
-          const OwnAnnouncementsPage(),
+          const HandedInReportsPage(),
         ),
         NoticeKind.report => () => openPage(
           context,

@@ -1,9 +1,26 @@
 # WP3 客户端核心底座
 
 - 阶段：第一阶段（到 G1）
-- 更新时间：2026-12-28
+- 更新时间：2026-12-30
 
 ## 做到哪一步
+
+登录已经结束的手机上，频道也能标成看过（PR #1584；私聊在 #1203 里做了）。退出登录、换到别的手机或者账号被停以后，留在手机上的消息还能看，以前看过了也一直显示未读。写进存档的是 `core/usir-core/src/channels/seen.rs`，和登录着的时候同一套规则：自己写的、还没有排好位置的那条，不当作看到了那里。测试：`core/usir-core/src/channels/tests/sending/writing.rs` 的 `what_waits_can_be_marked_as_seen_without_a_login`，从 App 调的 `core/usir-ffi/src/conversation/channel/tests/flows.rs` 的 `what_waits_can_be_marked_as_read_when_the_login_is_over`。
+
+手机的日期差得很远时，App 说是日期的事（PR #1584，WP0 提的）。没电太久的手机会回到几年前，也有人把日期设错；这时服务器的证书看起来过期了或者还没有生效，每个请求都失败，App 以前只说“连不上服务器，请检查网络”。现在登录页、出错的提示和页面顶上那一条都请用户看看日期。认得出的是证书的错误（`core/usir-types/src/tls.rs`），证书真的过期时也是同一种，所以话里两种都说到。日期改对以后自己接上，不用重开 App。测试：两种证书的真的连接 `core/usir-core/src/server/tests.rs` 和 `core/usir-matrix/tests/requests.rs` 的 `a_certificate_that_is_not_good_today_is_told_apart`，顶上那一条 `core/usir-core/src/online/tests.rs` 的 `a_wrong_date_shows_until_it_is_right`；安卓上由 `app/integration_test/https_test.dart` 每晚连一台证书过期的服务器。苹果的系统只给一句话和一个编号，照它的源码认，还没有在 iPhone 或模拟器上试过。
+
+开发计划里 WP3 的 11 条验收标准逐条对过（PR #1584），证据列在[后面的表](#已经达到的验收标准)里。补了两处：传 100 MB 的文件时量内存，`UsirApp` 和 `AuthApi` 里三个还没有测试的函数。一直是空壳的命令行客户端 `usir-cli` 去掉了，它要做的由整个 App 的测试做。
+
+安卓上退出再打开 App，前一个还有事在等网络也打得开（PR #1577，WP9 发现的）。系统收走了界面、进程还在时，App 会在同一个进程里再打开一次。以前等前一个自己放手，断网时有一张图片没有取到，就怎么再试都打不开；现在先把前一个关掉（`Core::open_anew`），登录、退出、注销做到一半的停在能收尾的地方。做法见 [ADR 0028](../adr/0028-sync-loop.md) 第 13 条。测试：`core/usir-ffi/src/session/tests/reopen.rs`，`core/usir-core/src/account/tests.rs` 的 `it_closes_for_everybody_who_has_it`、`it_closes_after_what_has_begun` 和 `it_does_not_wait_long_for_a_server_when_it_closes`。
+
+往回翻消息，晚到的不再漏掉（PR #1573）。两台服务器有一阵连不上，过后才补来的消息，服务器那一半由 WP1 做好了（#1442、#1471），这是手机这一半。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 34 到 38 条。
+
+- 晚到的放在缺口那里，算未读，显示的时间还是发出的时间。以前手机碰到已经有的消息，就当作前面都有了，晚到的会漏掉。
+- 重新登录以后往回翻一页，经过的几处缺口一起补上；刚被人删掉的，不会让别的消息放错地方。
+- 同一个频道同时只问一页（#1423 里手机这一半）：翻到顶，又点了引用，后一个等前一个，前一个已经补上的就不再问。
+- 点一条引用，服务器还没有从别处拿来的，也往回找，最多 10 页；已经删掉的不找。
+- 代码在 `core/usir-core/src/channels/history.rs`、`arrivals.rs` 和 `work.rs`。还差什么写在 ADR 0033 的“剩下的缺口”。
+- 测试：`core/usir-core/src/channels/tests/gaps.rs` 和 `cuts.rs`（假服务器的两边断开、再接上），`sending/random.rs` 把断开、重新登录、往回翻随机编在一起；C2 的两个新函数，假的和真的跑同一套（`core/usir-testkit/src/matrix/conformance/gaps.rs`）。
 
 频道里能撤回自己的消息，群主和管理员能删除别人的（PR #1450）。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 27 到 33 条，别的客户端照 [社群的协议](../protocol/wp6-communities.md) 第 5.3 节写。
 
@@ -62,6 +79,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
 
 - 接口（C2，`core/usir-types/src/matrix.rs`）：`position`、`taken`、`repeat`。用的人都存好了，才告诉设备“到这里都收下了”；App 重开以后，没有收下的再来一次。
 - 真实的客户端（`core/usir-matrix/src/syncs.rs`）自己记着收到哪里，打开数据库时把 SDK 记的位置退回到这里。发给这台设备的消息和这个位置写在一起，直到收下，最多 1 MiB。
+- 手机满了的时候，SDK 拆开的消息和里面的房间密钥也不丢（`core/usir-matrix/src/taking_in.rs`，由 WP7 写）：要么整个存好，要么这次同步算失败，隔一会儿再要一次同样的。
 - 同步循环（`core/usir-core/src/online/unstored.rs`）等身份、私聊、社群都存好。手机满了就等到写得进去；一直写不进的一项试 4 次就跳过；换上来的一套模块补上前一套没有存好的；私聊读不出来时隔 1 分钟到 1 小时再读。
 - 测试：`core/usir-testkit/src/matrix/conformance/syncs.rs` 里新的 4 个（假的和真的都跑）；`core/usir-core/src/online/tests/modules.rs` 的 `what_nobody_has_stored_comes_again`、`chats_that_cannot_be_read_keep_nobody_from_working`；`syncs.rs` 和 `unstored.rs` 的单元测试。私聊和社群的引擎测试里，手机重开以后都会收到没有存好的。
 
@@ -80,7 +98,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
 - 旧手机自己发现有新手机在登录（C1 `SessionState.new_phone`），那边放弃、过期或者完成以后提示消失。
 - `usir_core::Host`（`core/usir-core/src/host.rs`）是 C2 `AppLifecycle` 和 `Connectivity` 的真实实现，由 App 报给核心库。
 - C2 多了 `interrupt_sync` 和 `SyncItem::OwnDevices`。真实的客户端（`core/usir-matrix/src/http.rs`）换了自己配的 HTTP 客户端：连接安静 15 秒就问服务器还在不在，10 秒没有回音就换一条；一次同步的回答还没有开始来时可以提前结束，开始来了就一定做完，不丢东西。
-- 同一份存档在一个进程里只能打开一次（`core/usir-store/src/claim.rs`），`account.json` 也只有一把锁：App 的界面被系统收走、在同一个进程里再打开时，后来的等前一个放手，最多 10 秒。
+- 同一份存档在一个进程里只能打开一次（`core/usir-store/src/claim.rs`），`account.json` 也只有一把锁：App 的界面被系统收走、在同一个进程里再打开时，先把前一个关掉，它还有事在等网络也一样（[ADR 0028](../adr/0028-sync-loop.md) 第 13 条）。
 - 测试：`core/usir-core/src/online/tests.rs`（假服务器，用手拨的钟）、`core/usir-core/tests/devserver/online.rs`（真的开发服务器，路断了自己接上）、`core/usir-testkit/src/matrix/conformance/syncs.rs`（两边都跑）。
 
 社群要用的服务器接口（PR #799，WP6 要用）：预览、建立、目录、文件用量、对方的服务器连不连得上。
@@ -271,11 +289,10 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 登录已经结束的手机上，频道也能标成看过（私聊在 PR #1203 里做了）。
-2. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
-3. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
-4. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
-5. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
+1. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
+2. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
+3. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
+4. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
 
 2026-12-24 商定由 WP7 写、WP3 审的：二次验证、登录口令、注销账号、Google 和 Apple 登录，`SettingsApi` 的其余部分。
 
@@ -283,13 +300,27 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 已经达到的验收标准
 
-- 第 5 条（密钥接收者的对抗测试）：社群的创建者收不到房间密钥，它有带密钥的设备时报告；私聊里的第三个账号从双方都收不到房间密钥，它的消息也不交给双方；没有规则的房间不发任何密钥；对方的主密钥和登记的不一致时不发，接受新密钥之后才发；历史密钥包同样只给社群的成员、永远不给创建者，私聊不交出历史。证据：`usir_testkit::matrix::conformance` 里第一批的 4 个测试和 `invites_hand_over_history_only_when_asked`、`history_invites_need_a_community_rule`，在 CI 的 `test`（假实现）和 `devserver`（本地 Synapse）两项里运行；`usir-matrix/src/key_rules.rs` 的单元测试，包括 `peers_get_room_keys_only_on_devices_of_the_registered_key`。WP5 的 #340 在私聊模块里也对着本地 Synapse 测了一遍：运营者关掉服务器的两人规则、把第三个账号拉进按模板建的私聊，它拿不到房间密钥，它的消息不交给双方，双方都收到警报（`core/usir-dm/tests/devserver.rs`）；改 `KeyRule` 的过滤或者 `ExtraMember` 警报时也要让它通过。
+| 开发计划里 WP3 的验收标准 | 证据 |
+| --- | --- |
+| 1. 注册登录，收发文字、图片、语音和文件，重启后都在 | 整个 App 的核心库对着两台真的开发服务器走：邮箱注册和再打开 `core/usir-core/tests/devserver/account.rs::a_mail_makes_an_account_that_stays`，文字 `core/usir-core/tests/devserver/channels.rs::a_channel_says_what_has_happened`，图片和文件 `core/usir-core/tests/devserver/files.rs::an_image_goes_from_phone_to_phone`、`core/usir-core/tests/devserver/files.rs::a_file_comes_from_another_server`；语音在每晚的三台手机随机走里（`tests/e2e/wp8/three_phones.sh`）。计划里写的是“命令行客户端”：这些测试直接用 App 的核心库，做的就是它要做的事，所以没有另外写一个，空壳的 `usir-cli` 去掉了 |
+| 2. 两种存档、两种 Matrix 客户端各过同一套测试 | 存档：`usir_testkit::archive::conformance`，SQLCipher 的另有随机的对照 `core/usir-store/tests/like_memory.rs`；Matrix：`usir_testkit::matrix::conformance`，真的那一边在 `core/usir-matrix/tests/devserver.rs` |
+| 3. 存档里没有明文，密钥只经过 `SecretStore` | `core/usir-store/tests/archive.rs::the_files_are_encrypted`、`core/usir-store/tests/files.rs::nothing_on_the_storage_says_what_is_there` |
+| 4. 不发已读回执和输入状态 | `tools/ci/app_requests.py`：核心库和整个 App 的测试跑完以后，看服务器记下的每一个请求，integration 流水线的最后一步 |
+| 5. 房间密钥只给该给的人 | 见表格下面 |
+| 6. 100 万条消息时的速度 | `docs/verification/08-local-archive.md`，标着待真机复核；手机上的由 WP9 的测量 App 量 |
+| 7. 断网、重连、杀进程，消息不丢也不重复 | `core/usir-core/src/channels/tests/sending.rs::wherever_the_app_ends_a_message_goes_once`，随机的 `core/usir-core/src/channels/tests/sending/random.rs::whatever_happens_each_message_goes_once`，真的服务器上 `core/usir-core/tests/devserver/channels.rs::what_was_written_goes_once_although_the_app_is_closed`；私聊的由 WP5 测 |
+| 8. 账号没有了，存档还打得开、导得出 | `core/usir-core/src/account/tests.rs::a_deleted_account_says_so`、`core/usir-core/src/online/tests/standing.rs::the_operator_stops_an_account`、`core/usir-core/src/online/tests/backups.rs::a_backup_has_what_the_phone_has` |
+| 9. 附件先预留、再声明、最后确认；100 MB 的文件多占不到 50 MB 内存 | `core/usir-testkit/src/server_api/conformance/media.rs::only_the_declared_file_gets_there`、`core/usir-testkit/src/server_api/conformance/media.rs::only_its_own_message_confirms_a_file`；内存 `core/usir-core/tests/devserver/large_files.rs::a_file_takes_little_memory`，流水线里是 32 MB，多出来的不许到一半；2026-12-30 在开发机上用 100 MB 跑过，传上去多 4 MB，取回来多 2 MB |
+| 10. 往回翻到保留期、到自己加入的时候就停 | `core/usir-core/src/channels/tests/gaps.rs::nothing_is_asked_for_that_the_server_has_deleted`、`core/usir-core/src/channels/tests/gaps.rs::nothing_is_asked_for_from_before_the_account_came` |
+| 11. C1 里自己的每个函数都有测试，绑定和 Mock 一致 | `app/test/host_core/`（真的核心库）、`app/test/mock_core/` 和 `core/usir-ffi/src/session/tests/`；绑定由流水线的 bindings 一项核对。会话里的 `loadNewer` 和 `transferProgress` 要有账号才用得上：里面的一层在 `core/usir-ffi/src/conversation/` 测，整个 App 对着真的服务器时也会用到（`app/test/three_phones/`、`app/integration_test/two_people_test.dart`） |
+
+第 5 条（密钥接收者的对抗测试）：社群的创建者收不到房间密钥，它有带密钥的设备时报告；私聊里的第三个账号从双方都收不到房间密钥，它的消息也不交给双方；没有规则的房间不发任何密钥；对方的主密钥和登记的不一致时不发，接受新密钥之后才发；历史密钥包同样只给社群的成员、永远不给创建者，私聊不交出历史。证据：`usir_testkit::matrix::conformance` 里第一批的 4 个测试和 `invites_hand_over_history_only_when_asked`、`history_invites_need_a_community_rule`，在 CI 的 `test`（假实现）和 `devserver`（本地 Synapse）两项里运行；`usir-matrix/src/key_rules.rs` 的单元测试，包括 `peers_get_room_keys_only_on_devices_of_the_registered_key`。WP5 的 #340 在私聊模块里也对着本地 Synapse 测了一遍：运营者关掉服务器的两人规则、把第三个账号拉进按模板建的私聊，它拿不到房间密钥，它的消息不交给双方，双方都收到警报（`core/usir-dm/tests/devserver.rs`）；改 `KeyRule` 的过滤或者 `ExtraMember` 警报时也要让它通过。
 
 ## 没有解决的问题
 
 - 更换密钥收尾取得回来的只是这台设备同步过的房间的会话，它登录之前就离开的房间的会话随旧版本删掉（WP4 在更换密钥的说明里写了这一点）。先下载一次整个备份拿到房间 ID、再逐个房间取回，能把它们也移过去，代价是多下载一遍整个备份；计划和 WP4 都接受了现在的做法，所以不做（ADR 0010 的“考虑过而没有选的做法”）。从 `reset_key_backup` 到 `finish_key_rotation` 返回之间丢了这台设备，还没传进新版本、旧版本里也没有的会话别的设备取不回（WP4 的威胁模型草稿记作 R15）。
 - `reset_key_backup` 只把“旧版本的上传请求在新版本建好之后才到服务器、SDK 连新版本一起停传”缩小到正好那时结束的一次同步，没有完全排除；碰上了更换密钥收尾答 `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`，什么也不丢，再 `recover` 一次或者重开客户端。
-- `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；当前版本里有密钥时，持有更早版本密钥的设备取回也被拒。更换密钥收尾这时什么也不删，先要重做 `reset_key_backup`（ADR 0010 第 17 条和“影响”）。
+- `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；更早的那一版，拿着口令用 `restore_room_keys_with` 还取得回来（ADR 0010 第 21 条）。更换密钥收尾这时什么也不删，先要重做 `reset_key_backup`（ADR 0010 第 17 条和“影响”）。
 - 没有取回过的旧备份版本留在服务器上：过渡秘密丢了或者坏了、旧的备份密钥读不出来时，用不了的旧版本没有人去删（以前按 Synapse 的版本号删，去掉了，理由见 ADR 0015）。
 - 带历史的邀请：一次最多往回翻 10 万条加密消息，保留期很长又离线很久的繁忙频道，第一次邀请可能交不全（ADR 0009 的“已知的缺口”）。
 

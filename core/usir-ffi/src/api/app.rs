@@ -4,7 +4,7 @@
 //! every other interface object from it.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
@@ -254,6 +254,10 @@ pub enum Connection {
     /// The phone has a network, and the server does not answer. The core
     /// library keeps trying.
     ServerUnreachable,
+    /// The same, because the certificate of the server is not good at the time
+    /// that this phone has: the date of the phone is wrong, or the certificate
+    /// has expired. Other calls fail with `USIR_CLIENT_CERTIFICATE_DATE` then.
+    WrongDate,
 }
 
 /// What a notice is about.
@@ -276,8 +280,12 @@ pub enum NoticeKind {
     /// (`ChatAlert::IdentityChanged`). The other alerts of a chat give no
     /// notice: the list of chats has them.
     IdentityChanged,
-    /// An announcement of the server's operator.
-    OperatorAnnouncement,
+    /// The operator of the account's server has decided about something that
+    /// the user reported to them (`ReportsApi::handed_in`). The notice goes
+    /// once the user has seen what came of it there, however many there are.
+    /// What the operator announces to everybody gives no notice
+    /// (`Announcement::unread`).
+    ReportDecided,
 }
 
 /// Something that waits for the user. A community gives one notice of a
@@ -290,8 +298,8 @@ pub struct Notice {
     pub id: String,
     /// What it is about.
     pub kind: NoticeKind,
-    /// The private chat (`ChatSummary::chat_id`), the community or the
-    /// announcement it concerns; opaque.
+    /// The private chat (`ChatSummary::chat_id`) or the community it
+    /// concerns; opaque. Empty for `NoticeKind::ReportDecided`.
     pub subject_id: String,
     /// When the last thing arrived that it is about, milliseconds since the
     /// Unix epoch.
@@ -433,7 +441,8 @@ pub enum LinkTarget {
     },
 }
 
-/// The core library, opened once per app process.
+/// The core library. A process has one open on a data directory: the next one
+/// that it opens there takes the place of this one.
 #[frb(opaque)]
 pub struct UsirApp {
     pub(crate) core: Arc<Core>,
@@ -443,9 +452,14 @@ impl UsirApp {
     /// Opens the core library. Fails if the data directory does not exist,
     /// and on Android if the library was loaded without its Kotlin side.
     ///
+    /// When this process has opened it on the same data before, that one is
+    /// closed first, whoever still has it: the system can take the app's pages
+    /// and leave its process. What was still going on there fails with
+    /// `USIR_CLIENT_CLOSED`. That takes a moment, and some seconds in the
+    /// middle of a login.
+    ///
     /// Also fails with `USIR_ARCHIVE_BUSY` (`Unavailable`) while another
-    /// process holds the archive, or when the app before this one in the
-    /// same process has not let go of it for ten seconds, with
+    /// process holds the archive for ten seconds, with
     /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no space
     /// left, and with `USIR_SECRET_STORE_LOCKED` (`Unavailable`) as long as
     /// nobody has unlocked the phone since it was started. Nothing is wrong
@@ -458,8 +472,9 @@ impl UsirApp {
         if !Path::new(&host.data_dir).is_dir() {
             return Err(UsirError::invalid_input("the data directory does not exist"));
         }
+        let data_dir = PathBuf::from(&host.data_dir);
         Ok(Self {
-            core: Arc::new(Core::open(config, host).await?),
+            core: Core::open_anew(&data_dir, Core::open(config, host)).await?,
         })
     }
 

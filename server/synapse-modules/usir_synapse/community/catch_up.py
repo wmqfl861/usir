@@ -9,11 +9,13 @@ has seen in effect, and of what is in the gap it has seen nothing.
 
 Here no gap is left: the others are asked for everything back to what is here, and Synapse
 takes these events one by one, as if each had just been sent, in the order in which this server
-had them at first (``CatchUp._in_order``). If they are too many, or not all to be had, Synapse
+had them at first (``CatchUp._in_order``). What none of them has any more, because the first of
+its users came in only later, is left out (``common.beginnings``). If they are too many, Synapse
 gets the latest and does as it always does. People find the messages from before the gap when
 they scroll back.
 
-Pinned to Synapse 1.167; tests/e2e/wp2/test_recovery.py runs it on two servers.
+Pinned to Synapse 1.167; tests/community/test_synapse_two_servers.py and
+tests/e2e/wp2/test_recovery.py run it on two servers.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from synapse.util.iterutils import sorted_topologically
 from synapse.util.retryutils import NotRetryingDestination
 from twisted.internet import defer
 
+from usir_synapse.common.beginnings import take_first
 from usir_synapse.community.answers import SmallObject
 from usir_synapse.community.remote import server_of
 
@@ -55,6 +58,8 @@ PAGE = 100
 #: takes is about its length and so much for each of its values.
 MAX_MEMORY = 32 * 1024 * 1024
 VALUE_MEMORY = 200
+#: How many events of a room Synapse refuses before no more are tried.
+MOST_REFUSED = 100
 
 #: Whether what is running right now is this server catching up: ``recovery`` holds back what
 #: others send in the meantime, and not what this gets.
@@ -98,13 +103,14 @@ class CatchUp:
         latest, failed = await self._latest(room_id, user_id, servers, insist)
         gained = Gained(silent=[server for server, e in failed.items() if _may_later(e)])
         found: _Found = {}
+        begun: _Found = {}
         ends: _Found = {}
         token = catching_up.set(True)
         try:
             for server, its_latest in latest.items():
                 try:
-                    new = its_latest - await self._here(its_latest) - found.keys()
-                    events, complete = await self._missing(server, room_id, new, most, found)
+                    new = its_latest - await self.here(its_latest) - found.keys()
+                    events, before = await self._missing(server, room_id, new, most, found)
                 except Exception as e:  # it stopped to answer
                     logger.warning("could not get what was missing: %s", type(e).__name__)
                     if _may_later(e):
@@ -112,10 +118,10 @@ class CatchUp:
                     continue
                 gained.answered.append(server)
                 ends |= {event_id: events[event_id] for event_id in new & events.keys()}
-                if complete:
-                    found |= events
+                if before is not None:
+                    (begun if before else found).update(events)
             if ends:
-                gained.events = await self._take(room_id, found, ends)
+                gained.events = await self._take(room_id, begun | found, ends)
         finally:
             catching_up.reset(token)
         return gained
@@ -186,7 +192,7 @@ class CatchUp:
             {server: failed[server] for server in servers if server in failed},
         )
 
-    async def _here(self, event_ids: Iterable[str]) -> set[str]:
+    async def here(self, event_ids: Iterable[str]) -> set[str]:
         """Which of these this server has, not only as part of a room's state."""
         store = self._hs.get_datastores().main
         return set(await store.have_events_in_timeline(set(event_ids)))
@@ -195,9 +201,10 @@ class CatchUp:
 
     async def _missing(
         self, server: str, room_id: str, latest: set[str], most: int, known: Container[str]
-    ) -> tuple[_Found, bool]:
-        """The events up to ``latest`` that are neither here nor ``known``, and whether these
-        are all. Those from before anybody of this server was in the room are not missing."""
+    ) -> tuple[_Found, set[str] | None]:
+        """The events up to ``latest`` that are neither here nor ``known``, and what came before
+        them that this server does not have either: another one may. None if it has more than
+        this. Those from before anybody of this server was in the room are not missing."""
         first = await self._hs.get_datastores().main.get_min_depth(room_id) or 0
         found: _Found = {}
         wanted = set(latest)
@@ -210,8 +217,8 @@ class CatchUp:
                 if event.room_id == room_id
             }
             if not wanted & page.keys():
-                return found, False  # it does not have them either
-            here = await self._here(
+                break
+            here = await self.here(
                 before for event in page.values() for before in event.prev_event_ids()
             )
             older: set[str] = set()
@@ -226,8 +233,8 @@ class CatchUp:
                     wanted |= {event_id for event_id in before if event_id not in known}
             wanted = older
             if wanted and (len(found) >= most or memory > MAX_MEMORY or self._clock_ms() > until):
-                return found, False
-        return found, True
+                return found, None
+        return found, wanted
 
     async def _page(self, server: str, room_id: str, event_ids: list[str]) -> list[Any]:
         """These events and those before them, as many as fit in one answer."""
@@ -259,20 +266,23 @@ class CatchUp:
     async def _take(self, room_id: str, found: _Found, ends: _Found) -> int:
         """Have Synapse take these events, and then the latest that are still not here, for
         which it asks for what came before itself. How many it took."""
-        taken = 0
+        taken = refused = 0
         # It holds this lock as well where it takes what other servers send: the room is not
         # purged meanwhile.
         async with self._hs.get_worker_locks_handler().acquire_read_write_lock(
             NEW_EVENT_DURING_PURGE_LOCK_NAME, room_id, write=False
         ):
-            left_out: set[str] = set()
             for event_id in self._in_order({i: event for i, (_, event) in found.items()}):
+                if refused > MOST_REFUSED:
+                    break
                 server, event = found[event_id]
-                if left_out.isdisjoint(event.prev_event_ids()) and await self._took(server, event):
-                    taken += 1
+                before = set(event.prev_event_ids())
+                if before <= await self.here(before):
+                    took = await self._took(server, event)
                 else:
-                    left_out.add(event_id)
-            for event_id in ends.keys() - await self._here(ends):
+                    took = await take_first(self._hs, server, event)
+                taken, refused = taken + took, refused + (not took)
+            for event_id in ends.keys() - await self.here(ends):
                 taken += await self._took(*ends[event_id])
         return taken
 

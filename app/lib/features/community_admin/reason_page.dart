@@ -139,23 +139,26 @@ class _ReasonPageState extends State<ReasonPage> {
           ),
         ],
         children: [
-          TextField(
-            key: const Key('reason.field'),
-            controller: _reason,
-            enabled: !_send.running,
-            minLines: 3,
-            maxLines: 6,
-            decoration: InputDecoration(
-              labelText: texts.adminReason,
-              alignLabelWithHint: true,
-              helperText: texts.adminReasonSeen,
-              errorText: tooLongText(
-                context,
-                _reason.text,
-                ReasonPage.maxLength,
+          LabeledField(
+            label: texts.adminReason,
+            field: (label) => TextField(
+              key: const Key('reason.field'),
+              controller: _reason,
+              enabled: !_send.running,
+              minLines: 3,
+              maxLines: 6,
+              decoration: InputDecoration(
+                label: label,
+                alignLabelWithHint: true,
+                helperText: texts.adminReasonSeen,
+                errorText: tooLongText(
+                  context,
+                  _reason.text,
+                  ReasonPage.maxLength,
+                ),
               ),
+              onChanged: (_) => _send.clear(),
             ),
-            onChanged: (_) => _send.clear(),
           ),
           if (widget.further case final further?)
             Section(

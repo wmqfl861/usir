@@ -110,6 +110,7 @@ class _BlockedPageState extends State<BlockedPage> {
         final id when id != name => TextSpan(text: id),
         _ => null,
       },
+      wholeLine: account.userId == null,
       trailing: UsirButton(
         key: Key('unblock.${account.blockId}'),
         label: texts.messagesUnblock,

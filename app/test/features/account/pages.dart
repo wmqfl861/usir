@@ -24,6 +24,12 @@ import '../../support/taps.dart';
 const official = UsirConstants.officialServerName;
 const own = 'chat.example.org';
 
+/// How to reach the operator of [own].
+const ownContact = OperatorContact(
+  email: 'help@example.org',
+  page: 'https://example.org/help',
+);
+
 /// The email address in these tests.
 const address = 'me@example.org';
 

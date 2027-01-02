@@ -120,6 +120,13 @@ def own_reports(token):
     return {r["report_id"]: r.get("resolution") for r in res["items"]} if st == 200 else st
 
 
+def last_decided(token):
+    """When the operator last decided about a report of the account, as its app asks every few
+    minutes: what makes the app say so."""
+    st, res = req(HS1, "GET", "/_usir/client/v1/account/standing", token=token)
+    return res.get("report_decided_ts") if st == 200 else st
+
+
 tag = str(time.time_ns())
 alice, alice_id = login(HS1, f"alice{tag}")
 bob, bob_id = login(HS2, f"bob{tag}")
@@ -438,6 +445,7 @@ check(
 )
 
 # Resolving and the list.
+check("alice waits for the operator", last_decided(alice) is None, last_decided(alice))
 st, res = admin(
     "PUT",
     f"/reports/{dm_report}/resolution",
@@ -468,10 +476,24 @@ check(
     and learnt[report_id] is None,
     learnt,
 )
-check("dave, who reported nothing, learns of none", own_reports(dave) == {}, own_reports(dave))
+decided = last_decided(alice)
+check(
+    "and her app hears that there is something to see",
+    decided is not None and decided == learnt[dm_report]["ts"],
+    (decided, learnt),
+)
+check(
+    "dave, who reported nothing, learns of none",
+    own_reports(dave) == {} and last_decided(dave) is None,
+    (own_reports(dave), last_decided(dave)),
+)
 st, res = admin("DELETE", f"/reports/{dm_report}/resolution")
 check("reopening", st == 200 and res.get("report", {}).get("state") == "open", got(st, res))
-check("alice then waits again", own_reports(alice)[dm_report] is None, "still resolved")
+check(
+    "alice then waits again",
+    own_reports(alice)[dm_report] is None and last_decided(alice) is None,
+    "still resolved",
+)
 st, res = req(HS1, "GET", ADMIN + f"/reports/{report_id}")
 check(
     "no admin session, no report",

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'text_size.dart';
 import 'tokens.dart';
+import 'whole_text.dart';
 
 /// One row of a long list, such as a chat: a picture, a name with a time, a
 /// line below them and perhaps a badge. The rows fill the width and have a
@@ -16,8 +17,10 @@ class ListRow extends StatelessWidget {
     super.key,
     required this.leading,
     required this.title,
+    this.wholeTitle = false,
     this.time,
     this.line,
+    this.wholeLine = false,
     this.below = const [],
     this.badge,
     this.trailing,
@@ -27,14 +30,22 @@ class ListRow extends StatelessWidget {
   /// A picture, [leadingSize] wide.
   final Widget leading;
 
-  /// The name.
+  /// The name, or in a few words what the row is about.
   final String title;
+
+  /// Whether [title] goes on in another line where it does not fit, as the
+  /// app's own words should. A name that somebody has given is cut there.
+  final bool wholeTitle;
 
   /// When the latest thing happened, in as few letters as possible.
   final String? time;
 
   /// What the row says about it, on one line, or a few with large text.
   final InlineSpan? line;
+
+  /// Whether [line] goes on in another line where it does not fit, see
+  /// [wholeTitle]. The start is enough of a message, for example.
+  final bool wholeLine;
 
   /// More lines below, which are never cut.
   final List<Widget> below;
@@ -57,12 +68,14 @@ class ListRow extends StatelessWidget {
     final styles = Theme.of(context).textTheme;
     final isLarge = TextSizes.areLarge(context);
     final name = Expanded(
-      child: Text(
-        title,
-        maxLines: isLarge ? 2 : 1,
-        overflow: TextOverflow.ellipsis,
-        style: styles.titleMedium,
-      ),
+      child: wholeTitle
+          ? WholeText(title, style: styles.titleMedium)
+          : Text(
+              title,
+              maxLines: isLarge ? 2 : 1,
+              overflow: TextOverflow.ellipsis,
+              style: styles.titleMedium,
+            ),
     );
     final when = switch (time) {
       null => null,
@@ -81,8 +94,12 @@ class ListRow extends StatelessWidget {
                   ? const SizedBox.shrink()
                   : Text.rich(
                       line!,
-                      maxLines: isLarge ? 3 : 1,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: wholeLine
+                          ? null
+                          : isLarge
+                          ? 3
+                          : 1,
+                      overflow: wholeLine ? null : TextOverflow.ellipsis,
                       style: styles.bodyMedium!.copyWith(color: colors.muted),
                     ),
             ),

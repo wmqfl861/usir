@@ -55,7 +55,7 @@ pub(super) fn noise(width: u32, height: u32) -> Vec<u8> {
 }
 
 /// The media of a phone that is online.
-async fn media_of(app: &App) -> Media {
+pub(super) async fn media_of(app: &App) -> Media {
     let media = app.online.with(|modules| async move { Ok(modules.media) });
     media.await.unwrap()
 }

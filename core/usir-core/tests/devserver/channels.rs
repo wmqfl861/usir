@@ -202,6 +202,13 @@ impl App {
     /// Has everything from before the first message fetched, and gives why
     /// there is no more.
     async fn fetches_all_older(&self, room: &RoomId) -> Start {
+        // On a new phone the community can be there before its channels are,
+        // and then there is nothing yet to go back from.
+        let id = &ConversationId::of_channel(room);
+        eventually("the channel is here", async || {
+            self.archive().conversation(id).await.unwrap().is_some()
+        })
+        .await;
         for _ in 0..10 {
             if let Some(start) = start(&*self.archive(), room).await.unwrap() {
                 return start;
@@ -212,6 +219,15 @@ impl App {
             older.await.unwrap();
         }
         panic!("the channel has no beginning: {:?}", self.stands(room).await);
+    }
+
+    /// Leaves `community`. What the phone has of it stays there.
+    async fn leaves(&self, community: &CommunityRef) {
+        let space = &community.space_id;
+        let left = self
+            .online
+            .with(|modules| async move { modules.communities.engine().await.leave(space).await });
+        left.await.unwrap();
     }
 
     /// Leaves `community`, and deletes it from this phone at once.
@@ -581,15 +597,49 @@ fn a_community_that_the_user_left_goes_off_the_phone() {
 
         // He comes back to a community that is new to his phone. What it shows
         // from before depends on how much his server has.
+        alice.writes(room, text("three")).await;
         bob.join(&community).await;
         eventually("he is in the channel", async || !bob.messages(room).await.is_empty()).await;
         assert_eq!(bob.stands(room).await.1, 0);
-        alice.writes(room, text("three")).await;
+        alice.writes(room, text("four")).await;
         eventually("he gets what comes now", async || {
             let (shown, unread) = bob.stands(room).await;
-            shown.last().is_some_and(|last| last == "three") && unread == 1
+            shown.last().is_some_and(|last| last == "four") && unread == 1
         })
         .await;
+        assert_eq!(bob.fetches_all_older(room).await, Start::Beginning);
+        bob.comes_to(room, &["one", "two", "three", "four"], 1).await;
+    });
+}
+
+/// While nobody of a server is in the community, that server gets nothing of it.
+/// Its sync says so to whoever comes back, and their phone can get the rest.
+#[test]
+fn whoever_comes_back_can_read_what_was_said_meanwhile() {
+    block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
+        let (alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second)
+        );
+        let community = alice.create_community(JoinMode::Open).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        bob.join(&community).await;
+        bob.comes_to(room, &["…"], 0).await;
+        alice.writes(room, text("one")).await;
+        bob.comes_to(room, &["…", "one"], 1).await;
+
+        bob.leaves(&community).await;
+        alice.writes(room, text("two")).await;
+        bob.join(&community).await;
+        bob.comes_to(room, &["…", "one", "…"], 0).await;
+        alice.writes(room, text("three")).await;
+        bob.comes_to(room, &["…", "one", "…", "three"], 1).await;
+        bob.fills_the_last_gap(room).await;
+        bob.comes_to(room, &["one", "two", "three"], 2).await;
     });
 }
 

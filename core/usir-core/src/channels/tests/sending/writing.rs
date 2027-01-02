@@ -37,7 +37,7 @@ impl Phone {
 
     /// The archive gets a message of the user from a backup, in which it had
     /// not gone yet.
-    async fn restores(&self, body: &str) -> MessageId {
+    async fn restores_own(&self, body: &str) -> MessageId {
         self.clock.advance(SECOND);
         let message = MessageRecord {
             conversation: self.conversation(),
@@ -48,7 +48,7 @@ impl Phone {
             content: text(body),
         };
         let id = message.id.clone();
-        self.archive.commit(vec![Mutation::PutMessage(message)]).await.unwrap();
+        self.restores([message]).await;
         id
     }
 
@@ -89,6 +89,58 @@ async fn whoever_writes_has_seen_what_is_there() {
     assert_eq!(alice.stands().await.1, 0);
     let all = ["one", "two", "four", "six", "three", "five"];
     assert_eq!(alice.shows().await, all);
+}
+
+/// Nobody works on the channel any more then, and what is on the phone can be
+/// read all the same.
+#[tokio::test]
+async fn what_waits_can_be_marked_as_seen_without_a_login() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let one = MessageId::of_event(&bob.says("one").await);
+    alice.sync().await;
+    alice.writes("two").await;
+    let first = bob.says("three").await;
+    alice.sync().await;
+    // Many more than are read at once.
+    let conversation = alice.conversation();
+    let mut message = alice.message(&MessageId::of_event(&first)).await;
+    let mut more = Vec::new();
+    for number in 0..250 {
+        message.timestamp = message.timestamp.saturating_add(Duration::from_millis(1));
+        message.id = MessageId::new(format!("$more{number}"));
+        message.event_id = Some(EventId::new(message.id.as_str()));
+        more.push(Mutation::PutMessage(message.clone()));
+    }
+    more.push(Mutation::SetUnread {
+        conversation,
+        count: 251,
+    });
+    alice.archive.commit(more).await.unwrap();
+    assert_eq!((alice.stands().await.1, alice.news().await.len()), (251, 251));
+
+    let marks = async |message: &MessageId| mark_read(&*alice.archive, &alice.me, &alice.room, message).await;
+    for (seen, left) in [
+        (MessageId::new("$more19"), 230),
+        // She scrolls up again.
+        (one, 230),
+        // Her own has no place yet: she has seen what is in front of it.
+        (alice.messages().await.pop().unwrap().id, 0),
+    ] {
+        marks(&seen).await.unwrap();
+        assert_eq!((alice.stands().await.1, alice.news().await.len()), (left as u32, left));
+    }
+    assert_eq!(
+        marks(&MessageId::new("$nowhere")).await.unwrap_err().kind,
+        ErrorKind::NotFound
+    );
+    // What comes with the next login is new.
+    bob.says("four").await;
+    alice.sync().await;
+    assert_eq!(
+        (alice.stands().await.1, alice.news().await),
+        (1, vec!["four".to_owned()])
+    );
 }
 
 #[tokio::test]
@@ -144,9 +196,9 @@ async fn a_message_that_never_left_goes_away_when_it_is_taken_back() {
 async fn what_came_with_a_backup_waits_for_the_user() {
     let community = Community::new(true).await;
     let (alice, bob) = (community.member("alice").await, community.member("bob").await);
-    let one = alice.restores("one").await;
-    let two = alice.restores("two").await;
-    alice.restores("three").await;
+    let one = alice.restores_own("one").await;
+    let two = alice.restores_own("two").await;
+    alice.restores_own("three").await;
     alice.writes("four").await;
     let of_a_backup = ["one (from a backup)", "two (from a backup)", "three (from a backup)"];
     assert_eq!(alice.shows().await, [&of_a_backup[..], &["four (sending)"]].concat());
@@ -173,7 +225,7 @@ async fn what_came_with_a_backup_waits_for_the_user() {
 async fn what_was_taken_back_before_the_backup_does_not_go() {
     let community = Community::new(true).await;
     let (alice, bob) = (community.member("alice").await, community.member("bob").await);
-    let one = alice.restores("one").await;
+    let one = alice.restores_own("one").await;
     let mut message = alice.message(&one).await;
     message.recall(RecalledBy::Sender);
     let changes = vec![Mutation::PutMessage(message)];

@@ -23,6 +23,9 @@ abstract class ReportsApi implements RustOpaqueInterface {
   ///
   /// `None` when the account's server is too old to tell. Its operator can
   /// be asked, with the number of the report.
+  ///
+  /// The first page counts as seen: the notice that the operator has decided
+  /// about something goes (`NoticeKind::ReportDecided`).
   Future<HandedInPage?> handedIn({String? cursor});
 
   /// Who would get a report of `target`, the operator of the account's own

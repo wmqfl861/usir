@@ -110,22 +110,25 @@ class _NicknamePageState extends State<NicknamePage> {
           ),
         ],
         children: [
-          TextField(
-            key: const Key('nickname.field'),
-            controller: _name,
-            autofocus: true,
-            enabled: !_save.running,
-            textInputAction: TextInputAction.done,
-            decoration: InputDecoration(
-              labelText: texts.communitiesNicknameField,
-              errorText: tooLongText(
-                context,
-                _name.text,
-                NicknamePage.maxLength,
+          LabeledField(
+            label: texts.communitiesNicknameField,
+            field: (label) => TextField(
+              key: const Key('nickname.field'),
+              controller: _name,
+              autofocus: true,
+              enabled: !_save.running,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                label: label,
+                errorText: tooLongText(
+                  context,
+                  _name.text,
+                  NicknamePage.maxLength,
+                ),
               ),
+              onChanged: (_) => _save.clear(),
+              onSubmitted: (_) => _onSave(),
             ),
-            onChanged: (_) => _save.clear(),
-            onSubmitted: (_) => _onSave(),
           ),
           if (_save.error case final error?)
             ErrorNotice(error: error, text: memberErrorText(context, error)),

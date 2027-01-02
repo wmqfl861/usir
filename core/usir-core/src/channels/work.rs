@@ -75,12 +75,13 @@ pub(super) struct Entry<'a> {
     pub(super) is_gap: bool,
 }
 
-/// What comes after what gets places.
-pub(super) enum Next {
-    /// Nothing yet.
-    Nothing,
-    /// A message, or something else that has its place.
-    At(Timestamp),
+/// Where some get places that follow each other.
+#[derive(Clone, Copy)]
+pub(super) enum Where<'a> {
+    /// After everything else, of which the last is there.
+    Last(Option<Timestamp>),
+    /// Before what is at that place, and after what is ahead of this message.
+    Before(Timestamp, &'a MessageId),
 }
 
 impl<'a> Work<'a> {
@@ -156,45 +157,63 @@ impl<'a> Work<'a> {
         self.mutations.push(mutation);
     }
 
-    /// Where `entries` go, which follow each other, the oldest first. `last`
-    /// is the last one that is before all of them, and `next` what comes
-    /// after them.
-    pub(super) async fn lay_out(
-        &self,
-        entries: &[Entry<'_>],
-        last: Option<Timestamp>,
-        next: Next,
-    ) -> Result<Vec<Timestamp>> {
+    /// Where `entries` go, which follow each other, the oldest first.
+    pub(super) async fn lay_out<'e>(&mut self, entries: &'e [Entry<'_>], at: Where<'e>) -> Result<Vec<Timestamp>> {
         let now = self.inner.clock.now().as_millis();
         let mut laid_out = vec![0; entries.len()];
-        let (mut end, mut last, mut next) = (entries.len(), last.map(Timestamp::as_millis), next);
+        let (mut end, mut at) = (entries.len(), at);
         loop {
             // Those that the archive has stay where they are, and what comes
-            // before one of them goes right in front of it.
-            let known = entries[..end].iter().rposition(|entry| entry.known.is_some());
+            // before one of them goes right in front of it. But one that came
+            // late stands behind others that come after it here.
+            let is_in_order = |message: &MessageRecord| match at {
+                Where::Before(next, _) => message.timestamp <= next,
+                Where::Last(_) => true,
+            };
+            let known = entries[..end]
+                .iter()
+                .rposition(|entry| entry.known.is_some_and(is_in_order));
             let begin = known.map_or(0, |known| known + 1);
             let times: Vec<i64> = entries[begin..end].iter().map(|e| e.time.as_millis()).collect();
-            let found = match next {
-                Next::At(next) => places::before(next.as_millis(), last, &times),
-                Next::Nothing if entries[begin..end].first().is_some_and(|first| first.is_gap) => {
+            let found = match at {
+                Where::Before(..) if times.is_empty() => times,
+                Where::Before(next, message) => self.make_room(next, message, times).await?,
+                Where::Last(last) if entries[begin..end].first().is_some_and(|first| first.is_gap) => {
                     let first = times.get(1).copied().unwrap_or(now);
-                    let gap = places::gap_after(last, first, now);
+                    let gap = places::gap_after(last.map(Timestamp::as_millis), first, now);
                     let others = places::after(Some(gap), times[1..].iter().copied(), now);
                     [vec![gap], others].concat()
                 }
-                Next::Nothing => places::after(last, times, now),
+                Where::Last(last) => places::after(last.map(Timestamp::as_millis), times, now),
             };
             laid_out[begin..end].copy_from_slice(&found);
-            let Some((at, message)) = known.and_then(|at| Some((at, entries[at].known?))) else {
+            let Some((before, message)) = known.and_then(|at| Some((at, entries[at].known?))) else {
                 return Ok(laid_out.into_iter().map(Timestamp::from_millis).collect());
             };
-            laid_out[at] = message.timestamp.as_millis();
-            end = at;
-            next = Next::At(message.timestamp);
-            if entries[..end].last().is_some_and(|entry| entry.known.is_none()) {
-                last = self.ahead_of(&message.id).await?.map(|m| m.timestamp.as_millis());
-            }
+            laid_out[before] = message.timestamp.as_millis();
+            end = before;
+            at = Where::Before(message.timestamp, &message.id);
         }
+    }
+
+    /// Where some from `times` go, right before `next` and after what is ahead
+    /// of `message`. If there are gaps, what is missing there is still before
+    /// them: the gaps go in front of them.
+    async fn make_room(&mut self, next: Timestamp, message: &MessageId, times: Vec<i64>) -> Result<Vec<i64>> {
+        let (mut gaps, mut last) = (Vec::new(), self.ahead_of(message).await?);
+        while let Some(gap) = last.take_if(|last| last.marks().gap.is_some()) {
+            last = self.ahead_of(&gap.id).await?;
+            gaps.insert(0, gap);
+        }
+        let last = last.map(|last| last.timestamp.as_millis());
+        let all = gaps.iter().map(|gap| gap.timestamp.as_millis()).chain(times);
+        let mut found = places::before(next.as_millis(), last, &all.collect::<Vec<_>>());
+        let places = found.split_off(gaps.len());
+        for (mut gap, place) in gaps.into_iter().zip(found) {
+            gap.timestamp = Timestamp::from_millis(place);
+            self.mutations.push(Mutation::PutMessage(gap));
+        }
+        Ok(places)
     }
 
     /// Finds out since when this phone is in the channel.
@@ -243,6 +262,14 @@ impl<'a> Work<'a> {
         let was_invited = before.is_some_and(|before| before["membership"] == "invite");
         let is_without_keys = is_encrypted && !was_invited && join.content.get(CAUSE).is_none();
         Ok(is_without_keys.then_some(SinceJoinedReason::WithoutHistoryKeys))
+    }
+
+    /// The ID of what stands for `gap` in the archive. Another login can get the
+    /// same one, for what is missing somewhere else. Among IDs it is ahead of
+    /// those of messages: when there is no room left before one of them, the gap
+    /// is at the same place, and still in front of it.
+    pub(super) fn id_of(&self, gap: &TimelineGap) -> MessageId {
+        MessageId::new(format!("!gap/{}/{gap}", self.inner.device))
     }
 
     /// Notes that some are missing, and what stands for them, in the place of

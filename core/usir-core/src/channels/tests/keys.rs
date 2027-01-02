@@ -336,3 +336,40 @@ async fn messages_from_before_the_channel_was_encrypted_are_fine() {
     let shown = stand(&["open", "Encrypted", "KeyMissing"], 0, Some(Start::Beginning));
     assert_eq!(tablet.stands().await, shown);
 }
+
+/// The gap ends right where the encryption begins.
+#[tokio::test]
+async fn what_was_missing_before_the_encryption_is_fine() {
+    let mut community = Community::new(false).await;
+    let (alice, mut bob) = (community.member("alice").await, community.member("bob").await);
+    bob.says("one").await;
+    alice.sync().await;
+    bob.says("two").await;
+    let encryption = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
+    let encryption = StateEvent::new("m.room.encryption", encryption);
+    community.clock.advance(SECOND);
+    community.service.send_state(&community.room, encryption).await.unwrap();
+    let space = community.space.clone();
+    community.rule = KeyRule::Community { space };
+    bob.rule = community.rule.clone();
+    bob.sync().await;
+    let mut closed = Vec::new();
+    for body in 1..=9 {
+        closed.push(body.to_string());
+        bob.says(&body.to_string()).await;
+    }
+    alice.sync().await;
+    let encrypted = [vec!["Encrypted".to_owned()], closed].concat();
+    let (shown, ..) = alice.stands().await;
+    assert_eq!(shown, [&["…", "one", "…"].map(str::to_owned)[..], &encrypted].concat());
+    alice
+        .channels
+        .fill_gap(&community.room, &alice.gap_after("one").await)
+        .await
+        .unwrap();
+    let (shown, ..) = alice.stands().await;
+    assert_eq!(
+        shown,
+        [&["…", "one", "two"].map(str::to_owned)[..], &encrypted].concat()
+    );
+}

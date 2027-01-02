@@ -9,7 +9,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-usir-types.workspace = true
+usir-types = { workspace = true, features = ["tls"] }
 # The account's archive and device (account/, devices.rs).
 usir-matrix.workspace = true
 usir-store.workspace = true
@@ -28,7 +28,9 @@ futures.workspace = true
 getrandom.workspace = true
 # The time of a server's answers (server/http.rs).
 httpdate.workspace = true
-reqwest.workspace = true
+# With HTTP/2, over which a server says whether it is still there
+# (server/http.rs).
+reqwest = { workspace = true, features = ["http2"] }
 # How much space there is for a backup file (backup_files.rs).
 rustix.workspace = true
 rustls.workspace = true
@@ -40,7 +42,7 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 zeroize.workspace = true
 
 [dev-dependencies]
-usir-testkit = { workspace = true, features = ["devlogin"] }
+usir-testkit = { workspace = true, features = ["devlogin", "tls"] }
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 # The pictures that phones send each other (tests/devserver/files.rs).
 png.workspace = true

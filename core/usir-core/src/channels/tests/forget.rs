@@ -86,6 +86,7 @@ async fn nothing_of_its_channels_stays() {
     let here = Here {
         device: DeviceId::new("ALICE"),
         since: now,
+        latest: Vec::new(),
     };
     let waits = Waiting {
         room: elsewhere.clone(),
