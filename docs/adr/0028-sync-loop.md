@@ -2,7 +2,7 @@
 
 - 状态：提议
 - 日期：2026-12-23
-- 修改：2026-12-24，加上一次同步带多少（第 15 到 17 条）；2026-12-30，手机满了的时候 SDK 那一半怎样做（第 8 条）；2027-01-02，手机快满时先不同步，告诉用户（第 8、10、11 条），SDK 的数据库坏了时换一份新的（第 8 条），苹果手机上回到 App 时刚问过的不再问（第 14 条），换了网络时 App 先断开旧的连接（“影响”里 WP9 的一条），只来了一半的回答什么时候不再等（第 3、5、13 条）
+- 修改：2026-12-24，加上一次同步带多少（第 15 到 17 条）；2026-12-30，手机满了的时候 SDK 那一半怎样做（第 8 条）；2027-01-02，手机快满时先不同步，告诉用户（第 8、10、11 条），SDK 的数据库坏了时换一份新的（第 8 条），SDK 记下同步到了哪里以后不再因为存不进去而失败（第 8 条），苹果手机上回到 App 时刚问过的不再问（第 14 条），换了网络时 App 先断开旧的连接（“影响”里 WP9 的一条），只来了一半的回答什么时候不再等（第 3、5、13 条）
 - 提出方：wp3
 - 影响的工作包：wp4、wp5、wp6、wp7、wp9
 
@@ -38,6 +38,7 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
    - SDK 那一半（拆开发给这台设备的消息，存下里面的房间密钥）也不能只存一部分：要么整个存好，要么这次同步算失败，隔一会儿向服务器再要一次同样的（`core/usir-matrix/src/taking_in.rs`）。交给 SDK 自己做，手机满了的时候来的房间密钥就丢了，以后用它们加密的消息都打不开。不是因为满了、被占用而存不进、读不出的，也试 4 次，然后照 SDK 自己的做法跳过那一条。
    - **手机剩下的空间不到 32 MB，就先不向服务器要**（`core/usir-matrix/src/taking_in.rs` 的 `Space`）。一次同步要写几个数据库，写到一半满了，可能有的存好了，有的没有。腾出空间以后自己接着同步。
    - 有的同步要得更多，比如社群很多的账号在新手机上的第一次：全部下载完才发现存不下。**在存满的那次以后，要比那时剩下的再多出 32 MB，才再向服务器要**；过了 10 分钟也再要一次，因为可能是别的 App 占满又还了回来。不然每隔几秒就把同样的再下载一遍，费用户的流量。
+   - **SDK 记下同步到了哪里以后，这次同步就不再因为存不进去而失败。** 它不会再问同样的，失败了，那一次带来的要等下次打开 App 才有。SDK 自己另外留的一份消息（它的事件缓存）偏偏在这以后才写，写不进就把整个回答丢掉；App 用不着这一份，关掉了，以前的版本留下的在打开时删掉。剩下的只有 SDK 照成员给房间起的名字，没有人用，存不进去就算了（`taking_in.rs` 的 `store_rooms`）。
    - SDK 的数据库坏了一部分的，再试多少次也一样。服务器能再给一遍的那几个，App 自己删掉，从头同步；加密库坏了的，请用户重新登录（[ADR 0026](0026-account-on-the-phone.md) 第 13 条）。
 
 ### 断线
@@ -110,7 +111,7 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
   - 内存里的会话已经往前走了一步，没有存成也不退回来。
 
   所以同步里数据库出过一次错，后面的就都不做了；新开的会话和别的一起在最后存，SQLite 的一个事务里；失败以后马上让 SDK 忘掉内存里的会话，从数据库重新读（平时不这样做，那时可能有一条正在加密的，它改过的会话还没有存）。只管拆消息的那一段：同步前后，SDK 在同一个任务里还会问别人的密钥、和别的设备新开会话，这些照旧马上存。
-- **为什么留 32 MB。** 一次同步最后写进四个数据库：SDK 的三个和存档。每个的日志（WAL）平时长到 4 MB 左右才搬进数据库，四个一起 16 MB；回答很长时，数据库自己也要长一些。App 自己存图片和文件、导出备份时都给手机留 64 MB，所以不会是它们把同步挤停。清理图片和文件也要写存档，同步早一点停下，才有地方写。
+- **为什么留 32 MB。** 一次同步最后写进三个数据库：SDK 的两个和存档。每个的日志（WAL）平时长到 4 MB 左右才搬进数据库，三个一起 12 MB；回答很长时，数据库自己也要长一些。App 自己存图片和文件、导出备份时都给手机留 64 MB，所以不会是它们把同步挤停。清理图片和文件也要写存档，同步早一点停下，才有地方写。
 - **为什么不凭设备名单说“有新手机”。** 名单里可能有这台手机早先留下的登录，只有服务器知道是不是在接管。名单变了，只说明该问一次了。
 - **为什么退回去再问一次，不把每次同步带来的先在手机上写一份。** 写一份，就要给每一种东西定一个存的格式，第一次同步的十几万条成员变动也要写两遍。这些服务器都有，再问一次就行。
 - **为什么自己记一个位置，不让 SDK 晚一点记。** SDK 处理完回答马上就记，中间没有地方插进来；它也没有办法从外面改内存里的那个。打开数据库、还没有读它的时候可以换掉，用的是 SDK 公开的接口。
@@ -136,7 +137,7 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
 - 假服务器上（`core/usir-core/src/online/tests.rs`，用手拨的钟）：登录、退出、再登录；切到后台和没有网络时什么也不问，回来以后一条不少；连不上时每次隔多久，换了网络马上再试；等着的连接一再被切断时不会不停地重连；新手机来了、放弃了、过期了、完成了，旧手机都看得到；在哪一步关掉 App 都收得了尾。
 - 真的开发服务器上（`core/usir-core/tests/devserver/online.rs`）：不问也听得到新的，切到后台再回来一条不少，旧手机看得到新手机来和去；到服务器的路切断，接上以后自己连回来。
 - 没有存好的会再来：私聊读不出来的几分钟里来的请求，读得出来以后补上；谁都没有存好就关掉 App，再打开时都在（`core/usir-core/src/online/tests/modules.rs` 的 `chats_that_cannot_be_read_keep_nobody_from_working`、`what_nobody_has_stored_comes_again`）。
-- 手机没有空间时什么也不问，有了空间自己接着来，界面看得到：`core/usir-matrix/tests/requests.rs` 的 `a_phone_without_space_for_a_sync_asks_for_nothing` 和 `a_sync_that_ran_out_of_space_waits_for_more`（存满过一次，不再反复下载同样的），`core/usir-core/src/online/tests.rs` 的 `a_full_phone_asks_for_nothing_until_it_has_space`。
+- 手机没有空间时什么也不问，有了空间自己接着来，界面看得到：`core/usir-matrix/tests/requests.rs` 的 `a_phone_without_space_for_a_sync_asks_for_nothing` 和 `a_sync_that_ran_out_of_space_waits_for_more`（存满过一次，不再反复下载同样的），`what_a_sync_brings_is_there_once_its_rooms_are_stored`（刚记下同步到哪里就满了）、`no_copy_of_the_messages_stays`（以前的版本留的那一份删掉了），`core/usir-core/src/online/tests.rs` 的 `a_full_phone_asks_for_nothing_until_it_has_space`。
 - 手机满了、数据库读不出来时，发给这台设备的消息都会再来，一条一次；一直读不出来的只少那一条：`core/usir-matrix/tests/verifying/storing.rs`。升级 SDK 时，它说的三处变了没有，也看这里的测试。
 - 回答只来了一半、剩下的不来：关掉 App、一切停下、换网络都不等它，离开一下再回来的接着等（`core/usir-core/src/online/tests/breaking_off.rs`）；SDK 存完以后还在问别的，也关得掉，下一次打开一条不少。真的客户端：`core/usir-matrix/tests/requests.rs` 的 `a_sync_can_be_given_up_until_its_answer_comes`，`core/usir-matrix/tests/verifying/storing.rs` 的 `a_sync_can_be_broken_off_at_any_moment` 和 `what_has_come_is_there_although_the_sync_did_not_end`。
 - `sync_once`、`interrupt_sync`、`taken` 的约定有一致性测试（`core/usir-testkit/src/matrix/conformance/syncs.rs`），假的和真的都跑。死掉的连接会不会被发现、换掉，在 `core/usir-matrix/src/http.rs` 里测。

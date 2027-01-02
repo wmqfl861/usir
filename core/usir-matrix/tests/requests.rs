@@ -948,6 +948,53 @@ fn a_phone_without_space_for_a_sync_asks_for_nothing() {
     });
 }
 
+/// When the phone runs out of space only after the SDK has noted how far it
+/// has come, the SDK does not ask for the same again.
+#[test]
+fn what_a_sync_brings_is_there_once_its_rooms_are_stored() {
+    usir_testkit::block_on(async {
+        const NEWS: &str = r#"{"next_batch":"s1","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+            {"type":"m.room.message","event_id":"$news","sender":"@bob:example.org","origin_server_ts":1,
+             "content":{"msgtype":"m.text","body":"news"}}
+        ],"limited":false,"prev_batch":"p1"}}}}}"#;
+        let server = TestServer::answering(200, NEWS, "/sync?");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let phone = client(&server, &dir).await;
+        let store = rusqlite::Connection::open(dir.path().join("matrix-sdk-state.sqlite3"));
+        let store = store.expect("open the store");
+        // The room is stored with how far the sync has come, and once more
+        // with the name that the SDK gives it.
+        let fill = "CREATE TABLE numbers (number INTEGER PRIMARY KEY AUTOINCREMENT);
+            INSERT INTO numbers VALUES (9223372036854775807);
+            CREATE TABLE rooms (id);
+            CREATE TRIGGER first AFTER INSERT ON room_info BEGIN INSERT INTO rooms VALUES (NEW.room_id); END;
+            CREATE TRIGGER full BEFORE INSERT ON room_info WHEN EXISTS (SELECT * FROM rooms)
+            BEGIN INSERT INTO numbers VALUES (NULL); END";
+        store.execute_batch(fill).expect("fill it");
+        let items = phone.sync_once(Duration::ZERO).await.expect("the room is stored");
+        let news = |item: &SyncItem| matches!(item, SyncItem::Timeline(event) if event.event_id.as_str() == "$news");
+        assert!(items.iter().any(news), "{items:?}");
+        let rooms = store.query_row("SELECT count(*) FROM rooms", [], |row| row.get::<_, u32>(0));
+        assert_eq!(rooms, Ok(1), "it has another store for them");
+    });
+}
+
+/// Earlier versions of the app had the SDK keep a copy of the messages.
+#[test]
+fn no_copy_of_the_messages_stays() {
+    usir_testkit::block_on(async {
+        let server = TestServer::answering(200, r#"{"next_batch":"s1"}"#, "/sync?");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let copy = ["", "-wal", "-shm"].map(|end| dir.path().join(format!("matrix-sdk-event-cache.sqlite3{end}")));
+        for file in &copy {
+            fs::write(file, "a copy").expect("write");
+        }
+        let phone = client(&server, &dir).await;
+        phone.sync_once(Duration::ZERO).await.expect("sync");
+        assert!(copy.iter().all(|file| !file.exists()));
+    });
+}
+
 /// Some syncs need more than a phone must have for one, such as the first one
 /// of an account in many communities. They end when everything was fetched.
 #[test]
@@ -1085,7 +1132,7 @@ fn a_device_goes_on_without_its_damaged_stores() {
         }
         drop(phone);
         goes_on().await;
-        for store in ["state", "event-cache", "media"] {
+        for store in ["state", "media"] {
             damage(&dir, &format!("matrix-sdk-{store}.sqlite3"), None);
             let refused = starts().await.err().expect("it cannot be read");
             assert_eq!(refused.code, codes::STORES_DAMAGED, "{store}: {refused}");
@@ -1103,11 +1150,11 @@ fn a_device_goes_on_without_its_damaged_stores() {
         for table in [Some("session"), None] {
             damage(&dir, "matrix-sdk-crypto.sqlite3", table);
             assert_eq!(mend(dir.path()).unwrap_err().code, codes::STORES_DAMAGED);
-            assert_eq!(stores(), 4);
+            assert_eq!(stores(), 3);
         }
         fs::remove_file(dir.path().join("matrix-sdk-crypto.sqlite3")).expect("remove it");
         assert!(mend(dir.path()).is_err());
-        assert_eq!(stores(), 3);
+        assert_eq!(stores(), 2);
     });
 }
 
