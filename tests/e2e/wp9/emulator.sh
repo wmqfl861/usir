@@ -139,11 +139,11 @@ if buttons:
   touch "${place[@]}"
 }
 
-# tap_field, enter <text>: the first text field on the screen gets the keyboard, and a text
-# without spaces.
+# tap_field [<number>], enter <text>: this text field on the screen, the first one without a
+# number, gets the keyboard, and then a text without spaces.
 tap_field() {
   local place
-  read -ra place <<<"$(screen | grep -oE 'class="android.widget.EditText"[^>]*' | head -n 1 |
+  read -ra place <<<"$(screen | grep -oE 'class="android.widget.EditText"[^>]*' | sed -n "${1:-1}p" |
     sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')"
   [ "${#place[@]}" = 4 ] || fail 'no text field on the screen'
   touch $(((place[0] + place[2]) / 2)) $(((place[1] + place[3]) / 2))

@@ -19,6 +19,7 @@ The program ends when the input does, or when something does not work.
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
 import tempfile
 from collections.abc import Callable
@@ -96,6 +97,8 @@ def main() -> None:
     parser.add_argument("--phone", type=Path, required=True, help="the program of a phone")
     parser.add_argument("--library", type=Path, required=True, help="the core library")
     arguments = parser.parse_args()
+    # Whoever ends this program ends the phone with it.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
     with tempfile.TemporaryDirectory(prefix="friend-") as home:
         phone = Phone(arguments.phone, arguments.library, Path(home), "friend", "hs2.usir.test")
         friend = Friend(phone)

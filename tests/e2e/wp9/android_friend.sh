@@ -43,7 +43,10 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 work="$(mktemp -d)"
 cleanup() {
-  [ -z "${friend_runs_PID:-}" ] || kill "$friend_runs_PID" 2>/dev/null || true
+  if [ -n "${friend_runs_PID:-}" ]; then
+    kill "$friend_runs_PID" 2>/dev/null || true
+    wait "$friend_runs_PID" 2>/dev/null || true
+  fi
   wake_up || true
   lead_here_no_more || true
   trust_no_more || true
