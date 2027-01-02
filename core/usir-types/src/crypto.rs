@@ -511,6 +511,11 @@ pub struct RoomKeysImported {
 /// As in [`crate::MatrixGateway`], methods added after the first ones have
 /// a default that fails with `Unsupported`; the real client and
 /// `FakeMatrixClient` implement every method.
+///
+/// [`Self::held_master_key`], [`Self::last_held_master_key`],
+/// [`Self::export_private_keys`] and [`Self::export_room_keys`] need nothing
+/// but what the device has stored. They work also once its login is over, so
+/// that the next one on the same phone can take the keys of the account over.
 #[async_trait]
 pub trait CryptoGateway: Send + Sync {
     /// Sets up cross-signing for the logged-in account and signs this device.

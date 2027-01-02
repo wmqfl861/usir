@@ -440,7 +440,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
   String accountRepairLogInText(String kind) {
     String _temp0 = intl.Intl.selectLogic(kind, {
       'key': 'The key is still on this phone, so one tap is enough.',
-      'other': 'To go on with encrypted messages after that, you need your recovery key, your recovery password or a backup file.',
+      'other': 'This phone goes on with the keys it has. If you log in on another phone in between, you need your recovery key, your recovery password or a backup file to get them back.',
     });
     return '$_temp0';
   }
@@ -450,7 +450,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountRepairNoRecoveryText =>
-      'This account has none yet. If you have to log in again without one, you can only set up encryption anew, and everyone you chat with sees a warning.';
+      'This account has none yet. If the keys on this phone are damaged as well, you can only set up encryption anew without one, and everyone you chat with sees a warning.';
 
   @override
   String get accountRepairGo => 'Start';
