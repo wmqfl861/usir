@@ -142,8 +142,8 @@ if buttons:
   touch "${place[@]}"
 }
 
-# tap_field [<number>], enter <text>: this text field on the screen, the first one without a
-# number, gets the keyboard, and then a text without spaces.
+# tap_field [<number>]: this text field on the screen, the first one without a number, gets the
+# keyboard.
 tap_field() {
   local place
   read -ra place <<<"$(screen | grep -oE 'class="android.widget.EditText"[^>]*' | sed -n "${1:-1}p" |
@@ -152,7 +152,22 @@ tap_field() {
   touch $(((place[0] + place[2]) / 2)) $(((place[1] + place[3]) / 2))
   sleep 1
 }
-enter() { shell "input text '$1'"; }
+# enter <text> [<regular expression>]: types a text without spaces into the field that has the
+# keyboard. Once in a while the keyboard of an emulator crashes and a letter is lost, so this
+# looks at the field, and types the text anew if it is not all there. A field that goes away as
+# soon as it is full leaves something else on the screen: that is the second argument.
+enter() {
+  for _ in 1 2 3; do
+    shell "input text '$1'"
+    ! until_true 15 has_entered "$@" || return 0
+    shell "input keyevent MOVE_END$(printf ' DEL%.0s' {1..60})"
+  done
+  fail 'a text field does not have what was typed'
+}
+has_entered() {
+  grep -q "text=\"$1\"[^>]* class=\"android.widget.EditText\"" <<<"$(screen)" ||
+    { [ $# = 2 ] && shows "$2"; }
+}
 
 # stay_awake, stay_awake_no_more: when the phone sleeps, the processor of an emulator with
 # Android 7 stops as well. Then no message wakes it up, and this computer does not get through

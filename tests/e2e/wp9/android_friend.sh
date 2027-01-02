@@ -102,7 +102,7 @@ until_true 30 has_code || fail 'no mail with a code'
 # The page says how long it takes until the next code, every second anew, and while
 # something changes the system does not describe it.
 sleep 5
-enter "$code"
+enter "$code" 'Allow|Your new account is ready'
 [ "$api" -lt 33 ] || tap Allow
 await 'Your new account is ready'
 tap Next
