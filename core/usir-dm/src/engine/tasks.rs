@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use usir_types::archive::codes::STORAGE_FULL;
 use usir_types::matrix::TimelineGap;
 use usir_types::{ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError};
 
@@ -22,6 +23,9 @@ const FIRST_WAIT: Duration = Duration::from_secs(5);
 const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
 /// The same for a [`Task::Fetch`]: what it waits for may never come.
 const LONGEST_FETCH_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
+/// The same when there was no space on the phone. Then nothing leaves it, and
+/// whoever has made space waits for what does.
+const LONGEST_WAIT_FOR_SPACE: Duration = Duration::from_secs(60);
 /// How often a task is tried when it fails for a reason that waiting does
 /// not seem to mend.
 const MAX_REFUSALS: u32 = 5;
@@ -165,7 +169,8 @@ pub(super) enum Failed {
 pub(super) enum Trouble<'a> {
     /// The last try got no answer.
     NoAnswer,
-    /// It was given up for this, and is tried once more much later.
+    /// It was given up for this, and is tried once more much later. Or the
+    /// phone is full, and it is tried until there is space.
     GivenUp(&'a UsirError),
 }
 
@@ -213,6 +218,11 @@ impl Entry {
     fn had_no_answer(&self) -> bool {
         let kind = self.error.as_ref().map(|error| error.kind);
         matches!(kind, Some(ErrorKind::Network | ErrorKind::Unavailable))
+    }
+
+    /// Whether the last run failed because the phone was full.
+    fn had_no_space(&self) -> bool {
+        self.error.as_ref().is_some_and(|error| error.code == STORAGE_FULL)
     }
 }
 
@@ -288,7 +298,7 @@ impl Tasks {
     pub fn trouble(&self, task: &Task) -> Option<Trouble<'_>> {
         let entry = self.entries.get(task)?;
         let error = entry.error.as_ref()?;
-        if entry.given_up {
+        if entry.given_up || entry.had_no_space() {
             return Some(Trouble::GivenUp(error));
         }
         entry.had_no_answer().then_some(Trouble::NoAnswer)
@@ -389,7 +399,9 @@ impl Tasks {
             true => MAX_REFUSED_UPLOADS,
             false => MAX_REFUSALS,
         };
-        if !error.is_retryable() && entry.failures >= refusals {
+        // Space on the phone is there again once the user has made some.
+        let passes = error.is_retryable() || error.code == STORAGE_FULL;
+        if !passes && entry.failures >= refusals {
             self.entries.remove(&run.task);
             return Failed::GivenUp;
         }
@@ -397,10 +409,10 @@ impl Tasks {
         if let Some(wait) = error.retry_after_ms {
             entry.not_before = now.saturating_add(Duration::from_millis(wait));
         }
-        let longest = if matches!(run.task, Task::Fetch(..)) {
-            LONGEST_FETCH_WAIT
-        } else {
-            LONGEST_WAIT
+        let longest = match run.task {
+            _ if entry.had_no_space() => LONGEST_WAIT_FOR_SPACE,
+            Task::Fetch(..) => LONGEST_FETCH_WAIT,
+            _ => LONGEST_WAIT,
         };
         let due = now.saturating_add(wait_after(entry.failures).min(longest));
         entry.due = entry.again.map_or(due, |again| again.min(due)).max(entry.not_before);
@@ -549,6 +561,25 @@ mod tests {
         assert_eq!(tasks.next_due(), Some(at(9_000)));
         let run = start(&mut tasks, at(9_000));
         assert_eq!(tasks.failed(&run, &refused, at(9_000)), Failed::GivenUp);
+    }
+
+    /// The user makes space, sooner or later.
+    #[test]
+    fn a_full_phone_is_no_refusal() {
+        let full = UsirError::new(ErrorKind::Conflict, STORAGE_FULL, "no space on the phone");
+        let (chat, file) = (ConversationId::new("chat"), MessageId::new("file"));
+        for task in [leave(0), Task::Upload(chat, file)] {
+            let mut tasks = Tasks::default();
+            tasks.schedule(task, at(0));
+            for _ in 0..20 {
+                let now = tasks.next_due().unwrap();
+                let run = start(&mut tasks, now);
+                assert_eq!(tasks.failed(&run, &full, now), Failed::Again);
+                assert_eq!(tasks.trouble(&run.task), Some(Trouble::GivenUp(&full)));
+                let wait = tasks.next_due().unwrap().saturating_duration_since(now);
+                assert!(wait <= LONGEST_WAIT_FOR_SPACE);
+            }
+        }
     }
 
     #[test]
