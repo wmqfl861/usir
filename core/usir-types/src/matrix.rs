@@ -1299,6 +1299,12 @@ pub trait MatrixGateway: Send + Sync {
     /// What it brings counts as not here yet until somebody has stored it,
     /// see [`Self::taken`].
     ///
+    /// A phone with too little space left for what may come asks the server
+    /// nothing, and this fails with
+    /// [`STORAGE_FULL`](crate::archive::codes::STORAGE_FULL). Once a sync has
+    /// failed with that for want of more, the phone has to have so much more
+    /// than then, or some minutes have to pass.
+    ///
     /// Whoever starts a sync waits for its end: when its future is dropped
     /// while it is at the server's answer, what that has is missing until the
     /// app starts again. To have one end early there is

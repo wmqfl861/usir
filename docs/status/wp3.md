@@ -79,7 +79,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
 
 - 接口（C2，`core/usir-types/src/matrix.rs`）：`position`、`taken`、`repeat`。用的人都存好了，才告诉设备“到这里都收下了”；App 重开以后，没有收下的再来一次。
 - 真实的客户端（`core/usir-matrix/src/syncs.rs`）自己记着收到哪里，打开数据库时把 SDK 记的位置退回到这里。发给这台设备的消息和这个位置写在一起，直到收下，最多 1 MiB。
-- 手机满了的时候，SDK 拆开的消息和里面的房间密钥也不丢（`core/usir-matrix/src/taking_in.rs`，由 WP7 写）：要么整个存好，要么这次同步算失败，隔一会儿再要一次同样的。
+- 手机满了的时候，SDK 拆开的消息和里面的房间密钥也不丢（`core/usir-matrix/src/taking_in.rs`，由 WP7 写）：要么整个存好，要么这次同步算失败，隔一会儿再要一次同样的。剩下不到 32 MB 时不向服务器要，连接的状态是 `StorageFull`，有了空间自己接着同步。
 - 同步循环（`core/usir-core/src/online/unstored.rs`）等身份、私聊、社群都存好。手机满了就等到写得进去；一直写不进的一项试 4 次就跳过；换上来的一套模块补上前一套没有存好的；私聊读不出来时隔 1 分钟到 1 小时再读。
 - 测试：`core/usir-testkit/src/matrix/conformance/syncs.rs` 里新的 4 个（假的和真的都跑）；`core/usir-core/src/online/tests/modules.rs` 的 `what_nobody_has_stored_comes_again`、`chats_that_cannot_be_read_keep_nobody_from_working`；`syncs.rs` 和 `unstored.rs` 的单元测试。私聊和社群的引擎测试里，手机重开以后都会收到没有存好的。
 

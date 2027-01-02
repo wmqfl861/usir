@@ -426,8 +426,8 @@ class FakeDeviceMessageHandler:
 
 
 class FakeFederationSender:
-    """Synapse's ``FederationSender.wake_destination``, and the transactions that
-    ``community.reminders`` sends."""
+    """Synapse's ``FederationSender.wake_destination``, and what ``community.reminders`` and
+    ``community.introductions`` send."""
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
@@ -435,12 +435,17 @@ class FakeFederationSender:
         self.woken: list[tuple[str, int]] = []
         #: The events of every transaction, in order, with the server it went to.
         self.transactions: list[tuple[str, list[FakeEvent]]] = []
+        #: What was sent to one server again, in order, with that server.
+        self.sent_again: list[tuple[str, FakeEvent]] = []
         #: Raised by the next transaction, if set.
         self.failure: Exception | None = None
         self._transaction_manager = SimpleNamespace(send_new_transaction=self._send)
 
     def wake_destination(self, destination: str) -> None:
         self.woken.append((destination, self._server._stored))
+
+    async def _send_pdu(self, event: FakeEvent, destinations: list[str]) -> None:
+        self.sent_again += [(destination, event) for destination in destinations]
 
     async def _send(self, destination: str, events: list[FakeEvent], edus: list[Any]) -> None:
         assert not edus

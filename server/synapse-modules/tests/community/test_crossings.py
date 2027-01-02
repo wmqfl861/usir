@@ -248,8 +248,8 @@ def test_a_join_is_under_way_until_it_is_here_or_has_taken_too_long() -> None:
     server.now.advance(1000)
     resolve(server.ask_to_join(BOB, CHANNEL))
     assert joins.wait_ms(CHANNEL, ANN) == crossings.JOIN_MS - 1000
-    joins.end(CHANNEL, ANN)
-    joins.end(CHANNEL, ANN)  # a join that nobody asked for
+    assert joins.end(CHANNEL, ANN)
+    assert not joins.end(CHANNEL, ANN)  # a join that nobody asked for
     assert (joins.wait_ms(CHANNEL, ANN), joins.wait_ms(CHANNEL, BOB)) == (0, crossings.JOIN_MS)
     server.now.advance(crossings.JOIN_MS)
     assert joins.wait_ms(CHANNEL, BOB) == 0

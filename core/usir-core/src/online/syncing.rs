@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use usir_media::Expected;
+use usir_types::archive::codes::{BUSY, STORAGE_FULL};
 use usir_types::clock::timeout;
 use usir_types::error::codes::CERTIFICATE_DATE;
 use usir_types::matrix::SyncItem;
@@ -29,6 +30,10 @@ const FIRST_WAIT: Duration = Duration::from_secs(1);
 
 /// The longest of them all: the user is looking at the app.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
+
+/// The longest while the phone has no space. Looking for some costs nothing,
+/// and the user may be making room.
+const LONGEST_WAIT_FOR_SPACE: Duration = Duration::from_secs(4);
 
 /// The longest that a server is left alone when it asks for that.
 const LONGEST_ASKED_WAIT: Duration = Duration::from_secs(600);
@@ -158,18 +163,25 @@ impl Work {
                 Err(e) => {
                     let connected = std::mem::take(up_to_date);
                     *failures += 1;
-                    self.show(match e.kind {
-                        _ if e.code == CERTIFICATE_DATE => Connection::WrongDate,
-                        ErrorKind::Network | ErrorKind::Unavailable if !connected => Connection::ServerUnreachable,
+                    self.show(match (e.code.as_str(), e.kind) {
+                        (CERTIFICATE_DATE, _) => Connection::WrongDate,
+                        (STORAGE_FULL, _) => Connection::StorageFull,
+                        // Somebody else is at the stores of this phone.
+                        (BUSY, _) => Connection::Connecting,
+                        (_, ErrorKind::Network | ErrorKind::Unavailable) if !connected => Connection::ServerUnreachable,
                         _ => Connection::Connecting,
                     });
+                    let longest = match e.code == STORAGE_FULL {
+                        true => LONGEST_WAIT_FOR_SPACE,
+                        false => LONGEST_WAIT,
+                    };
                     // A connection that broke while it waited for news is
                     // tried again at once.
                     let since = match *failures {
                         1 => self.clock.now().saturating_duration_since(started),
                         _ => Duration::ZERO,
                     };
-                    let wait = wait_after(*failures, &*self.rng).saturating_sub(since);
+                    let wait = wait_after(*failures, longest, &*self.rng).saturating_sub(since);
                     tokio::select! {
                         () = self.clock.sleep(wait.max(asked_wait(&e))) => {}
                         () = self.signals.change(device) => {}
@@ -253,11 +265,11 @@ impl Work {
     }
 }
 
-/// How long to wait after `failures` failures in a row, at least one. Between
-/// half and all of the time, so that the phones that a server has lost do not
-/// all come back at once.
-fn wait_after(failures: u32, rng: &dyn Rng) -> Duration {
-    let longest = FIRST_WAIT.saturating_mul(1 << (failures - 1).min(16)).min(LONGEST_WAIT);
+/// How long to wait after `failures` failures in a row, at least one, and
+/// never longer than `longest`. Between half and all of the time, so that the
+/// phones that a server has lost do not all come back at once.
+fn wait_after(failures: u32, longest: Duration, rng: &dyn Rng) -> Duration {
+    let longest = FIRST_WAIT.saturating_mul(1 << (failures - 1).min(16)).min(longest);
     let mut part = [0];
     rng.fill_bytes(&mut part);
     longest / 2 + longest / 2 * u32::from(part[0]) / 255

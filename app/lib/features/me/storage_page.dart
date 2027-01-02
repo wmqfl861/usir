@@ -2,8 +2,10 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/settings.dart';
 import '../../design/design.dart';
+import '../../shell/connection_watch.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
@@ -117,6 +119,13 @@ class _StoragePageState extends State<StoragePage> {
     final texts = MeLocalizations.of(context);
     final conversations = use.conversations;
     return [
+      if (ConnectionWatch.gapOf(context) == Connection.storageFull)
+        NoticeCard(
+          key: const Key('storage.full'),
+          tone: Tone.warning,
+          title: texts.meStorageFull,
+          text: texts.meStorageFullText,
+        ),
       if (_load.error ?? _clearCache.error case final error?)
         ErrorNotice(error: error),
       Section(

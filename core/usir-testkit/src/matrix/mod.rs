@@ -367,6 +367,8 @@ struct Server {
     unanswered: BTreeSet<UserId>,
     /// Test control: see [`FakeMatrix::derivations`].
     derivations: Cell<usize>,
+    /// Test control: see [`FakeMatrix::fail_syncs`].
+    syncs_fail: BTreeMap<DeviceId, UsirError>,
     mishaps: sending::Mishaps,
 }
 
@@ -2735,6 +2737,7 @@ impl FakeMatrix {
                 master_keys: HashMap::new(),
                 remote_applicants: BTreeSet::new(),
                 unanswered: BTreeSet::new(),
+                syncs_fail: BTreeMap::new(),
                 mishaps: sending::Mishaps::default(),
                 deleted_rooms: BTreeMap::new(),
                 lost_rooms: BTreeSet::new(),
@@ -2907,6 +2910,17 @@ impl FakeMatrix {
     /// passphrase so far, which takes a real phone a second or so each time.
     pub fn derivations(&self) -> usize {
         self.lock().derivations.get()
+    }
+
+    /// Test control: the syncs of `device` fail with `error` from now on and
+    /// ask the server nothing, as on a phone that has no space left. With
+    /// `None` they go on.
+    pub fn fail_syncs(&self, device: &DeviceId, error: Option<UsirError>) {
+        let failing = &mut self.lock().syncs_fail;
+        match error {
+            Some(error) => failing.insert(device.clone(), error),
+            None => failing.remove(device),
+        };
     }
 
     /// Test control: the server does not take the gaps that it gave out so
@@ -3656,6 +3670,10 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
+        let session = self.session().ok_or_else(UsirError::no_session)?;
+        if let Some(error) = self.server.lock().syncs_fail.get(&session.device_id) {
+            return Err(error.clone());
+        }
         self.wait_for_news(timeout).await?;
         let mut server = self.server.lock();
         // Whoever does not get the answer asks for the same again.

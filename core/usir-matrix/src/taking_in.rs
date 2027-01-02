@@ -2,6 +2,10 @@
 
 //! What a sync brings is stored as a whole, or the sync fails and comes again.
 //!
+//! A phone that has too little space left for it does not ask for it
+//! ([`Space`]): it goes to several stores, and could end up in some of them
+//! only. The rest here is for when that was not enough.
+//!
 //! A phone without any space left cannot store what the SDK makes of the
 //! to-device messages of a sync, most of them room keys. The server keeps
 //! these messages until a sync goes on from a later token, so they come once
@@ -40,12 +44,16 @@ use std::cell::RefCell;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::mem;
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use matrix_sdk_base::crypto::olm::Session;
 use matrix_sdk_base::crypto::store::CryptoStoreError;
 use matrix_sdk_base::crypto::store::types::Changes;
 use matrix_sdk_base::crypto::{OlmError, OlmMachine};
+use usir_types::archive::codes::STORAGE_FULL;
+use usir_types::{ErrorKind, UsirError};
 
 use crate::error::passes;
 
@@ -53,7 +61,64 @@ use crate::error::passes;
 /// comes, before the SDK leaves out what it cannot open.
 const TRIES: u32 = 4;
 
+/// How much space a sync may need. The log of each of the four databases that
+/// it ends up in grows to 4 MB before the database takes it over, and the
+/// databases grow themselves. The app's own big files leave twice as much.
+const SPACE_FOR_A_SYNC: u64 = 32 * 1024 * 1024;
+
+/// How long a sync that ran out of space counts.
+const RAN_OUT_FOR: Duration = Duration::from_secs(10 * 60);
+
 type Result<T> = std::result::Result<T, CryptoStoreError>;
+
+/// How many bytes are left on the disk with the directory `dir`; `None` when
+/// the system does not say.
+pub(crate) fn space_left(dir: &Path) -> Option<u64> {
+    let disk = rustix::fs::statvfs(dir).ok()?;
+    Some(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
+
+/// Whether there is space for a sync.
+///
+/// Some need more than [`SPACE_FOR_A_SYNC`], such as the first one of an
+/// account in many communities. Such a one ends without space when everything
+/// was fetched, and would do so again and again. So after it there have to be
+/// that many bytes more than it left behind, or some time passes: something
+/// else may have taken the space and given it back.
+#[derive(Default)]
+pub(crate) struct Space {
+    /// What the last sync left behind when it ran out of space, and when that
+    /// was.
+    ran_out: Option<(u64, Duration)>,
+}
+
+impl Space {
+    /// Fails with [`STORAGE_FULL`] when `left` at the time `now` is too little
+    /// for a sync.
+    pub(crate) fn suffices(&self, left: Option<u64>, now: Duration) -> usir_types::Result<()> {
+        let before = self.ran_out.filter(|(_, then)| now < *then + RAN_OUT_FOR);
+        let needed = before.map_or(0, |(left, _)| left).saturating_add(SPACE_FOR_A_SYNC);
+        match left {
+            Some(left) if left < needed => Err(UsirError::new(
+                ErrorKind::Conflict,
+                STORAGE_FULL,
+                "sync: too little space left",
+            )),
+            // Whoever cannot tell hears it from the stores.
+            _ => Ok(()),
+        }
+    }
+
+    /// A sync has ended at the time `now`, with this error if it failed, and
+    /// has left this much space behind.
+    pub(crate) fn synced(&mut self, error: Option<&UsirError>, left: Option<u64>, now: Duration) {
+        match error {
+            None => self.ran_out = None,
+            Some(error) if error.code == STORAGE_FULL => self.ran_out = left.map(|left| (left, now)),
+            Some(_) => {}
+        }
+    }
+}
 
 /// The answers in a row that the SDK has not taken in because the crypto store
 /// failed. They come again.
