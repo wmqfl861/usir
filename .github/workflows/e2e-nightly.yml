@@ -554,6 +554,10 @@ jobs:
           commit=${older[GITHUB_RUN_NUMBER % ${#older[@]}]}
           git fetch --quiet --depth 1 origin "$commit"
           tests/e2e/wp0/older_app.sh "$commit"
+      - name: phones without space (WP0)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        timeout-minutes: 20
+        run: tests/e2e/wp0/full_disks.sh
       # As at the end of integration.yml, after thousands of requests that chance has picked.
       - name: what the app never tells a server
         run: |

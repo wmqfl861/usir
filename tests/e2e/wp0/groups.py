@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Several groups of the three phones of tests/e2e/wp8/three_phones, which go through the
-same at the same time. For older_app.py and older_server.py.
+same at the same time. For older_app.py, older_server.py and full_disks.py.
 """
 
 import sys
 import threading
 import traceback
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -28,6 +29,8 @@ class Group:
     def __init__(self, world, seed, steps):
         self.world, self.seed, self.steps = world, seed, steps
         self.problems, self.messages, self.has_failed = [], 0, False
+        #: What the apps refused, by the code that they gave.
+        self.refusals = Counter()
 
     def attempt(self, step, *arguments):
         try:
@@ -44,12 +47,14 @@ class Group:
     def open(self):
         self.world.open()
 
-    def walk(self, how, number):
+    def walk(self, how, number, kind=Walk):
         """Does things at random; in the end everybody has to show the same."""
-        walk = Walk(self.world, self.seed * 10 + number, self.steps)
+        walk = kind(self.world, self.seed * 10 + number, self.steps)
         problems = walk.go()
         self.messages += len(walk.messages)
-        say(f"seed {self.seed}: {how}: {len(walk.messages)} messages")
+        self.refusals += walk.refusals
+        refused = f", refused: {dict(walk.refusals)}" if walk.refusals else ""
+        say(f"seed {self.seed}: {how}: {len(walk.messages)} messages{refused}")
         for problem in problems:
             self.wrong(f"{how}: {problem}")
         if problems:
