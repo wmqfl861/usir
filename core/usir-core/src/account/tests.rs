@@ -12,6 +12,7 @@ use usir_testkit::matrix::FakeDevices;
 use usir_types::error::codes as error_codes;
 use usir_types::error_codes::USIR_AUTH_TAKEOVER_NOT_FOUND;
 use usir_types::secret_store::codes::LOCKED;
+use usir_types::server_api::Standing;
 use usir_types::{ErrorKind, SecretAccess, SecretBytes};
 
 use super::*;
@@ -274,7 +275,7 @@ async fn it_closes_for_everybody_who_has_it() {
     assert!(over.is_login_over());
     before.refused(&device, &over).await;
     before.set_new_phone(&device, None).await;
-    before.set_suspension(&device, Some(suspension(&world))).await;
+    before.set_standing(&device, suspended(suspension(&world))).await;
     let user = before.state().account.unwrap().user_id;
     for refused in [
         before.log_out(false).await,
@@ -743,6 +744,14 @@ fn suspension(world: &World) -> Suspension {
     }
 }
 
+/// How the account stands with that.
+fn suspended(suspension: Suspension) -> Standing {
+    Standing {
+        suspension: Some(suspension),
+        ..Standing::default()
+    }
+}
+
 /// All that the server says is that it does not know this phone any more.
 #[tokio::test]
 async fn the_operator_may_have_stopped_an_account_that_was_suspended() {
@@ -756,7 +765,7 @@ async fn the_operator_may_have_stopped_an_account_that_was_suspended() {
         let world = World::new();
         let (phone, account) = alices_phone(&world).await;
         let (login, said) = (account.state().login.unwrap(), suspension(&world));
-        account.set_suspension(&login.device_id, Some(said.clone())).await;
+        account.set_standing(&login.device_id, suspended(said.clone())).await;
         world.clock.advance(waited);
         if is_moving {
             let (device_id, name) = (DeviceId::new("ANOTHER"), None);
@@ -791,7 +800,7 @@ async fn an_account_that_is_gone_says_what_the_operator_had_said() {
     let world = World::new();
     let (phone, account) = alices_phone(&world).await;
     let (device, said) = (account.state().login.unwrap().device_id, suspension(&world));
-    account.set_suspension(&device, Some(said.clone())).await;
+    account.set_standing(&device, suspended(said.clone())).await;
     account.log_out(true).await.unwrap();
     assert_eq!(account.state().suspension, None);
     let alice = account.state().account.unwrap().user_id;

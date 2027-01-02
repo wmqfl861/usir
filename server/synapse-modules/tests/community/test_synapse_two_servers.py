@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """What takes another server, on two real ones (``two_synapses``): one of them goes back to a
 backup, and the other one knows more than it does (``common.lost_rooms``, ``common.beginnings``,
-``community.recovery``)."""
+``community.recovery``). A third one knows no more than the first."""
 
 from __future__ import annotations
 
@@ -9,13 +9,14 @@ from collections.abc import Iterator
 from types import SimpleNamespace
 
 import pytest
-from two_synapses import HS1, two_servers
+from two_synapses import HS1, HS2, HS3, servers
 from wp2_synapse import User, create, login, module_errors, q, status_of, wait_for
 
 pytestmark = pytest.mark.integration
 
 V3 = "/_matrix/client/v3"
 CHANNELS = "org.usir.community.channels"
+MEMBER = "m.room.member"
 
 
 def asks_to_chat(user: User, invited: User) -> str:
@@ -99,9 +100,12 @@ def is_sent(user: User, room_id: str, event_id: str) -> None:
 def restored(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespace]:
     """ann's server has gone back to a backup. bob of the other one came into her rooms after
     that was made. He had been invited to some before. What she had written until he came in is
-    nowhere any more: his server has only the last of it, without what the room was like then."""
-    with two_servers(tmp_path_factory.mktemp("restored")) as (here, there):
+    nowhere any more: his server has only the last of it, without what the room was like then.
+    To where he had not been invited, cat of the third one has come since the restore."""
+    names = (HS1, HS2, HS3)
+    with servers(tmp_path_factory.mktemp("restored"), *names) as (here, there, elsewhere):
         ann, bob = login(here.api, "ann"), login(there.api, "bob")
+        cat = login(elsewhere.api, "cat")
         chat = asks_to_chat(ann, bob)
         space_id, channels = create(ann)
         body = {"user_id": bob.user_id}
@@ -120,9 +124,12 @@ def restored(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespa
             comes_in(bob, room_id)
         told = writes(bob, late)
         here.bring_back()
+        for room_id in (other_space, other_channels["general"]):
+            comes_in(cat, room_id)
         yield SimpleNamespace(
             ann=ann,
             bob=bob,
+            cat=cat,
             chat=chat,
             space_id=space_id,
             general=channels["general"],
@@ -131,7 +138,7 @@ def restored(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SimpleNamespa
             late=late,
             told=told,
         )
-        assert module_errors(here.api) == module_errors(there.api) == []
+        assert [module_errors(server.api) for server in (here, there, elsewhere)] == [[]] * 3
 
 
 def test_who_came_in_since_the_backup_gets_what_is_written_here(
@@ -144,7 +151,7 @@ def test_who_came_in_since_the_backup_gets_what_is_written_here(
     for room_id, event_id in said.items():
         is_sent(bob, room_id, event_id)
     for room_id in (restored.chat, restored.space_id, restored.general):
-        member = ann.state(room_id)["m.room.member", bob.user_id]
+        member = ann.state(room_id)[MEMBER, bob.user_id]
         assert member["content"]["membership"] == "join"
 
 
@@ -153,8 +160,9 @@ def test_a_channel_created_since_the_backup_is_the_one_that_the_others_have(
 ) -> None:
     """Were there a new one instead, his server would delete the other one, with what was
     written in there. Nobody from elsewhere was in this community when the backup was made: his
-    server is asked once he writes."""
-    ann, bob, late = restored.ann, restored.bob, restored.late
+    server is asked once he writes. Until then he is known nowhere here, and that of cat knows
+    nothing of him either. Nobody takes him out of a channel for that."""
+    ann, bob, cat, late = restored.ann, restored.bob, restored.cat, restored.late
     assert late_channel(ann, restored.other_space) is None
     is_sent(ann, restored.other_general, writes(bob, restored.other_general))
     wait_for("ann to be in the channel", lambda: is_in_the_late_channel(ann, restored.other_space))
@@ -162,3 +170,10 @@ def test_a_channel_created_since_the_backup_is_the_one_that_the_others_have(
     for one, other in ((ann, bob), (bob, ann)):
         is_sent(other, late, writes(one, late))
     wait_for("what bob had written", lambda: scrolls_back_to(ann, late, restored.told))
+    for room_id in (restored.other_space, restored.other_general):
+        there = {
+            who
+            for (kind, who), event in ann.state(room_id).items()
+            if kind == MEMBER and event["content"]["membership"] == "join"
+        }
+        assert {bob.user_id, cat.user_id} <= there and room_id in bob.joined_rooms()

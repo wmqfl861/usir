@@ -190,7 +190,7 @@ impl Online {
     }
 }
 
-fn set(key: &str, value: Value) -> Mutation {
+pub(super) fn set(key: &str, value: Value) -> Mutation {
     Mutation::SetSetting {
         key: key.to_owned(),
         value: Some(value),
@@ -199,7 +199,7 @@ fn set(key: &str, value: Value) -> Mutation {
 
 /// What `read` finds in `archive`: now, and whenever one of the settings
 /// `keys` changes.
-fn whenever_set<T, F>(
+pub(super) fn whenever_set<T, F>(
     archive: &Arc<SqlArchive>,
     keys: &'static [&'static str],
     read: fn(Arc<SqlArchive>) -> F,
@@ -223,7 +223,7 @@ where
 
 /// The setting `key`; `None` where the user has not set it, or a newer version
 /// of the app has written something that this one does not know.
-async fn setting<T: for<'de> Deserialize<'de>>(archive: &dyn Archive, key: &str) -> Option<T> {
+pub(super) async fn setting<T: for<'de> Deserialize<'de>>(archive: &dyn Archive, key: &str) -> Option<T> {
     let value = archive.setting(key).await.ok()??;
     serde_json::from_value(value).ok()
 }

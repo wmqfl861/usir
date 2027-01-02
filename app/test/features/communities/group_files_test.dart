@@ -577,6 +577,26 @@ void main() {
     expect(now.files.items, isEmpty);
   });
 
+  testWidgets('asks before it deletes a file that may be there', (
+    tester,
+  ) async {
+    final now = withFiles([
+      ownFile(
+        'unsure',
+        '保险单.pdf',
+        sending: const SendState.failed(error: talk.unsure),
+      ),
+    ]);
+    await open(tester, now.core);
+    expect(find.textContaining('消息可能已经在频道里了'), findsOneWidget);
+    expect(await menuOf(tester, 'unsure'), ['再发一次', '删除']);
+    await tapOn(tester, row('unsure'));
+    await tapOn(tester, find.text('删除'));
+    expect(find.text('删除“保险单.pdf”？'), findsOneWidget);
+    await tapOn(tester, key('dialog.confirm'));
+    expect(row('unsure'), findsNothing);
+  });
+
   testWidgets('says that a file is still there, and deletes it again', (
     tester,
   ) async {

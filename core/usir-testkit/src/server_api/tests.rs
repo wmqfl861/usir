@@ -793,8 +793,8 @@ fn a_suspended_account_learns_why_and_starts_nothing() {
             message: Some("words of the operator".to_owned()),
         };
         h.server.set_suspension(&user, Some(said.clone()));
-        assert_eq!(server.suspension().await, Ok(Some(said)));
-        assert_eq!(other.suspension().await, Ok(None));
+        assert_eq!(server.standing().await.unwrap().suspension, Some(said));
+        assert_eq!(other.standing().await.unwrap().suspension, None);
 
         let suspended = (ErrorKind::Forbidden, M_USER_SUSPENDED.to_owned());
         let refused = server.create_community(&open_community("a"), "2").await;
@@ -812,7 +812,7 @@ fn a_suspended_account_learns_why_and_starts_nothing() {
         server.set_login_guard("eight words", None).await.unwrap();
 
         h.server.set_suspension(&user, None);
-        assert_eq!(server.suspension().await, Ok(None));
+        assert_eq!(server.standing().await.unwrap().suspension, None);
         server.submit_report(&report).await.unwrap();
         server.create_community(&open_community("a"), "2").await.unwrap();
     });

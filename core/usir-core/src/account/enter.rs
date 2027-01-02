@@ -260,6 +260,7 @@ impl Inner {
             // From an earlier login: the server says soon whether that is
             // still so.
             suspension: last_known(&archive).await,
+            report_decided: None,
             archive: Some(archive),
             login: Some(login),
             new_phone: None,

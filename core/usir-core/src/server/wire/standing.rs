@@ -6,15 +6,17 @@
 
 use serde::Deserialize;
 use usir_types::server_api::ServerAddress;
-use usir_types::server_api::standing::{Closing, Deletion, MAX_OPERATOR_MESSAGE, Removal, Suspension};
+use usir_types::server_api::standing::{Closing, Deletion, MAX_OPERATOR_MESSAGE, Removal, Standing, Suspension};
 use usir_types::{ReportReason, Result, Timestamp};
 
 use super::{Answer, Wire, plain};
 
 /// `AccountStanding`.
 #[derive(Deserialize)]
-pub(crate) struct Standing {
+pub(crate) struct AccountStanding {
     suspension: Option<Suspended>,
+    /// Servers from before 0.14.0 have none.
+    report_decided_ts: Option<i64>,
 }
 
 /// `Suspension`.
@@ -26,14 +28,17 @@ struct Suspended {
     message: Option<String>,
 }
 
-impl Wire<Option<Suspension>> for Standing {
-    fn check(self, _: &Answer, _: &ServerAddress) -> Result<Option<Suspension>> {
-        Ok(self.suspension.map(|suspended| Suspension {
-            since: Timestamp::said_by_server(suspended.since_ts),
-            appeal_until: Timestamp::said_by_server(suspended.appeal_until_ts),
-            reason: suspended.reason,
-            message: words(suspended.message),
-        }))
+impl Wire<Standing> for AccountStanding {
+    fn check(self, _: &Answer, _: &ServerAddress) -> Result<Standing> {
+        Ok(Standing {
+            suspension: self.suspension.map(|suspended| Suspension {
+                since: Timestamp::said_by_server(suspended.since_ts),
+                appeal_until: Timestamp::said_by_server(suspended.appeal_until_ts),
+                reason: suspended.reason,
+                message: words(suspended.message),
+            }),
+            report_decided: self.report_decided_ts.map(Timestamp::said_by_server),
+        })
     }
 }
 

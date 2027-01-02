@@ -96,6 +96,7 @@ use crate::senders::{Timeline, stored_identity};
 use crate::store_version;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 use crate::syncs::{Stand, Syncs};
+use crate::taking_in::{self, NotOpened};
 use crate::verification::{self, SecretRequests, Verifier};
 use crate::{media, push_rules, pushers, uia};
 
@@ -268,6 +269,7 @@ struct LastSync {
     /// The last one failed. Over a slow network the answer may have been too
     /// long.
     has_failed: bool,
+    not_opened: NotOpened,
     /// The last answer, until somebody gets what it brings: the SDK has taken
     /// it in and does not ask for it again.
     kept: Option<Answer>,
@@ -658,11 +660,23 @@ impl MatrixClient {
     /// Asks the server for what has come, and has the SDK take in its part of
     /// that. `compares`: together with the list of the account's rooms.
     /// `limit`: how many events of a room are to come at most.
-    async fn ask(&self, attempt: Attempt<'_>, timeout: Duration, compares: bool, limit: u16) -> Result<Answer> {
+    async fn ask(
+        &self,
+        attempt: Attempt<'_>,
+        timeout: Duration,
+        compares: bool,
+        limit: u16,
+        before: &mut NotOpened,
+    ) -> Result<Answer> {
+        if before.is_ahead {
+            self.forget_sessions().await?;
+            before.is_ahead = false;
+        }
         let since = self.sync_token().await?;
         if since != self.syncs.last().token {
             self.syncs.lost_one();
         }
+        let as_a_whole = before.may_fail();
         let answered = attempt.run(async {
             self.verifier.send_what_waits().await;
             let unlisted = if compares { self.unlisted_rooms().await } else { None };
@@ -678,8 +692,13 @@ impl MatrixClient {
                 // Without a word about it this would say that the user is there.
                 let settings = SyncSettings::default().set_presence(PresenceState::Offline);
                 let settings = settings.timeout(timeout).filter(what_syncs_bring(limit));
+                let sync = self.client.sync_once(settings);
                 // Its type is too deep for the compiler.
-                Box::pin(self.client.sync_once(settings))
+                if as_a_whole {
+                    Box::pin(taking_in::as_a_whole(sync))
+                } else {
+                    Box::pin(sync)
+                }
             };
             // A list that has come, or comes meanwhile, is news as well.
             let response = match self.waiting.run_until(self.lists.news(), sync(timeout)).await {
@@ -695,11 +714,28 @@ impl MatrixClient {
                 "the sync was given up",
             ));
         };
+        match &response {
+            Ok(_) => *before = NotOpened::default(),
+            Err(matrix_sdk::Error::OlmError(e)) => {
+                before.add(e);
+                before.is_ahead = self.forget_sessions().await.is_err();
+            }
+            Err(_) => {}
+        }
         Ok(Answer {
             response: response.map_err(|e| sdk("sync", e))?,
             since,
             unlisted,
         })
+    }
+
+    /// Has the SDK go on from the Olm sessions as they are stored
+    /// ([`crate::taking_in`]).
+    async fn forget_sessions(&self) -> Result<()> {
+        let machine = self.base.olm_machine().await;
+        let machine = machine.as_ref().ok_or_else(UsirError::no_session)?;
+        let forgotten = taking_in::forget_sessions(machine).await;
+        forgotten.map_err(|e| store_error("read the sessions again", e))
     }
 
     /// What `answer` brings; `is_first` after the start. When this fails it
@@ -1612,6 +1648,7 @@ impl MatrixGateway for MatrixClient {
             room_list,
             has_begun,
             has_failed,
+            not_opened,
             kept,
             untold,
         } = &mut *last;
@@ -1620,7 +1657,8 @@ impl MatrixGateway for MatrixClient {
             None => {
                 let limit = self.timeline_limit;
                 let limit = if *has_failed { limit.min(FEW_EVENTS) } else { limit };
-                let answer = self.ask(attempt, timeout, room_list.is_due(self.now()), limit).await;
+                let compares = room_list.is_due(self.now());
+                let answer = self.ask(attempt, timeout, compares, limit, not_opened).await;
                 // One that was given up says nothing about the network.
                 if answer.as_ref().err().is_none_or(|e| e.code != codes::CANCELLED) {
                     *has_failed = answer.is_err();
@@ -1847,17 +1885,19 @@ impl MatrixGateway for MatrixClient {
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>> {
         let room = self.room(room)?;
         let event_type = StateEventType::from(event_type);
-        let raw = room
-            .get_state_event(event_type.clone(), state_key)
-            .await
-            .map_err(|e| sdk("read state", e))?;
+        let read = async || {
+            let raw = room.get_state_event(event_type.clone(), state_key).await;
+            raw.map_err(|e| sdk("read state", e))
+        };
+        let mut raw = read().await?;
         // The syncs always tell of the account's own membership.
-        if event_type == StateEventType::RoomMember
-            && is_brought(&room)
-            && state_key != self.own_user()?.as_str()
-            && !self.lists.vouches(&room, raw.is_some()).await?
-        {
-            return self.ask_for_member(room.room_id(), state_key).await;
+        if event_type == StateEventType::RoomMember && is_brought(&room) && state_key != self.own_user()?.as_str() {
+            if !self.lists.vouches(&room, raw.is_some()).await? {
+                return self.ask_for_member(room.room_id(), state_key).await;
+            }
+            // The whole list may have come in between. Then what was here is
+            // from before it, and may be from an earlier stay.
+            raw = read().await?;
         }
         let event: Option<Value> = match raw {
             None => None,

@@ -623,6 +623,12 @@ class ReportStore:
             "usir_governance_report_page_of", _page_of_txn, reporter, after, limit
         )
 
+    async def decided_for(self, reporter: str) -> int | None:
+        """When an operator last decided about one of those; None before the first time."""
+        return await self._db.run_db_interaction(
+            "usir_governance_report_decided_for", _decided_for_txn, reporter
+        )
+
     async def open_reports(self, now_ms: int) -> OpenReports:
         """Without those from after ``now_ms``: taken while the clock was wrong, one of them
         would be the newest however many came in since."""
@@ -785,6 +791,14 @@ def _page_of_txn(
     txn: Any, reporter: str, after: tuple[int, str] | None, limit: int
 ) -> list[Report]:
     return _newest_txn(txn, ["reporter = ?"], [reporter], after, limit)
+
+
+def _decided_for_txn(txn: Any, reporter: str) -> int | None:
+    txn.execute(
+        "SELECT MAX(resolved_ts) FROM usir_governance_reports WHERE reporter = ?", (reporter,)
+    )
+    (latest,) = txn.fetchone()
+    return None if latest is None else int(latest)
 
 
 def _newest_txn(

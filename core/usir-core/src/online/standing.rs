@@ -6,6 +6,9 @@
 //! when the server has refused something for that. When a suspension begins
 //! or ends, what works for the account is made anew
 //! ([`Modules::suspended`](super::Modules::suspended)).
+//!
+//! The same answer says when they last decided about a report of the user's
+//! ([`State::report_decided`](crate::account::State::report_decided)).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,15 +61,15 @@ pub(super) async fn keep_up(
         if waited.is_some_and(|waited| waited < pause) {
             continue;
         }
-        let answer = timeout(&*clock, LIMIT, login.server.suspension()).await;
+        let answer = timeout(&*clock, LIMIT, login.server.standing()).await;
         asked = Some(clock.now());
         if in_doubt {
             doubted = asked;
         }
         match answer {
-            Ok(Ok(suspension)) => {
+            Ok(Ok(standing)) => {
                 (has_answered, in_doubt) = (true, false);
-                account.set_suspension(&login.device_id, suspension).await;
+                account.set_standing(&login.device_id, standing).await;
             }
             Ok(Err(e)) => account.refused(&login.device_id, &e).await,
             Err(_) => {}

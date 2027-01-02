@@ -1020,6 +1020,8 @@ class Reconciler:
         """
         if not channels:
             return
+        #: Whether somebody is left alone until the space tells about them (``recovery``).
+        unexplained, was_behind = False, self._recovery and self._recovery.behind(space_id)
         #: Room -> who is in the space and in that channel: nothing to do about them.
         settled: dict[str, frozenset[str]] = {}
         if users is None:
@@ -1076,6 +1078,7 @@ class Reconciler:
                 if self._recovery is not None and self._recovery.unexplained(
                     space_id, space_event, channel_event
                 ):
+                    unexplained = True
                     continue
                 decision = await decide(user, space_event, channel_event, room)
                 if decision.pending:
@@ -1086,10 +1089,14 @@ class Reconciler:
                     actions.append(
                         _Action(room.room_id, user, decision.op, decision.cause, _profile(source))
                     )
-        if (actions or waiting) and (
-            state.merged.keys() - state.left_alone
-            or (await self._merges.look(space_id, state.seen)).lost
-        ):  # A late event came in between: this may go by what nobody decided.
+        if (unexplained and not was_behind) or (
+            (actions or waiting)
+            and (
+                state.merged.keys() - state.left_alone
+                or (await self._merges.look(space_id, state.seen)).lost
+            )
+        ):  # Another server is asked first, or a late event came in between: this may go by
+            # what nobody decided.
             state.dirty.merge(Scope(everything=users is None, members=set(users or ())))
             return
         looked_at = users if users is not None else {*state.pending, *waiting}

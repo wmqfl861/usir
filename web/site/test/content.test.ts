@@ -543,8 +543,8 @@ describe("the self-hosting guide", () => {
     (_, language, texts, onPage) => {
       const guide = decode((pages[LANGUAGES.indexOf(language)] as Document).body.text);
       const { ACCOUNT_TEXT, COMMON_TEXT, EVIDENCE_LABELS, LOGINS_TEXT, PAGE_TITLES } = texts;
-      const { DELETION_TEXT, REASON_LABELS, REPORT_TEXT, SUBJECT_TEXT } = texts;
-      const { CONNECTIONS_TEXT, OIDC_TEXT, PUSH_TEXT } = texts;
+      const { ADVICE_TEXT, DELETION_TEXT, REASON_LABELS, REPORT_TEXT, SUBJECT_TEXT } = texts;
+      const { CONNECTIONS_TEXT, OIDC_TEXT, PUSH_TEXT, TOLD_TEXT } = texts;
       const { retention, storage, settings, ...named } = PAGE_TITLES;
       for (const page of Object.values(named)) {
         expect(guide).toContain(onPage(page));
@@ -553,7 +553,7 @@ describe("the self-hosting guide", () => {
         expect(guide).toContain(title);
       }
       const elsewhere = COMMON_TEXT.said("other.example", EVIDENCE_LABELS.verified);
-      const withoutColon = (label: string) => label.replace(/(：|: )$/, "");
+      const withoutColon = (label: string) => label.replace(/(：|: ?)$/, "");
       for (const words of [
         ...Object.values(EVIDENCE_LABELS),
         REASON_LABELS.minors,
@@ -562,6 +562,9 @@ describe("the self-hosting guide", () => {
         ACCOUNT_TEXT.removeGuard,
         ...[SUBJECT_TEXT.reports, SUBJECT_TEXT.actions, REPORT_TEXT.goTo].map(withoutColon),
         SUBJECT_TEXT.look,
+        // The reason stands before it.
+        ADVICE_TEXT.summary("").replace(/^“”(：|: )/, ""),
+        withoutColon(TOLD_TEXT.ready),
         DELETION_TEXT.open,
         CONNECTIONS_TEXT.retry,
       ]) {

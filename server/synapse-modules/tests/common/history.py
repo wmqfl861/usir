@@ -4,8 +4,9 @@ paging back (``older_messages``, ``missed_messages``).
 
 The database has the tables of Synapse 1.167.1. Synapse's own functions write down there what a
 message names as before it, and what of that is missing, read the pages, and ask the others one
-after the other for what is missing; its own ``get_messages`` answers the phone. The messages,
-and the other servers, are stand-ins.
+after the other for what is missing; its own ``get_messages`` answers the phone, and its own
+``_load_filtered_recents`` puts together what a sync says of a room. The messages, and the other
+servers, are stand-ins.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from collections.abc import Awaitable, Collection, Iterable, Iterator
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 import synapse.server  # before its handlers, which import one another in a circle
@@ -22,8 +24,10 @@ import synapse.storage.schema
 from synapse.api.constants import Direction
 from synapse.api.errors import RequestSendFailed
 from synapse.api.filtering import Filter
+from synapse.events.utils import FilteredEvent
 from synapse.handlers.federation import FederationHandler
 from synapse.handlers.pagination import PaginationHandler
+from synapse.handlers.sync import SyncHandler
 from synapse.logging.context import make_deferred_yieldable
 from synapse.storage.database import DatabasePool, LoggingTransaction
 from synapse.storage.databases.main.event_federation import EventFederationWorkerStore
@@ -49,6 +53,8 @@ TABLES = (
 )
 LAST = 2**63 - 1
 MESSAGE, INVITATION, NAME = "m.room.message", "m.room.member", "m.room.name"
+#: Whose phone asks.
+BEN = create_requester(f"@ben:{HERE}")
 
 
 class Message:
@@ -61,6 +67,9 @@ class Message:
 
     def prev_event_ids(self) -> tuple[str, ...]:
         return self.before
+
+    def is_state(self) -> bool:
+        return False  # nobody is asked here who may see it
 
     def get(self, key: str, default: Any = None) -> Any:
         return {"type": self.type, "room_id": self.room_id, "content": {}}.get(key, default)
@@ -129,6 +138,7 @@ class Server:
             get_events_as_list=self._get_events_as_list,
             have_events_in_timeline=self._have_events_in_timeline,
             paginate_room_events_by_topological_ordering=self._paginate,
+            paginate_room_events_by_stream_ordering=None,  # for a room that is not new
         )
         self.store._paginate_room_events_by_topological_ordering_txn = MethodType(
             StreamWorkerStore._paginate_room_events_by_topological_ordering_txn, self.store
@@ -157,6 +167,14 @@ class Server:
             _relations_handler=SimpleNamespace(get_bundled_aggregations=self._nothing),
         )
         self.paging.get_messages = MethodType(PaginationHandler.get_messages, self.paging)
+        self.store.get_timeline_gaps = MethodType(StreamWorkerStore.get_timeline_gaps, self.store)
+        self.syncing: Any = SimpleNamespace(
+            clock=self.clock,
+            server_name=HERE,
+            store=self.store,
+            _storage_controllers=None,
+            _relations_handler=self.paging._relations_handler,
+        )
         self.older_messages = OlderMessages(SimpleNamespace(api=SimpleNamespace(_hs=self)))  # type: ignore[arg-type]
         if repaired:
             self.older_messages.install()
@@ -221,6 +239,12 @@ class Server:
 
     async def _hosts(self, _room_id: str) -> list[str]:
         return [HERE, *self.others]
+
+    async def _all(self, events: list[Message]) -> list[Message]:
+        return events
+
+    async def _visible(self, _to: Any, _user: str, events: Any, **_asked: Any) -> list[Any]:
+        return [FilteredEvent(event=event, membership="join") for event in events]
 
     # -- as Synapse does it ----------------------------------------------------------
 
@@ -439,8 +463,7 @@ class Server:
         end = None if to is None else token(to)
         asked = PaginationConfig(token(start), end, direction, limit)
         only = None if kind is None else Filter(self, {"types": [kind]})  # type: ignore[arg-type]
-        who = create_requester("@ben:hs2.usir.test")
-        return self.go(self.paging.get_messages(who, room_id, asked, True, only, True))
+        return self.go(self.paging.get_messages(BEN, room_id, asked, True, only, True))
 
     def answer(self, *args: Any, **asked: Any) -> Any:
         """What a phone gets that asks for this, if nothing else takes time."""
@@ -448,6 +471,35 @@ class Server:
         for _ in range(10):  # what goes on in the background lets it wait for a moment
             self.reactor.advance(0)
         return done(answer)
+
+    def sync(self, limit: int, *, joined: bool = True) -> tuple[list[str], bool]:
+        """What a sync says now of the room, to a phone that has nothing of it yet: the messages,
+        the latest first, and whether there are more before them. The user has just ``joined``, or
+        else the phone is new."""
+        now = StreamToken.START.copy_and_replace(
+            StreamKeyType.ROOM, RoomStreamToken(stream=self.now())
+        )
+        wants = SimpleNamespace(
+            timeline_limit=lambda: limit,
+            blocks_all_room_timeline=lambda: False,
+            filter_room_timeline=self._all,
+        )
+        with mock.patch(
+            "synapse.handlers.sync.filter_and_transform_events_for_client", self._visible
+        ):
+            batch = done(
+                self.go(
+                    SyncHandler._load_filtered_recents(
+                        self.syncing,
+                        ROOM,
+                        SimpleNamespace(now_token=now),  # type: ignore[arg-type]
+                        SimpleNamespace(filter_collection=wants, user=BEN.user),  # type: ignore[arg-type]
+                        now,
+                        newly_joined_room=joined,
+                    )
+                )
+            )
+        return [filtered.event.event_id for filtered in reversed(batch.events)], batch.limited
 
     def pages(
         self, limit: int, *, start: int | None = None, most: int = 1000, **asked: Any

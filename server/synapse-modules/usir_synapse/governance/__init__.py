@@ -348,7 +348,6 @@ class Governance:
             ctx.clock_ms,
             ctx.service.user_id,
         )
-        self.accounts_admin = AccountsAdmin(self.accounts)
         self.suspended = SuspendedAccounts(ctx.api)
         self.communities_admin = CommunitiesAdmin(
             ctx.api, ctx.rooms, ctx.hooks, ctx.tunables, self.log, ctx.clock_ms
@@ -414,6 +413,7 @@ class Governance:
             allowed_now=self.servers.allowed_now,
             files=self.kept,
         )
+        self.accounts_admin = AccountsAdmin(self.accounts, self.reports.store.decided_for)
         directory = directory_url(ctx)
         federation = SynapseFederation(ctx.api)
         self.handovers = Handovers(

@@ -31572,6 +31572,9 @@ class ReportsApiImpl extends RustOpaque implements ReportsApi {
   ///
   /// `None` when the account's server is too old to tell. Its operator can
   /// be asked, with the number of the report.
+  ///
+  /// The first page counts as seen: the notice that the operator has decided
+  /// about something goes (`NoticeKind::ReportDecided`).
   Future<HandedInPage?> handedIn({String? cursor}) => RustLib.instance.api
       .crateApiReportsReportsApiHandedIn(that: this, cursor: cursor);
 
@@ -32023,8 +32026,7 @@ class SettingsApiImpl extends RustOpaque implements SettingsApi {
   /// The account's server: what this phone last heard of it first, then
   /// every change; `None` without an account, or before it has heard
   /// anything. The core library asks the server when the app comes to the
-  /// foreground, at most every few minutes. An announcement that the user
-  /// has not seen is also a notice (`NoticeKind::OperatorAnnouncement`).
+  /// foreground, at most every few minutes.
   Stream<ServerInfo?> server() =>
       RustLib.instance.api.crateApiSettingsSettingsApiServer(that: this);
 
