@@ -281,7 +281,8 @@ try {
     }
     check(
       `each of the ${names.length} pages fits a phone's screen in ${language}${wider.length ? `, but not ${wider.join(", ")}` : ""}`,
-      names.length === 19 && wider.length === 0,
+      // Pages are only ever added. Fewer would mean that the menu was not read.
+      names.length >= 20 && wider.length === 0,
     );
   };
   await fitsPhone("Chinese", "菜单");
