@@ -58,6 +58,68 @@ def test_messages_from_before_the_gap_do_not_hide_it(limit: int) -> None:
         assert (got == down("missed", 49) + down("before", 80)) is repaired
 
 
+@pytest.mark.parametrize("joined", [True, False])
+@pytest.mark.parametrize("limit", [1, 5, 10, 11, 100])
+def test_what_a_new_room_begins_with_lacks_nothing(limit: int, joined: bool) -> None:
+    """Nobody of this server was in the room for a while, and a single message was written. The
+    first sync of whoever comes back, and that of a new phone, begin with what came after it, and
+    the phone asks for the rest from the end of the sync on."""
+    for repaired in (True, False):
+        server = Server(repaired=repaired)
+        server.talk("missed", 1, server.talk("before", 30), here=False)
+        server.talk("after", 10, "missed1")
+        everything = [*down("after", 10), "missed1", *down("before", 30)]
+        begins = down("after", 10) if repaired else down("after", 10) + down("before", 30)
+        assert server.sync(limit, joined=joined) == (begins[:limit], True)
+        assert server.everything(100) == everything
+
+
+@pytest.mark.parametrize("limit", [1, 5, 100])
+def test_a_new_phone_hears_that_there_is_more(limit: int) -> None:
+    """Synapse says so by itself only where it has written down that there is a gap."""
+    server = Server()
+    server.talk("after", 5, server.talk("missed", 5, server.talk("before", 5), here=False))
+    server.connection.execute("DELETE FROM timeline_gaps")
+    assert server.sync(limit, joined=False) == (down("after", 5, max(1, 6 - limit)), True)
+
+
+def test_nothing_more_is_promised_where_nothing_is() -> None:
+    """What was here before has been deleted by the rules of the room, and only its latest message
+    is still named as missing."""
+    server = Server()
+    server.talk("after", 5, server.talk("deleted", 1, here=False))
+    server.connection.execute("DELETE FROM timeline_gaps")
+    assert server.sync(100, joined=False) == (down("after", 5), False)
+
+
+def test_it_begins_after_the_latest_of_several_gaps() -> None:
+    server = Server()
+    last = server.talk("first", 5)
+    server.talk("second", 5, server.talk("missed", 5, last, here=False))
+    server.talk("third", 5, server.talk("missed", 10, "second5", first=6, here=False))
+    assert server.sync(100) == (down("third", 5), True)
+    assert server.everything(8) == [
+        *down("third", 5),
+        *down("missed", 10, 6),
+        *down("second", 5),
+        *down("missed", 5),
+        *down("first", 5),
+    ]
+    # By now this server has got them all, and so has the next sync.
+    assert server.sync(100)[0] == server.everything(100)
+
+
+@pytest.mark.parametrize("limit", [1, 10, 29, 30, 100])
+def test_what_is_missing_further_back_changes_nothing(limit: int) -> None:
+    got = []
+    for repaired in (True, False):
+        server = Server(repaired=repaired)
+        server.talk("m", 30, server.talk("missed", 5, here=False))
+        got.append((server.sync(limit), server.sync(limit, joined=False), server.asked))
+    assert got[0] == got[1]
+    assert got[0][0] == (down("m", 30, max(1, 31 - limit)), True)
+
+
 @pytest.mark.parametrize("synced", [None, 0])
 def test_messages_that_this_server_wrote_meanwhile_do_not_hide_it(synced: int | None) -> None:
     """The connection between the two was cut, and people went on writing on both. As above,
@@ -447,6 +509,25 @@ def test_whoever_pages_back_gets_everything(seed: int) -> None:
         depths = [server.all[name].depth for name in got]
         assert depths == sorted(depths, reverse=True)
     assert set(server.everything(two.chance.choice(two.limits()))) == everything
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_a_new_room_begins_after_what_is_missing(seed: int) -> None:
+    two, everything = a_room(seed)
+    server = two.server
+    for joined in (True, False):
+        lacks = [name for name in server.here if not {*server.all[name].before} <= server.here]
+        depth = max((server.all[name].depth for name in lacks), default=0)
+        there = {name for name in server.here - server.rejected if server.all[name].depth >= depth}
+        limit = two.chance.choice(two.limits())
+        begins, more = server.sync(limit, joined=joined)
+        assert len(begins) == min(limit, len(there))
+        assert {*begins} <= there
+        assert min(server.all[name].depth for name in begins) >= max(
+            (server.all[name].depth for name in there - {*begins}), default=0
+        )
+        assert more or {*begins} == everything
+        two.page()  # some of what is missing may come before the next one asks
 
 
 @pytest.mark.parametrize("seed", range(60))

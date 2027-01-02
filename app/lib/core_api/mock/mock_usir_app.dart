@@ -115,7 +115,11 @@ class MockUsirApp with MockOpaque implements UsirApp {
     reportsApi
       ..communities = communitiesApi
       ..directory = directoryApi
-      ..chats = chatsApi;
+      ..chats = chatsApi
+      ..onSeen = () => noticeList.value = [
+        for (final notice in noticeList.value)
+          if (notice.kind != NoticeKind.reportDecided) notice,
+      ];
   }
 
   /// The version the mock core reports.

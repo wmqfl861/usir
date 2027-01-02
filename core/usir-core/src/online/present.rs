@@ -366,6 +366,7 @@ mod tests {
             login: None,
             new_phone: None,
             suspension: None,
+            report_decided: None,
             is_damaged: false,
             losses: None,
         });

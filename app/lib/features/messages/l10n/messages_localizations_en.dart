@@ -144,7 +144,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesNoNoticesHint =>
-      'Requests for private chats, applications to join, reports, changed identities and announcements of the operator show up here.';
+      'Requests for private chats, applications to join, reports, what came of yours, and changed identities show up here.';
 
   @override
   String get messagesNoticeRequest => 'Chat request';
@@ -162,7 +162,8 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesNoticeIdentity => 'Identity does not match';
 
   @override
-  String get messagesNoticeAnnouncement => 'Server announcement';
+  String get messagesNoticeReportDecided =>
+      'The operator dealt with your report';
 
   @override
   String messagesNoticeAbout(String what, String whom) {

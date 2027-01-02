@@ -156,7 +156,7 @@
   "@messagesNoNotices": {
     "description": "Shown on the page of notices when there are none."
   },
-  "messagesNoNoticesHint": "私聊请求、入群申请、举报、身份变化和运营者的公告会出现在这里。",
+  "messagesNoNoticesHint": "私聊请求、入群申请、举报、举报的结果和身份变化会出现在这里。",
   "@messagesNoNoticesHint": {
     "description": "Below messagesNoNotices."
   },
@@ -180,9 +180,9 @@
   "@messagesNoticeIdentity": {
     "description": "Kind of notice: the encryption identity of a contact changed."
   },
-  "messagesNoticeAnnouncement": "服务器公告",
-  "@messagesNoticeAnnouncement": {
-    "description": "Kind of notice: the operator of the user's server announced something."
+  "messagesNoticeReportDecided": "运营者处理了你的举报",
+  "@messagesNoticeReportDecided": {
+    "description": "Kind of notice: the operator of the user's server has decided about something that the user reported to them, maybe that nothing was wrong. It opens the page of reportsOperators, which has the outcome"
   },
   "messagesNoticeAbout": "{what}：{whom}",
   "@messagesNoticeAbout": {

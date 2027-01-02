@@ -394,6 +394,10 @@
   "@conversationFailed": {
     "description": "How far a message is."
   },
+  "conversationMayBeSent": "可能已发出",
+  "@conversationMayBeSent": {
+    "description": "How far a message in a channel is: the server did not answer when the phone sent it, so nobody knows whether the others have it. Below it says why the phone does not send it again by itself."
+  },
   "conversationNotRecalled": "没有撤回",
   "@conversationNotRecalled": {
     "description": "How far a message is: the user wanted to recall it, and the server refused. Everybody can still see it."
@@ -501,6 +505,10 @@
   "conversationSendNow": "发送",
   "@conversationSendNow": {
     "description": "Button that sends a message that waits."
+  },
+  "conversationSendAgain": "再发一次",
+  "@conversationSendAgain": {
+    "description": "Button that sends a message or a file again that may have arrived already (conversationMayBeSent). Then others may see it twice, as it says above the button."
   },
   "conversationNotReceivedText": "服务器的保留期过了，对方还没有来取，服务器已经把它删掉。对方打开 App 以后会自动再发一次。",
   "@conversationNotReceivedText": {

@@ -32,6 +32,8 @@ use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 use usir_types::{Result, UsirError};
 
+use crate::taking_in;
+
 /// How long connecting may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -170,8 +172,12 @@ fn watch(waiting: Arc<Waiting>) -> retry::Builder {
     }
 
     retry::for_host(Homeserver).no_budget().classify_fn(move |attempt| {
-        if attempt.status().is_some() && attempt.uri().path().ends_with("/sync") {
-            waiting.answer_comes();
+        if attempt.status().is_some() {
+            let is_sync = attempt.uri().path().ends_with("/sync");
+            if is_sync {
+                waiting.answer_comes();
+            }
+            taking_in::answer_comes(is_sync);
         }
         if attempt.error().is_some_and(is_untouched) {
             attempt.retryable()

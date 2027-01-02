@@ -10,6 +10,7 @@ import type { EvidenceItem } from "../src/evidence.tsx";
 import type { Told } from "../src/governance.ts";
 import type { DirectoryPath } from "../src/routes.ts";
 import {
+  ADVICE_TEXT,
   DIRECTORY_TEXT as D,
   EVIDENCE_LABELS,
   FILE_TEXT as F,
@@ -491,6 +492,7 @@ describe("the directory's reports", () => {
     expect(root.textContent).not.toContain("directory.usir.test");
     expect(root.textContent).toContain("夜跑团");
     expect(root.textContent).not.toContain("r_xxxxxxxxxxxxxxxxxxxxxx");
+    expect(root.querySelector(".advice")?.textContent).toContain(ADVICE_TEXT.listing);
 
     click(button(D.resolve));
     await note("已下架");
@@ -551,6 +553,8 @@ describe("the directory's reports", () => {
     await shows(D.empty);
     choose("resolved");
     await shows(D.reopen);
+    // What to do about it is only said as long as there is something to do.
+    expect(root.querySelector(".advice")).toBeNull();
   });
 
   it("are filtered by what they were made for, or begin with those", async () => {

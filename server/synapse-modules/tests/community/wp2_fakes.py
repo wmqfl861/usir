@@ -476,7 +476,7 @@ class FakeStateController:
     async def get_current_state_ids(
         self, room_id: str, state_filter: Any = None, await_full_state: bool = True
     ) -> dict[tuple[str, str], str]:
-        ids = self._server.rooms[room_id].state_ids()
+        ids = dict(sorted(self._server.rooms[room_id].state_ids().items()))
         return ids if state_filter is None else state_filter.filter_state(ids)
 
     async def get_state_ids_for_event(self, event_id: str) -> dict[tuple[str, str], str]:

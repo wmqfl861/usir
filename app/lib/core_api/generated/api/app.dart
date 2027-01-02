@@ -491,8 +491,8 @@ class Notice {
   /// What it is about.
   final NoticeKind kind;
 
-  /// The private chat (`ChatSummary::chat_id`), the community or the
-  /// announcement it concerns; opaque.
+  /// The private chat (`ChatSummary::chat_id`) or the community it
+  /// concerns; opaque. Empty for `NoticeKind::ReportDecided`.
   final String subjectId;
 
   /// When the last thing arrived that it is about, milliseconds since the
@@ -545,8 +545,12 @@ enum NoticeKind {
   /// notice: the list of chats has them.
   identityChanged,
 
-  /// An announcement of the server's operator.
-  operatorAnnouncement,
+  /// The operator of the account's server has decided about something that
+  /// the user reported to them (`ReportsApi::handed_in`). The notice goes
+  /// once the user has seen what came of it there, however many there are.
+  /// What the operator announces to everybody gives no notice
+  /// (`Announcement::unread`).
+  reportDecided,
 }
 
 /// Where the account stands.

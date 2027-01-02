@@ -344,6 +344,8 @@ pub async fn whoever_reported_sees_their_own<H: ServerHarness>(h: &H) {
     let ids = theirs.iter().map(|own| &own.report_id).collect::<Vec<_>>();
     assert_eq!(ids, [&others.report_id]);
     assert_eq!(code(server.own_reports(Some("nowhere")).await), "M_INVALID_PARAM");
+    // Nobody has decided about any of them.
+    assert_eq!(server.standing().await.unwrap().report_decided, None);
 }
 
 pub async fn reports_need_a_login<H: ServerHarness>(h: &H) {
