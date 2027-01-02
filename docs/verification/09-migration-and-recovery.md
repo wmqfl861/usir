@@ -80,7 +80,7 @@ G1 之前要拿到的结论，和各到了哪一步：
 
 ### 断在中间，换了又换
 
-上面都是从头走到底的。断在中间的有三份随机的测试：一个常规账号（`core/usir-security/src/provider/tests/walking.rs`）、一个密钥身份（`core/usir-security/src/provider/tests/walking_keys.rs`），和聊着天的两个人，走的是整个 App（`core/usir-core/src/online/tests/walking.rs`）。几年里换手机、回到以前的手机、丢手机、更换密钥、重新设置加密，次序是随机的，随时断网、丢回答、写不进存档、关掉 App；隔几步核对账号取不取得回，手机说的对不对，带过来的消息少没少，两个人还聊不聊得通。
+上面都是从头走到底的。断在中间的有三份随机的测试：一个常规账号（`core/usir-security/src/provider/tests/walking.rs`）、一个密钥身份（`core/usir-security/src/provider/tests/walking_keys.rs`），和聊着天的两个人，走的是整个 App（`core/usir-core/src/online/tests/walking.rs`）。几年里换手机、回到以前的手机、丢手机、更换密钥、重新设置加密，次序是随机的，随时断网、丢回答、写不进存档、关掉 App，或者离开它、让 iPhone 把它挂起；隔几步核对账号取不取得回，手机说的对不对，带过来的消息少没少，两个人还聊不聊得通。
 
 这样找出十几处不对的，都改好了，多半是要两件事碰在一起才出的：做到一半断了，接着又换了手机。改好以后前两份各走了三千段，第三份走了一千多段，没有再出错；每晚换新的接着走。还取不回来的几种情形，写在 [wp4-restore.md](../threat-models/wp4-restore.md) 的 R8。
 
