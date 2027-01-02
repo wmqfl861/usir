@@ -32,6 +32,22 @@ listeners:
 # also while Synapse restarts; Synapse's answer is the same.
 serve_server_wellknown: true
 
+# A server that does not answer Synapse leaves alone for a while, longer with every
+# further failure: by default for 10 minutes at first and for a week at most. Ours
+# say hello when they are back, and with that it is over at once
+# (usir_synapse/common/reconnect.py). For all others: a minute at first, and never more
+# than two hours. Not an hour or less, though: once it waits for longer than an
+# hour, Synapse stops keeping in memory all that is to be sent there.
+# What it is just sending, it tries again for some nine minutes before that, by
+# default a minute apart. An upgrade takes a server away for less than a minute
+# (RELEASES.md): here it is ten seconds, and as many more times.
+# baseline.yaml sets no `federation`; this key would replace all of it.
+federation:
+  destination_min_retry_interval: 1m
+  destination_max_retry_interval: 2h
+  max_long_retry_delay: 10s
+  max_long_retries: 50
+
 # Signing keys of other servers are fetched from those servers themselves. A
 # notary such as matrix.org would learn which servers this one talks to.
 trusted_key_servers: []

@@ -45,6 +45,12 @@ class Server:
         self.others: dict[str, str] = {}
         self._process: subprocess.Popen[bytes] | None = None
         self._backup: Path = directory / "backup"
+        #: When it tries another one again. That one may just be starting
+        #: (server/deploy/dev/synapse/common.yaml).
+        self.federation: dict[str, Any] = {
+            "destination_min_retry_interval": "2s",
+            "destination_max_retry_interval": "30s",
+        }
         _certificate(directory / "tls.pem")
 
     def start(self) -> None:
@@ -70,11 +76,7 @@ class Server:
             "tls_private_key_path": pem,
             "federation_verify_certificates": False,
             "ip_range_whitelist": ["127.0.0.0/8", "::1/128"],
-            # The other one may just be starting (server/deploy/dev/synapse/common.yaml).
-            "federation": {
-                "destination_min_retry_interval": "2s",
-                "destination_max_retry_interval": "30s",
-            },
+            "federation": self.federation,
         }
         # Of the other one everybody joins every room by themselves.
         config["rc_joins"]["local"] = config["rc_joins"]["remote"]
