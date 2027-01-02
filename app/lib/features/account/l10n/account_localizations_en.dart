@@ -848,6 +848,10 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'It takes your 12 words, the key file, or a backup file of this account.';
 
   @override
+  String get accountLoginForgotten =>
+      'This phone no longer knows how you logged in to this account. To go on with it, export your messages, remove the account from this phone, log in, and then import them.';
+
+  @override
   String get accountLogInWithBackup => 'Log in with the 12 words or a key file';
 
   @override

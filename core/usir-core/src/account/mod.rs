@@ -494,7 +494,9 @@ impl Account {
         }
         let Some(archive) = archive else { return Ok(None) };
         let written = archive.setting(LOGIN_IDENTITY).await?;
-        Ok(written.and_then(|written| serde_json::from_value(written).ok()))
+        let written = written.and_then(|written| serde_json::from_value(written).ok());
+        let is_key = || account.is_some_and(|known| known.is_key_identity());
+        Ok(written.or_else(|| is_key().then_some(LoginIdentity::Key)))
     }
 
     /// Whether [`Self::enter`] is open to an account on `server` with

@@ -1140,7 +1140,7 @@ abstract class AccountLocalizations {
   /// The same in full: both possible reasons, and that nothing is lost
   ///
   /// In zh, this message translates to:
-  /// **'服务器的运营者让每台手机都重新登录，或者这台手机上的登录信息坏了，修复聊天记录时也没能留住。聊天记录还在，登录以后接着用。不要删掉 App：删了，记录就没有了。'**
+  /// **'服务器的运营者让每台手机都重新登录，或者这台手机上的登录信息坏了、修复聊天记录时没能留住。聊天记录还在，登录以后接着用。不要删掉 App：删了，记录就没有了。'**
   String get accountLogInAgainText;
 
   /// Page about a phone that the server does not know any more
@@ -1340,6 +1340,12 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'要用 12 个词、密钥文件，或者这个账号的备份文件。'**
   String get accountLogInAgainBackup;
+
+  /// Instead of the way the account logs in, where a repair of the message history has lost that; the buttons below export the messages and delete the account from this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'手机不记得你是怎样登录这个账号的了。想接着用它，请先导出聊天记录，把账号从这台手机上删掉，登录以后再导入。'**
+  String get accountLoginForgotten;
 
   /// Button: the key on this phone is no good, log in with the backup of it
   ///

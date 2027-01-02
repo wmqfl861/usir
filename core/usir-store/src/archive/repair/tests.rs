@@ -258,7 +258,7 @@ fn the_new_file_is_in_order() {
             file.write_all_at(&vec![0; 4096 * count as usize], 4096 * first)
                 .unwrap();
         }
-        let repaired = repair(dir.path(), &key, &|_, _| Ok(()), |_| None).unwrap();
+        let repaired = repair(dir.path(), &key, &|_, _| Ok(()), |_| Vec::new()).unwrap();
         assert_eq!(repaired.damaged_pages > 0, seed > 0);
         let conn = connection::open(&path, &key, Access::Write).unwrap();
         let ok = vec![vec![Value::Text("ok".to_owned())]];
@@ -288,7 +288,7 @@ fn a_newer_archive_stays_as_it_is() {
         .unwrap();
     drop(conn);
     let before = fs::read(&path).unwrap();
-    let refused = repair(dir.path(), &key, &|_, _| Ok(()), |_| None).unwrap_err();
+    let refused = repair(dir.path(), &key, &|_, _| Ok(()), |_| Vec::new()).unwrap_err();
     assert_eq!(refused.code, codes::TOO_NEW);
     assert!(fs::read(&path).unwrap() == before);
 }
@@ -323,7 +323,7 @@ fn what_is_stopped_changes_nothing() {
                 false => Ok(()),
             }
         };
-        let stopped = match repair(dir.path(), &key, &progress, |_| None) {
+        let stopped = match repair(dir.path(), &key, &progress, |_| Vec::new()) {
             Err(stopped) => stopped,
             Ok(repaired) => {
                 assert!(!repaired.lost.is_empty() && fs::read(&path).unwrap() != before);

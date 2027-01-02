@@ -16,7 +16,7 @@ use usir_types::archive::Mutation;
 use usir_types::{Archive, DeviceId, Result, UsirError};
 
 use super::places::{Kind, Place};
-use super::{Account, Inner, Reason, State};
+use super::{Account, Inner, LOGIN_IDENTITY, Reason, State};
 
 /// The setting that has the [`Note`]. It stays on this phone.
 const NOTE: &str = "device.repair";
@@ -149,12 +149,23 @@ impl Inner {
         self.let_go(archive, login, LETS_GO).await;
 
         let device = entry.device.as_ref().filter(|_| file.ended.is_none());
-        let note = {
+        let identity = match device {
+            Some(device) => self.identity_of(device).await,
+            None => None,
+        };
+        let settings = {
             let device = device.map(|device| device.id.clone());
-            move |repaired: &Repaired| Some((NOTE.to_owned(), Note::of(repaired, device).to_json()?))
+            move |repaired: &Repaired| {
+                let note = Note::of(repaired, device).to_json();
+                let identity = identity.map(|identity| serde_json::to_value(identity).expect("JSON"));
+                let settings = [(NOTE, note), (LOGIN_IDENTITY, identity)].into_iter();
+                settings
+                    .filter_map(|(key, value)| Some((key.to_owned(), value?)))
+                    .collect()
+            }
         };
         let config = self.places.archive(&Place::new(Kind::Archive, &entry.archive));
-        let repaired = SqlArchive::repair(&config, &*self.secrets, progress, note).await;
+        let repaired = SqlArchive::repair(&config, &*self.secrets, progress, settings).await;
 
         // Its stores are opened anew: what the syncs have brought and nobody
         // has stored comes again only then.

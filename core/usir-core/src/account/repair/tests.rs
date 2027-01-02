@@ -12,7 +12,9 @@ use usir_types::{ConversationId, MessageId, RoomId, SecretStore as _, Timestamp}
 
 use super::*;
 use crate::account::Phase;
-use crate::test_phone::{ALICE, Gone, Phone, World, devices_of, eventually, has_note, in_time, stands, take_note};
+use crate::test_phone::{
+    ALICE, Gone, Phone, World, by_mail, devices_of, eventually, has_note, in_time, stands, take_note,
+};
 
 const MESSAGES: u64 = 300;
 
@@ -142,6 +144,8 @@ async fn whatever_page_is_lost_the_account_goes_on() {
             let losses = account.state().losses.unwrap_or_default();
             assert_eq!(count(&account).await + losses.messages, MESSAGES, "{page}");
             assert_eq!(has_note(&account).await, !losses.settings, "{page}");
+            let identity = account.login_identity().await.unwrap();
+            assert_eq!(identity, Some(by_mail(ALICE)), "{page}");
             phone.close(account).await;
             account = phone.open().await;
         }
@@ -199,8 +203,9 @@ async fn what_is_gone_is_said_until_the_user_has_seen_it() {
     for says in [Some(losses), None] {
         for _ in 0..2 {
             assert_eq!(account.state().losses, says);
-            // That was a setting as well.
-            assert_eq!(account.login_identity().await.unwrap(), None);
+            // That was a setting as well. The login has said it again.
+            let identity = account.login_identity().await.unwrap();
+            assert_eq!(identity, Some(by_mail(ALICE)));
             phone.close(account).await;
             account = phone.open().await;
         }
@@ -209,6 +214,30 @@ async fn what_is_gone_is_said_until_the_user_has_seen_it() {
         account.forget_losses().await.unwrap();
         assert_eq!(states.has_changed().unwrap(), says.is_some());
     }
+}
+
+/// The login is over before the repair, and nobody says any more how the user
+/// did that. They can all the same.
+#[tokio::test]
+async fn what_can_only_be_read_stays_so() {
+    const LOGGED_OUT: (Phase, Option<Reason>) = (Phase::ReadOnly, Some(Reason::LoggedOut));
+    let world = World::new();
+    let (phone, ..) = alices_phone(&world).await;
+    phone.loses(&world, Gone::Settings).await;
+    let mut account = phone.open().await;
+    account.log_out(true).await.unwrap();
+    repair(&account).await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(stands(&account), LOGGED_OUT);
+        assert!(account.state().losses.unwrap().settings);
+        assert_eq!(account.login_identity().await.unwrap(), None);
+        phone.close(account).await;
+        account = phone.open().await;
+    }
+    world.log_in(&account, ALICE).await.unwrap();
+    assert_eq!(stands(&account), SIGNED_IN);
+    assert_eq!(count(&account).await, MESSAGES);
+    assert_eq!(account.login_identity().await.unwrap(), Some(by_mail(ALICE)));
 }
 
 /// A damaged page shows only when somebody asks for what is on it.

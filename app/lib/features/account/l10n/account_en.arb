@@ -207,6 +207,7 @@
   "accountLogInAgainCode": "“Log in again” sends a code there.",
   "accountLogInAgainStoredKey": "The key is still on this phone, so you do not need the 12 words.",
   "accountLogInAgainBackup": "It takes your 12 words, the key file, or a backup file of this account.",
+  "accountLoginForgotten": "This phone no longer knows how you logged in to this account. To go on with it, export your messages, remove the account from this phone, log in, and then import them.",
   "accountLogInWithBackup": "Log in with the 12 words or a key file",
   "accountErrorGone": "The server no longer has your account, so you cannot log in to it again. The messages on this phone are as they were, and you can still read them.",
   "accountErrorNotSameAccount": "That was not the same {service} account as before, or the account it belonged to was deleted. Nothing has changed on this phone.",

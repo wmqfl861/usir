@@ -184,7 +184,7 @@ enum Thing {
 
 /// Repairs the archive in `place`.
 async fn repair(place: &TestArchive) -> Result<Repaired> {
-    SqlArchive::repair(&place.config(), &place.keys, |_, _| Ok(()), |_| None).await
+    SqlArchive::repair(&place.config(), &place.keys, |_, _| Ok(()), |_| Vec::new()).await
 }
 
 /// The messages that `repaired` says to be lost.
@@ -547,7 +547,7 @@ fn an_archive_that_nobody_can_repair_stays_as_it_is() {
         // Whoever does not wait for it any more has the archive back soon.
         place.keys.put(TestArchive::KEY, key).await.unwrap();
         let config = place.config();
-        let mut repairs = Box::pin(SqlArchive::repair(&config, &place.keys, |_, _| Ok(()), |_| None));
+        let mut repairs = Box::pin(SqlArchive::repair(&config, &place.keys, |_, _| Ok(()), |_| Vec::new()));
         assert!(futures::poll!(repairs.as_mut()).is_pending());
         drop(repairs);
         let archive = loop {
@@ -580,7 +580,7 @@ fn it_says_how_far_it_is() {
             tell.send((done, all)).unwrap();
             Ok(())
         };
-        let repaired = SqlArchive::repair(&place.config(), &place.keys, progress, |_| None)
+        let repaired = SqlArchive::repair(&place.config(), &place.keys, progress, |_| Vec::new())
             .await
             .unwrap();
         assert_eq!((repaired.messages, repaired.damaged_pages), (1500, 0));
@@ -605,7 +605,7 @@ fn the_new_archive_says_what_happened() {
         };
         archive.commit(vec![earlier]).await.unwrap();
         drop(archive);
-        let note = |repaired: &Repaired| Some(("device.repair".to_owned(), json!(repaired.messages)));
+        let note = |repaired: &Repaired| vec![("device.repair".to_owned(), json!(repaired.messages))];
         let repaired = SqlArchive::repair(&place.config(), &place.keys, |_, _| Ok(()), note).await;
         let archive = place.open().await.unwrap();
         let said = archive.setting("device.repair").await.unwrap();

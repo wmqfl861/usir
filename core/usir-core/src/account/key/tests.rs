@@ -8,14 +8,16 @@ use std::fs;
 use usir_security::mnemonic::{self, Language};
 use usir_security::seed::IdentitySeed;
 use usir_security::stored_key::codes as key_codes;
+use usir_types::archive::Mutation;
 use usir_types::secret_store::codes as store_codes;
-use usir_types::{Clock, MatrixGateway, SecretBytes, SecretStore};
+use usir_types::{Archive, Clock, MatrixGateway, SecretBytes, SecretStore};
 
+use super::super::LOGIN_IDENTITY;
 use super::*;
 use crate::login::codes;
 use crate::test_phone::{
-    ALICE, KEY, KEY_NAME, NAME, NEW_KEY, Phone, SEED_NAME, Then, World, eventually, from_words, has_note, key_identity,
-    stands, take_note,
+    ALICE, Gone, KEY, KEY_NAME, NAME, NEW_KEY, Phone, SEED_NAME, Then, World, eventually, from_words, has_note,
+    key_identity, stands, take_note,
 };
 
 const ENGLISH: MnemonicLanguage = MnemonicLanguage::English;
@@ -607,6 +609,38 @@ async fn a_lost_archive_does_not_lose_the_account() {
         let account = restart(&phone, account).await;
         assert!(account.state().login.is_some());
         assert_eq!(phone.key().await, Some(key_identity(KEY)));
+    }
+}
+
+/// The key is not in the archive, and brings the user back when something is
+/// lost there that the login cannot go on without.
+#[tokio::test]
+async fn a_repair_leaves_the_key() {
+    for gone in [Gone::Settings, Gone::Login] {
+        let world = World::new();
+        let (phone, account) = keys_phone(&world).await;
+        phone.close(account).await;
+        phone.loses(&world, gone).await;
+        let account = phone.open().await;
+        account.repair_archive(|_, _| Ok(())).await.unwrap();
+        assert_eq!(account.login_identity().await.unwrap(), Some(LoginIdentity::Key));
+        if gone == Gone::Login {
+            assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
+            let key = account.key_to_log_in_again().await.unwrap().unwrap();
+            enter(&world, &account, key).await.unwrap();
+        }
+        assert_eq!(stands(&account), (Phase::SignedIn, None));
+        assert_eq!(phone.key().await, Some(key_identity(KEY)));
+
+        // Nobody needs the setting to know that, also after the login.
+        account.log_out(true).await.unwrap();
+        let forget = Mutation::SetSetting {
+            key: LOGIN_IDENTITY.to_owned(),
+            value: None,
+        };
+        let archive = account.state().archive.unwrap();
+        archive.commit(vec![forget]).await.unwrap();
+        assert_eq!(account.login_identity().await.unwrap(), Some(LoginIdentity::Key));
     }
 }
 

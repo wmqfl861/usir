@@ -652,7 +652,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountLogInAgainText =>
-      '服务器的运营者让每台手机都重新登录，或者这台手机上的登录信息坏了，修复聊天记录时也没能留住。聊天记录还在，登录以后接着用。不要删掉 App：删了，记录就没有了。';
+      '服务器的运营者让每台手机都重新登录，或者这台手机上的登录信息坏了、修复聊天记录时没能留住。聊天记录还在，登录以后接着用。不要删掉 App：删了，记录就没有了。';
 
   @override
   String get accountDeviceGoneHeading => '账号不在这台手机上了';
@@ -777,6 +777,10 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountLogInAgainBackup => '要用 12 个词、密钥文件，或者这个账号的备份文件。';
+
+  @override
+  String get accountLoginForgotten =>
+      '手机不记得你是怎样登录这个账号的了。想接着用它，请先导出聊天记录，把账号从这台手机上删掉，登录以后再导入。';
 
   @override
   String get accountLogInWithBackup => '用 12 个词或者密钥文件登录';

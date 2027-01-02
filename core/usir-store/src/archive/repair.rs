@@ -83,8 +83,9 @@ impl SqlArchive {
     /// Copies all that can still be read of the archive of `config` into a new
     /// file, which takes the place of the damaged one; that one is gone then.
     /// `progress` hears how much is done, and how much there is to do, and
-    /// stops it with an error. `note` gives a setting for the new archive that
-    /// says what has happened: the app can end before it has the answer.
+    /// stops it with an error. `settings` gives those that the new archive
+    /// gets in any case, such as one that says what has happened: the app can
+    /// end before it has the answer.
     ///
     /// Nothing changes until the end: when this fails, and when it is dropped
     /// or the app ends before that, the archive stays as it is. Nobody has it
@@ -102,7 +103,7 @@ impl SqlArchive {
         config: &ArchiveConfig,
         secrets: &dyn SecretStore,
         progress: impl Fn(u64, u64) -> Result<()> + Send + 'static,
-        note: impl FnOnce(&Repaired) -> Option<(String, Json)> + Send + 'static,
+        settings: impl FnOnce(&Repaired) -> Vec<(String, Json)> + Send + 'static,
     ) -> Result<Repaired> {
         let dir = config.dir.canonicalize().map_err(|e| match e.kind() {
             io::ErrorKind::NotFound => UsirError::not_found("archive: there is none"),
@@ -121,7 +122,7 @@ impl SqlArchive {
                 true => Err(UsirError::internal("archive: nobody waits for the repair any more")),
                 false => progress(done, all),
             };
-            let repaired = repair(&dir, &key, &progress, note);
+            let repaired = repair(&dir, &key, &progress, settings);
             if repaired.is_err() {
                 let _ = remove(&dir, NEW);
             }
@@ -177,7 +178,7 @@ fn repair(
     dir: &Path,
     key: &ArchiveKey,
     progress: &dyn Fn(u64, u64) -> Result<()>,
-    note: impl FnOnce(&Repaired) -> Option<(String, Json)>,
+    settings: impl FnOnce(&Repaired) -> Vec<(String, Json)>,
 ) -> Result<Repaired> {
     let failed = |e: &io::Error| file_error("read the damaged file", e);
     let log = dir.join(format!("{FILE_NAME}{}", BESIDE[0]));
@@ -217,7 +218,7 @@ fn repair(
     let tx = conn.transaction().map_err(|e| error("repair", &e))?;
     let looks = |done, parts| progress(count + (all - count) * done / parts, all);
     let repaired = copy.finish(&tx, &pages, &looks)?;
-    if let Some((key, value)) = note(&repaired) {
+    for (key, value) in settings(&repaired) {
         set_setting(&tx, &key, Some(&value)).map_err(|e| error("repair", &e))?;
     }
     tx.commit().map_err(|e| error("repair", &e))?;

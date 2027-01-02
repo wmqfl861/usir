@@ -56,6 +56,10 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
   StreamSubscription<SessionState>? _subscription;
   SessionState? _session;
   LoginIdentity? _login;
+
+  /// Whether the phone does not know how the account logs in: a repair of its
+  /// messages has lost that, and there was no login any more to ask.
+  bool _isForgotten = false;
   HumanCheck? _humanCheck;
 
   @override
@@ -91,7 +95,11 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
 
   Future<void> _loadLogin() => _load.run(() async {
     final login = await _core!.auth().loginIdentity();
-    if (mounted) setState(() => _login = login);
+    if (!mounted) return;
+    setState(() {
+      _login = login;
+      _isForgotten = login == null;
+    });
   });
 
   Future<void> _go(String server, LoginIdentity login) {
@@ -348,6 +356,11 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
     final login = _login;
     if (login == null) {
       return [
+        if (_isForgotten)
+          NoticeCard(
+            key: const Key('readOnly.forgotten'),
+            text: texts.accountLoginForgotten,
+          ),
         if (_load.error case final error?)
           ErrorNotice(
             error: error,
@@ -410,6 +423,12 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
       rank: ButtonRank.secondary,
       onPressed: () => openPage<void>(context, const BackupPage()),
     );
+    final remove = UsirButton(
+      key: const Key('readOnly.remove'),
+      label: SecurityLocalizations.of(context).securityRemoveAccount,
+      rank: ButtonRank.secondary,
+      onPressed: () => openPage<void>(context, const RemoveAccountPage()),
+    );
     // Where the operator says for what they suspend and close accounts, and
     // how to write to them.
     UsirButton? appeal([ButtonRank rank = ButtonRank.plain]) =>
@@ -425,12 +444,7 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
         reason == SessionReason.accountGone) {
       return [
         export,
-        UsirButton(
-          key: const Key('readOnly.remove'),
-          label: SecurityLocalizations.of(context).securityRemoveAccount,
-          rank: ButtonRank.secondary,
-          onPressed: () => openPage<void>(context, const RemoveAccountPage()),
-        ),
+        remove,
         if (reason == SessionReason.accountGone) ?appeal(),
       ];
     }
@@ -444,7 +458,7 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
           busy: _logIn.running,
           onPressed: () => _useBackup(server),
         )
-      else
+      else if (!_isForgotten)
         UsirButton(
           key: const Key('readOnly.logIn'),
           label: texts.accountLogInAgain,
@@ -452,6 +466,7 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
           onPressed: login == null ? null : () => _go(server, login),
         ),
       export,
+      if (_isForgotten) remove,
       if (reason == SessionReason.accountStopped) ?appeal(),
     ];
   }

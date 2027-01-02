@@ -213,7 +213,7 @@ impl Inner {
                     .await?;
                 self.keep_key(key).await?;
             }
-            self.keep_device(&stores, &store_key, session).await?;
+            self.keep_device(&stores, &store_key, session, identity).await?;
             let setting = Mutation::SetSetting {
                 key: LOGIN_IDENTITY.to_owned(),
                 value: Some(serde_json::to_value(identity).expect("JSON")),

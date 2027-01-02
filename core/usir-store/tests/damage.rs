@@ -76,7 +76,7 @@ fn a_damaged_page_loses_only_what_stood_there() {
         drop(archive);
 
         let config = place.config();
-        let repaired = SqlArchive::repair(&config, &place.keys, |_, _| Ok(()), |_| None).await;
+        let repaired = SqlArchive::repair(&config, &place.keys, |_, _| Ok(()), |_| Vec::new()).await;
         let archive = place.open().await.unwrap();
         let there = archive.messages(&c, all).await.unwrap().len();
         assert_eq!(there as u64, repaired.unwrap().messages);

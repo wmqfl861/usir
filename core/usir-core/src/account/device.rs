@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use super::file::DeviceEntry;
 use super::places::{Kind, Place, Places};
-use super::{Inner, Known, Login};
+use super::{Inner, Known, Login, LoginIdentity};
 use crate::OsRng;
 
 /// What the stores of a device are encrypted with.
@@ -29,6 +29,9 @@ struct Secret {
     /// Base64url.
     store_key: String,
     session: Session,
+    /// How the user logged in. The archive says that; this is for one that
+    /// has lost it ([`Account::repair_archive`](super::Account::repair_archive)).
+    identity: Option<LoginIdentity>,
 }
 
 impl Secret {
@@ -111,14 +114,33 @@ impl Inner {
     }
 
     /// Keeps what [`Self::open_device`] needs for the device in `stores`,
-    /// which has logged in.
-    pub(super) async fn keep_device(&self, stores: &Place, key: &StoreKey, session: Session) -> Result<()> {
+    /// which has logged in with `identity`.
+    pub(super) async fn keep_device(
+        &self,
+        stores: &Place,
+        key: &StoreKey,
+        session: Session,
+        identity: &LoginIdentity,
+    ) -> Result<()> {
         let secret = Secret {
             store_key: b64::encode(&**key),
             session,
+            identity: Some(identity.clone()),
         };
         let secret = serde_json::to_vec(&secret).map_err(|_| UsirError::internal("the secret of a device"))?;
         self.secrets.put(&stores.secret(), SecretBytes::new(secret)).await
+    }
+
+    /// How the user logged in to the device of `entry`, if that can be read.
+    pub(super) async fn identity_of(&self, entry: &DeviceEntry) -> Option<LoginIdentity> {
+        /// Of a [`Secret`] only that.
+        #[derive(Deserialize)]
+        struct Read {
+            identity: Option<LoginIdentity>,
+        }
+        let stores = Place::new(Kind::Device, &entry.stores);
+        let secret = self.secrets.get(&stores.secret()).await.ok()??;
+        serde_json::from_slice::<Read>(secret.expose()).ok()?.identity
     }
 
     /// The device of `entry`, logged in as before; `None` when something that
