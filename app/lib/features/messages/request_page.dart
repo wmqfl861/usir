@@ -82,7 +82,7 @@ class _RequestPageState extends State<RequestPage> {
     });
     if (!mounted) return;
     if (accepted) {
-      replacePage<void>(context, PrivateChatPage(chatId: chat.chatId));
+      replacePageOf(context, PrivateChatPage(chatId: chat.chatId));
     } else {
       setState(() => _answered = null);
     }
@@ -96,7 +96,7 @@ class _RequestPageState extends State<RequestPage> {
     if (!mounted) return;
     if (declined) {
       toast(context, MessagesLocalizations.of(context).messagesDeclinedToast);
-      closePage(context);
+      closePageOf<void>(context);
     } else {
       setState(() => _answered = null);
     }
@@ -113,7 +113,7 @@ class _RequestPageState extends State<RequestPage> {
     );
     if (!mounted) return;
     if (blocked) {
-      closePage(context);
+      closePageOf<void>(context);
     } else {
       setState(() => _answered = null);
     }

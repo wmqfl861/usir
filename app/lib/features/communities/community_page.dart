@@ -73,7 +73,7 @@ class _CommunityPageState extends State<CommunityPage> {
     if (!sure || !await _out() || !mounted) return;
     // It is off the list now, unless the user was in it before.
     toast(context, texts.communitiesDeclined);
-    closePage(context);
+    closePageOf<void>(context);
   }
 
   /// Blocks first: who sent the invitation is known only for as long as it
@@ -90,7 +90,7 @@ class _CommunityPageState extends State<CommunityPage> {
       name: inviterName(context, inviter),
       also: CommunitiesLocalizations.of(context).communitiesBlockInviterText,
     );
-    if (blocked && await _out() && mounted) closePage(context);
+    if (blocked && await _out() && mounted) closePageOf<void>(context);
   }
 
   Future<void> _onWithdraw() async {
@@ -127,7 +127,7 @@ class _CommunityPageState extends State<CommunityPage> {
     );
     if (!deleted || !mounted) return;
     toast(context, texts.communitiesDeleted);
-    closePage(context);
+    closePageOf<void>(context);
   }
 
   /// Takes the user out of the invitation or the application.
