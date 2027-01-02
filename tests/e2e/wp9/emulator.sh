@@ -45,6 +45,28 @@ until_true() {
   done
 }
 
+# again_after_a_crash <argument of the script...>: goes on with the script, and does all of it
+# once more when it has failed and Android itself has crashed meanwhile. The emulator's graphics
+# have brought down Android 7 like that. Comes before the script does anything.
+again_after_a_crash() {
+  local before status=0
+  [ -z "${USIR_GOES_AGAIN:-}" ] || return 0
+  export USIR_GOES_AGAIN=1
+  before="$(system_crashes)"
+  "$0" "$@" || status=$?
+  if [ "$status" != 0 ] && [ "$(system_crashes)" -gt "$before" ]; then
+    echo 'Android itself has crashed on this emulator: all of it once more' >&2
+    until_true 180 is_up || fail 'Android does not come back'
+    status=0
+    "$0" "$@" || status=$?
+  fi
+  exit "$status"
+}
+system_crashes() {
+  shell 'logcat -b crash -d' | grep -cE '>>> system_server <<<|FATAL EXCEPTION IN SYSTEM PROCESS' || true
+}
+is_up() { [ -n "$(shell 'pm path android' 2>/dev/null)" ] && [ -n "$(front)" ]; }
+
 # The window that has the keyboard, such as "org.usir.app/org.usir.app.MainActivity".
 front() { shell 'dumpsys window' | sed -n 's/.*mCurrentFocus=Window{[^ ]* [^ ]* \(.*\)}.*/\1/p' | tail -n 1; }
 in_front() { grep -q "$1" <<<"$(front)"; }

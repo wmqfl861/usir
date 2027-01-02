@@ -33,6 +33,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 # shellcheck source=tests/e2e/wp9/emulator.sh
 . "$here/emulator.sh"
+again_after_a_crash "$@"
 website="$(sed -n "s/.*websiteDomain = '\(.*\)';/\1/p" "$root/app/lib/generated/usir_constants.g.dart")"
 
 # Before Android 8 one switch lets all apps install others, and emulators have it on.

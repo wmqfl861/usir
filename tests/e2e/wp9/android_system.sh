@@ -28,6 +28,7 @@ log="$(realpath -m "$2")"
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 # shellcheck source=tests/e2e/wp9/emulator.sh
 . "$root/tests/e2e/wp9/emulator.sh"
+again_after_a_crash "$@"
 pin=2580
 caller=5550100
 # More that the phone has: one by itself, and two in one local network. The test knows them, too.

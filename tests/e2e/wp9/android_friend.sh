@@ -38,6 +38,7 @@ apk="${2:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=tests/e2e/wp9/emulator.sh
 . "$here/emulator.sh"
+again_after_a_crash "$@"
 # shellcheck source=tests/e2e/wp8/servers.sh
 . "$here/../wp8/servers.sh"
 

@@ -31,11 +31,12 @@ if [ $# -lt 3 ]; then
 fi
 serial="$1"
 logs="$(realpath "$2")"
-shift 2
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 # shellcheck source=tests/e2e/wp9/emulator.sh
 . "$here/emulator.sh"
+again_after_a_crash "$@"
+shift 2
 apkanalyzer="${ANDROID_HOME:+$ANDROID_HOME/cmdline-tools/latest/bin/}apkanalyzer"
 
 trap '"$adb" -s "$serial" uninstall "$package" >/dev/null 2>&1 || true' EXIT

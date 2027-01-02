@@ -48,6 +48,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 # shellcheck source=tests/e2e/wp9/emulator.sh
 . "$here/emulator.sh"
+again_after_a_crash "$@"
 # Nobody is logged in.
 expected='a message: not_set_up'
 
