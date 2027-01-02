@@ -11,9 +11,9 @@
 # (flutter/flutter#181771; it happened in one of the first two runs here).
 # When it has waited $DEVICE_TEST_VM_SERVICE_WAIT seconds (default 180) the
 # test is stopped and started again, at most three attempts in all. It is also
-# started again when Xcode had no time to tell the tool how it builds: that may
-# take a minute, and a Mac on which a simulator has just started is slow. The
-# log file keeps every attempt.
+# started again when it has not begun because Xcode had no time to tell the tool
+# how it builds: that may take a minute, and a Mac on which a simulator has just
+# started is slow. The log file keeps every attempt.
 #
 # A test that has failed is printed at once. GitHub writes the time before it,
 # with which tools/ci/failed_steps.py finds it in the phone's own log.
@@ -126,7 +126,10 @@ for attempt in $(seq "$attempts"); do
     status=0
     wait "$pid" || status=$?
     tell_failed
-    if [ "$status" -ne 0 ] && grep -q 'Unexpected failure to get Xcode build settings' <<<"$(tail -n "+$first" "$log")"; then
+    # The tool goes on without an answer in places, and the test may run all the same.
+    this=$(tail -n "+$first" "$log")
+    if [ "$status" -ne 0 ] && ! grep -q 'VM Service URL on device' <<<"$this" &&
+      grep -q 'Unexpected failure to get Xcode build settings' <<<"$this"; then
       echo "== Xcode did not tell the flutter tool in time how it builds" | tee -a "$log"
       continue
     fi

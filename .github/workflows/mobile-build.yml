@@ -424,7 +424,9 @@ jobs:
         if: env.PACKAGES == 'true'
         timeout-minutes: 15
         run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install caddy coturn mailpit postgresql@18
+          programs() { HOMEBREW_NO_AUTO_UPDATE=1 brew install caddy coturn mailpit postgresql@18; }
+          # A download breaks off once in a while.
+          programs || programs || programs
           echo "$(brew --prefix postgresql@18)/bin" >> "$GITHUB_PATH"
           pip install -r server/synapse-modules/requirements-dev.txt
       - name: the app on a real server
