@@ -331,6 +331,10 @@ pub(super) struct End {
     pub(super) applicants: BTreeSet<UserId>,
     /// Everybody else who was ever there.
     pub(super) others: BTreeMap<UserId, There>,
+    /// A dissolution time the operator's scheduled close wrote over the owner's
+    /// own. A phone that saw the owner dissolve it by hand, then went to a
+    /// terminal state and stopped listening, may still show that earlier time.
+    pub(super) also: Option<Timestamp>,
 }
 
 /// The reconciler of one community. See the module documentation.
@@ -538,7 +542,15 @@ impl Reconciler {
 
     fn look_at_all(&mut self) {
         let (now, space) = (self.clock.now(), self.space.clone());
+        let mut overwritten = None;
         if self.desired().closes().is_some_and(|at| at <= now) {
+            // The scheduled close dissolves it now, even when the owner already
+            // dissolved it by hand: the operator's mark is written over theirs,
+            // so keep the owner's own time (their phone may still show it).
+            overwritten = self
+                .state(&space)
+                .get(&(events::DISSOLVED.to_owned(), String::new()))
+                .and_then(|event| events::parse_dissolved(&event.content));
             let dissolved = json!({ "v": 1, "dissolved_ts": now });
             self.write(&space, StateEvent::new(events::DISSOLVED, dissolved));
         }
@@ -549,7 +561,7 @@ impl Reconciler {
         self.accept(&state, &members);
         let desired = self.desired();
         if let Some(dissolved) = desired.dissolved() {
-            return self.dissolve(dissolved, members);
+            return self.dissolve(dissolved, members, overwritten);
         }
         self.see_to_channels(&desired);
         self.see_to_settings(&desired);
@@ -829,7 +841,7 @@ impl Reconciler {
     }
 
     /// Takes everybody out for good (`_dissolve`).
-    fn dissolve(&mut self, dissolved: Timestamp, members: BTreeMap<UserId, There>) {
+    fn dissolve(&mut self, dissolved: Timestamp, members: BTreeMap<UserId, There>, also: Option<Timestamp>) {
         let (now, space) = (self.clock.now(), self.space.clone());
         let rooms: Vec<RoomId> = self.rooms().into_values().cloned().collect();
         for room in rooms {
@@ -864,6 +876,7 @@ impl Reconciler {
             members: who(Membership::Join),
             applicants: who(Membership::Knock),
             others: people(&self.timeline(&space)),
+            also: also.filter(|&it| it != dissolved),
         };
         end.others
             .retain(|who, _| !end.members.contains(who) && !end.applicants.contains(who));
