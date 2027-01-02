@@ -44,6 +44,20 @@ NOT_ALLOWED = ("M_FORBIDDEN", "USIR_MATRIX_OUTSIDE_COMMUNITY", "USIR_MEDIA_NOT_A
 NOT_FOUND = "USIR_CLIENT_NOT_FOUND"
 #: Everybody in a community who does not run it.
 ALL = "everybody"
+#: What the log says of how somebody gets out of a community, and back.
+OUT = {
+    "left": "leaves",
+    "removed": "removes {} from",
+    "banned": "bans {} from",
+    "muted": "mutes {} in",
+}
+IN = {
+    "join": "joins",
+    "apply": "applies to",
+    "approve": "approves {} for",
+    "unban": "lifts the ban of {} from",
+    "change": "lets {} write in",
+}
 #: The items that are no messages with something in them.
 EMPTY = ("note", "recalled")
 
@@ -103,6 +117,9 @@ class Walk:
         self._were_outside: dict[tuple[str, str], list[list[float]]] = defaultdict(list)
         #: When Ada lifted a ban.
         self._unbanned: dict[tuple[str, str], float] = {}
+        #: When Ada let somebody in, until they are, and from when to when it was so.
+        self._let_in_at: dict[tuple[str, str], float] = {}
+        self._got_in: dict[tuple[str, str], list[tuple[float, float]]] = defaultdict(list)
         self._steps = {
             self._write: 40,
             self._write_a_lot: 2,
@@ -518,7 +535,7 @@ class Walk:
         how = self.random.choice(["older", "newer", "shut"])
         if how == "shut":
             if self._is_in(phone.name, place):
-                self._compare_page(phone, place, 0)
+                self._compare_page(phone, place, 0, is_quiet=False)
             phone.pages.discard(place.name)
         self._do(phone, f"{how} on the page of {place.name}", how, place=place.calls[phone.name])
 
@@ -564,7 +581,7 @@ class Walk:
             more = {"change": "mute all", "on": True}
         elif phone is ada:
             more["user"] = self.world.users[who]
-        what = f"{how}: {who} in the {self._kind(community)} community"
+        what = f"{OUT[how].format(who)} the {self._kind(community)} community"
         self._do(phone, what, do, community=community, **more)
 
     def _let_in(self, _: Phone) -> None:
@@ -582,7 +599,7 @@ class Walk:
             if outcome == "done":
                 self._is_done(community, who, do)
 
-        what = f"{do}s for {who} in the {self._kind(community)} community {more.get('change', '')}"
+        what = f"{IN[do].format(who)} the {self._kind(community)} community"
         self._do(self._phone(by), what, do, then, community=community, **more)
 
     def _next_step_in(self, community: str, who: str) -> tuple[str, str, dict[str, Any]] | None:
@@ -612,6 +629,7 @@ class Walk:
             # Within a second after a ban some channels may be left out (#1595).
             if time.monotonic() - self._unbanned.get((community, who), 0) < 3:
                 return None
+            self._let_in_at[community, who] = 1000 * time.time()
             return "ada", "approve", user
         do = "join" if community == self.world.communities["open"] else "apply"
         return who, do, {"link": community_of(self._phone("ada"), community)["link"]}
@@ -628,8 +646,11 @@ class Walk:
         if self._outside.pop((community, who), None):
             self.say(who, f"may write again in the {self._kind(community)} community")
         self._have_heard.discard((community, who))
+        now = 1000 * time.time()
         if spans := self._were_outside.get((community, who)):
-            spans[-1][1] = 1000 * time.time()
+            spans[-1][1] = now
+        if since := self._let_in_at.pop((community, who), None):
+            self._got_in[community, who].append((since, now))
 
     def _was_outside(self, place: Place, who: str, at: float) -> bool:
         """Whether somebody put `who` out of the community of `place` before `at` who came back
@@ -637,6 +658,13 @@ class Walk:
         """
         spans = self._were_outside.get((place.community or "", who), [])
         return any(begin - 10_000 < at < end + 10_000 for begin, end in spans)
+
+    def _just_got_in(self, place: Place, who: str, at: float) -> bool:
+        """Whether Ada was letting `who` into the community of `place` at that time. A phone that
+        has not heard of it yet gives them no key to what it sends.
+        """
+        spans = self._got_in.get((place.community or "", who), [])
+        return any(begin < at < end + 5_000 for begin, end in spans)
 
     def _let_everybody_in(self, who_of_them: list[tuple[str, str]]) -> None:
         """Has those come back who are not in a community or may not write there."""
@@ -661,7 +689,7 @@ class Walk:
         """Does the next thing that it takes. Whether there is nothing left to do."""
         if (step := self._next_step_in(community, who)) is not None:
             by, do, more = step
-            self.say(by, f"{do}s for {who} in the {self._kind(community)} community")
+            self.say(by, f"{IN[do].format(who)} the {self._kind(community)} community")
             try:
                 self._phone(by).call(do, community=community, **more)
                 self._is_done(community, who, do)
@@ -736,7 +764,17 @@ class Walk:
             for place in self._places()
             for who in place.calls
         }
-        return {key: items() for key, items in asked.items()}
+        views = {key: items() for key, items in asked.items()}
+        for (name, who), items in views.items():
+            others = [views[key] for key in views if key[0] == name and key[1] != who]
+            for at, item in enumerate(items):
+                # Another phone knows which message it is.
+                if item["kind"] == "unreadable" and self._just_got_in(
+                    self.world.places[name], who, item["at"]
+                ):
+                    same = (it for its in others for it in its if it["id"] == item["id"])
+                    items[at] = next((it for it in same if it["kind"] != "unreadable"), item)
+        return views
 
     def _differences(self, views: Views, *, has_files: bool) -> Iterator[str]:
         for (name, who), items in views.items():
@@ -870,27 +908,31 @@ class Walk:
     def _compare_pages(self) -> None:
         for phone in self.world.phones.values():
             for name in sorted(phone.pages):
-                self._compare_page(phone, self.world.places[name], 15_000)
+                self._compare_page(phone, self.world.places[name], 15_000, is_quiet=True)
 
-    def _compare_page(self, phone: Phone, place: Place, patience: int) -> None:
-        """A page that stayed open shows what one shows that opens now."""
+    def _compare_page(self, phone: Phone, place: Place, patience: int, *, is_quiet: bool) -> None:
+        """A page that stayed open shows what one shows that opens now. While the others go on
+        writing (not `is_quiet`), it may show more by the time that it is looked at.
+        """
         end = time.monotonic() + 6
-        while wrong := self._wrong_on_page(phone, place, patience):
+        while wrong := self._wrong_on_page(phone, place, patience, is_quiet=is_quiet):
             if time.monotonic() > end:
                 self.problems.append(f"the open page of {phone.name} in {place.name}: {wrong}")
                 self.say(self.problems[-1])
                 break
             time.sleep(0.5)
 
-    def _wrong_on_page(self, phone: Phone, place: Place, patience: int) -> str | None:
+    def _wrong_on_page(
+        self, phone: Phone, place: Place, patience: int, *, is_quiet: bool
+    ) -> str | None:
         where = place.calls[phone.name]
+        now = self._since(phone, place, patience, pause=200)
         for _ in range(40):
             page = phone.call("shown", place=where)
             if page["newer"] == "end":
                 break
             phone.call("newer", place=where)
             time.sleep(0.1)
-        now = self._since(phone, place, patience, pause=200)
         # What the two say of a gap depends on whether they have tried to fill it.
         old, new = (
             [_plain(it) for it in one["items"] if it["kind"] != "gap"] for one in (page, now)
@@ -903,6 +945,8 @@ class Walk:
         if begins > 0 and ids[0] != new[begins]["id"]:
             return f"lacks {new[begins - 1]}"
         old, new = old[ids.index(new[begins]["id"]) :], new[begins:]
+        if not is_quiet:
+            old = old[: len(new)]
         pairs = itertools.zip_longest(old, new)
         return next((f"{left} for {right}" for left, right in pairs if left != right), None)
 

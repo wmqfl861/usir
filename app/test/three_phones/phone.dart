@@ -546,8 +546,6 @@ CommunityChange _change(Json command) {
     ),
     'unmute' => CommunityChange.unmute(userId: user()),
     'mute all' => CommunityChange.muteAll(muted: command['on']! as bool),
-    'make admin' => CommunityChange.makeAdmin(userId: user()),
-    'revoke admin' => CommunityChange.revokeAdmin(userId: user()),
     final other => throw ArgumentError.value(other, 'change'),
   };
 }
