@@ -20,6 +20,8 @@
 
 断网时写的频道消息，先听完最新消息再发（PR #PRNUM，[ADR 0033](../adr/0033-messages-of-channels.md) 第 19 条）。以前打开 App 就马上发，手机还没听说这段时间里谁进了社群、谁换了手机，他们拿不到密钥，一直读不出来（在真的 Synapse 上试过）。现在等第一次同步，最多 10 秒。测试是 `core/usir-core/src/online/tests/channels.rs` 的 `whoever_has_come_meanwhile_reads_what_waited`。
 
+自己发的一条，手机还没有听到它排第几就被删掉了的，不再把别人更早的消息挤到后面（PR #PRNUM，ADR 0033 第 21 条）。每晚的随机测试那一条换新种子查出来的：重新登录以后往前翻，手机把它所在的位置当成服务器说过的，以为前面什么也不缺。测试是 `core/usir-core/src/channels/tests/sending/places.rs` 的 `a_deleted_message_does_not_hide_what_is_missing` 和 `cuts.rs` 的 `a_deleted_message_says_nothing_about_what_came_late`。
+
 苹果手机上回到 App，刚问过服务器的不再问一遍（PR #1680，[ADR 0028](../adr/0028-sync-loop.md) 第 14 条）。离开 App 15 秒以后系统就要冻住它，回来时各模块重新做起来，以前每次都把资料、账号的状态、服务器的说明、密钥的设置全部重问一遍，安卓不会。
 
 - 在真的服务器上量（一个普通账号，有一个社群和一个私聊）：以前每回来一次多问 8 次，现在多问 1 次。剩下的一次是私聊引擎查自己的推送规则。
