@@ -73,6 +73,9 @@ LINES: dict[str, Callable[[Line, random.Random], None]] = {
 HEARS_IN = 10
 #: The items that are no messages with something in them.
 EMPTY = ("note", "recalled")
+#: What a phone shows of a message for which it has no key, or one that only came with those that
+#: somebody was given on coming in, for a message from after that.
+SEALED = {("unreadable", "keyMissing"), ("unvouched", "unknownDevice")}
 
 
 @dataclass
@@ -132,6 +135,8 @@ class Walk:
         #: The communities, by their kind, where others than Ada have pinned something, too. When
         #: two do at the same time, the whole list is that of the later one.
         self._others_pin: set[str] = set()
+        #: What a phone still showed as pinned when the walk began.
+        self._pinned_before: defaultdict[str, set[str]] = defaultdict(set)
         #: Who may not write in a community now or is not in it, and why, by the community and
         #: who it is: "muted", "banned", "removed" or "left".
         self._outside: dict[tuple[str, str], str] = {}
@@ -239,8 +244,12 @@ class Walk:
                     lambda it=place, by=who: self._since(self._phone(by), it, 1000)["found"],
                 )
         self._read_everything()
-        for who in ("open", "closed"):
-            community = self.world.places[f"{who} general"].community
+        for community in self.world.communities.values():
+            # What Ada took back while somebody was outside may stay on that one's phone, and if
+            # it is pinned there is nobody else who sees it and could take it off.
+            for who, phone in self.world.phones.items():
+                shown = phone.call("pinned", community=community)
+                self._pinned_before[who] |= {message["id"] for message in shown}
             for message in self._phone("ada").call("pinned", community=community):
                 self._phone("ada").call("unpin", community=community, message=message["id"])
 
@@ -1176,17 +1185,32 @@ class Walk:
         }
         views = {key: items() for key, items in asked.items()}
         for (name, who), items in views.items():
-            others = [views[key] for key in views if key[0] == name and key[1] != who]
             for at, item in enumerate(items):
-                # Another phone knows which message it is.
-                if item["kind"] == "unreadable" and self._just_got_in(
-                    self.world.places[name], who, item["at"]
-                ):
-                    same = (it for its in others for it in its if it["id"] == item["id"])
-                    known = next((it for it in same if it["kind"] != "unreadable"), item)
-                    # Its file cannot come to this one.
-                    items[at] = {key: known[key] for key in known if key != "file"}
+                if (item["kind"], item["says"]) not in SEALED:
+                    continue
+                # The phone of whoever wrote it knows which message it is.
+                own = (
+                    (by, it)
+                    for (place, by), its in views.items()
+                    if place == name and by != who
+                    for it in its
+                    if it["mine"] and it["at"] == item["at"]
+                )
+                by, known = next(own, (who, item))
+                if self._may_be_sealed(self.world.places[name], who, by, item["at"]):
+                    # Its file cannot come to this one, nor does it know whom it mentions.
+                    known = {key: known[key] for key in known if key != "file"}
+                    is_for_all = _says(known).startswith("text @all ")
+                    items[at] = known | {"mine": False, "mentionsMe": is_for_all}
         return {key: self._without_late(*key, items) for key, items in views.items()}
+
+    def _may_be_sealed(self, place: Place, who: str, by: str, at: float) -> bool:
+        """Whether `who` need not be able to read what `by` wrote in `place` at that time."""
+        # Whoever approves hands over the keys that they have seen in use, and sees nothing of
+        # what those write whom they have blocked.
+        is_blocked = any(whom == by and blocker != who for blocker, whom in self._have_blocked)
+        was_outside = self._was_outside(place, who, at)
+        return self._just_got_in(place, who, at) or (is_blocked and was_outside)
 
     def _without_late(self, name: str, who: str, items: list[Item]) -> list[Item]:
         """`items` without those that are gone and that `who` may still have."""
@@ -1400,7 +1424,11 @@ class Walk:
 
             def wrong(it: Place = place, name: str = kind) -> list[str]:
                 shown = {
-                    who: [_says(item) for item in phone.call("pinned", community=it.community)]
+                    who: [
+                        _says(item)
+                        for item in phone.call("pinned", community=it.community)
+                        if item["id"] not in self._pinned_before[who]
+                    ]
                     for who, phone in self.world.phones.items()
                 }
                 differences = []
