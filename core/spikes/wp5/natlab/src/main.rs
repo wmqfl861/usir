@@ -22,7 +22,7 @@ mod chats;
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -40,6 +40,8 @@ use usir_types::{Clock, DeviceId, DeviceKey, MasterKey, Result, RoomId, Signalin
 
 /// Longer than an attempt lives (30 s).
 const ATTEMPT_WAIT: Duration = Duration::from_secs(35);
+/// How long the first frame over a new channel may take, there and back.
+const ECHO_WAIT: Duration = Duration::from_secs(20);
 
 /// The log lines of the libraries (webrtc-rs logs through `log`) on stderr,
 /// at the level that `NATLAB_LOG` names (`debug`, `trace`); off without it.
@@ -364,14 +366,15 @@ async fn offer(name: &str, peer: &str, relay: &str, ice: &str, case: &str, trial
         let timings = attempt.timings();
         let (error, echo) = match outcome {
             Ok(Ok(transport)) => {
+                let before = Instant::now();
                 let sent = transport.send(b"ping".to_vec()).await.is_ok();
-                let echoed = tokio::time::timeout(Duration::from_secs(5), transport.recv()).await;
+                let echoed = tokio::time::timeout(ECHO_WAIT, transport.recv()).await;
                 let echo = sent && matches!(echoed, Ok(Ok(Some(ref frame))) if frame == b"ping");
                 transport.close().await;
-                (Value::Null, echo)
+                (Value::Null, echo.then(|| before.elapsed().as_millis() as u64))
             }
-            Ok(Err(err)) => (json!(format!("{}: {}", err.code, err.message)), false),
-            Err(_) => (json!("timeout"), false),
+            Ok(Err(err)) => (json!(format!("{}: {}", err.code, err.message)), None),
+            Err(_) => (json!("timeout"), None),
         };
         let start = timings.started;
         let record = json!({
@@ -381,7 +384,8 @@ async fn offer(name: &str, peer: &str, relay: &str, ice: &str, case: &str, trial
             "answered_ms": millis_since(start, timings.answered),
             "gathered_ms": millis_since(start, timings.gathered),
             "connected_ms": millis_since(start, timings.connected),
-            "echo": echo,
+            "echo": echo.is_some(),
+            "echo_ms": echo,
             "error": error,
         });
         println!("{record}");
