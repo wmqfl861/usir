@@ -16,6 +16,6 @@
   "directoryNoneText": "Try other words or another interest. A community that is not public cannot be found here: open its link or scan its QR code.",
   "directoryNotFinished": "Not finished yet",
   "directoryGoOn": "Keep looking",
-  "directoryUnavailable": "The directory of communities cannot be reached now. Try again later.",
+  "directoryUnavailable": "The directory of communities cannot be used now. It may be out of reach for a moment, or your server may not have one. If you have a community’s link, paste it above.",
   "directoryTags": "Tags"
 }

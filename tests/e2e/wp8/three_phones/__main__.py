@@ -65,7 +65,7 @@ class Walker(threading.Thread):
         self.end = end
         self.seeds = range(arguments.seed + number, sys.maxsize, arguments.worlds)
         home = arguments.home / f"world-{number}"
-        self.world = World(arguments.phone, arguments.library, home)
+        self.world = World(arguments.phone, arguments.library, home, has_lines=arguments.outages)
         self.walks = self.sent = 0
         self.problems: list[str] = []
 
@@ -116,7 +116,11 @@ def main() -> int:
     parser.add_argument("--walks", type=int, help="at most so many in each world")
     parser.add_argument("--worlds", type=int, default=3, help="how many go on side by side")
     parser.add_argument("--steps", type=int, default=120, help="the steps of a walk")
-    parser.add_argument("--outages", action="store_true", help="the servers are away at times")
+    parser.add_argument(
+        "--outages",
+        action="store_true",
+        help="the servers are away at times, and the phones' lines are bad in every other walk",
+    )
     parser.add_argument("--verbose", action="store_true", help="tell of every step")
     arguments = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="three-phones-") as home:

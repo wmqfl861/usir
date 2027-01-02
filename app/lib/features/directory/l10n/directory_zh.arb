@@ -76,9 +76,9 @@
   "@directoryGoOn": {
     "description": "Button that goes on with the search after directoryNotFinished."
   },
-  "directoryUnavailable": "社群目录现在连不上，过一会儿再试。",
+  "directoryUnavailable": "现在用不了社群目录。可能是暂时连不上，也可能是你的服务器没有连接目录。有社群的链接，可以粘贴到上面打开。",
   "@directoryUnavailable": {
-    "description": "Error when the public communities are searched."
+    "description": "Error when the public communities are searched. The server answers the same when the directory is out of reach and when it has none. The link goes into the search field at the top of the page."
   },
   "directoryTags": "标签",
   "@directoryTags": {
