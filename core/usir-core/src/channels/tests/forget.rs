@@ -102,6 +102,7 @@ async fn nothing_of_its_channels_stays() {
         failed: None,
         file: None,
         taken_back: None,
+        deleted: Vec::new(),
     };
     let goes = |room: &RoomId| kept::changes(&[], &[goes(room)]).unwrap().remove(0);
     let taken_back = |room: &RoomId| Back {

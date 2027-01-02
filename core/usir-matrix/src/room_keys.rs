@@ -14,8 +14,8 @@ use hkdf::Hkdf;
 use matrix_sdk::Client;
 use matrix_sdk_base::BaseClient;
 use matrix_sdk_base::crypto::RoomKeyImportResult;
-use matrix_sdk_base::crypto::olm::{ExportedRoomKey, InboundGroupSession};
-use matrix_sdk_base::crypto::store::DynCryptoStore;
+use matrix_sdk_base::crypto::olm::{Curve25519PublicKey, ExportedRoomKey, InboundGroupSession, SenderDataType};
+use matrix_sdk_base::crypto::store::{CryptoStoreError, DynCryptoStore};
 use matrix_sdk_base::crypto::vodozemac::Ed25519PublicKey;
 use matrix_sdk_base::crypto::vodozemac::megolm::ExportedSessionKey;
 use serde_json::Value;
@@ -75,6 +75,34 @@ pub(crate) fn names(sessions: &[InboundGroupSession]) -> Keys {
         )
     };
     sessions.iter().map(name).collect()
+}
+
+/// How many sessions of a device are read at once.
+const AT_ONCE: usize = 50;
+
+/// The sessions in `store`, of all rooms, that the device with the key
+/// `device` sends with, as far as one of `kinds` says how well the store
+/// knows the sender.
+pub(crate) async fn of_device(
+    store: &DynCryptoStore,
+    device: Curve25519PublicKey,
+    kinds: &[SenderDataType],
+) -> std::result::Result<Vec<InboundGroupSession>, CryptoStoreError> {
+    let mut sessions = Vec::new();
+    for kind in kinds {
+        let mut after = None;
+        loop {
+            let next = store
+                .get_inbound_group_sessions_for_device_batch(device, *kind, after, AT_ONCE)
+                .await?;
+            let Some(last) = next.last() else {
+                break;
+            };
+            after = Some(last.session_id().to_owned());
+            sessions.extend(next);
+        }
+    }
+    Ok(sessions)
 }
 
 /// Whether `session_id` is the ID of the session with the key `session_key`:

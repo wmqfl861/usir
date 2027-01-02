@@ -548,22 +548,11 @@ impl KeyRuleCryptoStore {
             let devices = self.inner.get_user_devices(user).await?;
             sender_keys.extend(devices.values().filter_map(DeviceData::curve25519_key));
         }
+        let unsure = [SenderDataType::UnknownDevice, SenderDataType::DeviceInfo];
         let mut keys = Keys::new();
         for sender_key in sender_keys {
-            for unsure in [SenderDataType::UnknownDevice, SenderDataType::DeviceInfo] {
-                let mut after = None;
-                loop {
-                    let sessions = self
-                        .inner
-                        .get_inbound_group_sessions_for_device_batch(sender_key, unsure, after, AT_ONCE)
-                        .await?;
-                    let Some(last) = sessions.last() else {
-                        break;
-                    };
-                    after = Some(last.session_id().to_owned());
-                    keys.extend(room_keys::names(&sessions));
-                }
-            }
+            let sessions = room_keys::of_device(self.inner.as_ref(), sender_key, &unsure).await?;
+            keys.extend(room_keys::names(&sessions));
         }
         Ok(keys)
     }
@@ -604,9 +593,6 @@ impl KeyRuleCryptoStore {
         self.note_used_now(&used_now).await
     }
 }
-
-/// How many sessions of a device are read at once.
-const AT_ONCE: usize = 50;
 
 /// Whose identity is new or another one once `identities` is saved.
 fn new_identities(identities: &IdentityChanges) -> Vec<&UserId> {
