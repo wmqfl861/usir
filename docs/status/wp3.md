@@ -5,7 +5,7 @@
 
 ## 做到哪一步
 
-频道里被管理员删掉的消息，不会因为又发了一次而再显示出来（PR #PRNUM，WP0 用几万段随机的经过找到的）。要同时碰上：发出去没有等到回答，管理员马上把它删了，手机听说的时候他已经不是管理员，服务器又不肯收第二次，用户点了“再发一次”。以前点了以后，手机把“他说删了它”忘掉了。做法见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 31 条，测试：`core/usir-core/src/channels/tests/sending/recalls.rs` 的 `an_admin_can_delete_what_had_no_answer`。随机的那一条（`sending/random.rs`）从环境变量 `WALK_FROM`、`WALKS` 拿种子，可以每晚换新的走；WP0 找到的五段都过了，另走了三万段新的，没有不过的。
+频道里被管理员删掉的消息，不会因为又发了一次而再显示出来（PR #1665，WP0 用几万段随机的经过找到的）。要同时碰上：发出去没有等到回答，管理员马上把它删了，手机听说的时候他已经不是管理员，服务器又不肯收第二次，用户点了“再发一次”。以前点了以后，手机把“他说删了它”忘掉了。做法见 [ADR 0033](../adr/0033-messages-of-channels.md) 第 31 条，测试：`core/usir-core/src/channels/tests/sending/recalls.rs` 的 `an_admin_can_delete_what_had_no_answer`。随机的那一条（`sending/random.rs`）从环境变量 `WALK_FROM`、`WALKS` 拿种子，可以每晚换新的走；WP0 找到的五段都过了，另走了三万段新的，没有不过的。
 
 手机上 SDK 的数据库坏了，App 自己换一份新的接着用（PR #1663，[ADR 0026](../adr/0026-account-on-the-phone.md) 第 13 条）。以前坏了一页，要么打开 App 就请用户重新登录，要么每次同步都失败，一直写着“正在连接”，再也收不到消息。四个数据库里有三个只装着同步带来的东西：App 删掉它们，从头同步，设备和密钥还是原来的，用户什么也不用做。只有加密库坏了，才请用户重新登录。
 
