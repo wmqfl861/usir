@@ -2948,9 +2948,11 @@ async fn a_member_taken_out_of_a_channel_gets_in_again() {
     }
 }
 
-/// The invitation was on its way when the app joined on its own.
+/// The invitation was on its way when the app joined the channel on its
+/// own. An invitation means the account is not in the channel, so the app
+/// looks again, and finds that it is in it after all.
 #[tokio::test]
-async fn an_invitation_to_a_channel_the_member_is_in_changes_nothing() {
+async fn an_invitation_to_a_channel_the_member_is_in_looks_again() {
     let c = Community::new("open").await;
     let bob = c.member("bob").await;
     bob.join_uninvited(&c).await;
@@ -2959,8 +2961,13 @@ async fn an_invitation_to_a_channel_the_member_is_in_changes_nothing() {
         room_id: c.room("general").clone(),
         inviter: Some(user("usir-service")),
     };
-    assert!(bob.engine.handle(&late).await.unwrap().is_empty());
+    assert!(changed(&bob.engine.handle(&late).await.unwrap(), &c.space));
+    bob.settle().await;
     assert_eq!(bob.access(&c, "general"), full());
+    assert_eq!(
+        membership_in(&c.owner, c.room("general"), &bob.id).await,
+        Some(Membership::Join)
+    );
 }
 
 /// An invitation that the app could not accept yet is over once it is taken

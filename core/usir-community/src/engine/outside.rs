@@ -48,10 +48,14 @@ impl Engine {
             let before = inner.invitations.insert(room.clone(), inviter.cloned());
             let listed = inner.followed.iter().filter(|(_, f)| f.space.lists(room));
             let listed: Vec<RoomId> = listed.map(|(space, _)| space.clone()).collect();
-            // However they were out of the channel, now they are invited.
+            // An invitation to a channel means the account is not in it. A
+            // membership this device took to be a join is forgotten, so it
+            // joins the channel afresh (joining one it is already in does no
+            // harm); one already shown as invited is left for the accept that
+            // follows to take.
             for space in &listed {
                 let state = inner.followed.get_mut(space).and_then(|f| f.channels.get_mut(room));
-                if let Some(state) = state.filter(|state| state.membership.is_some() && !is_in(state.membership)) {
+                if let Some(state) = state.filter(|s| s.membership.is_some_and(|m| m != Membership::Invite)) {
                     *state = UNKNOWN_CHANNEL;
                     updates.push(Update::Changed(space.clone()));
                 }
