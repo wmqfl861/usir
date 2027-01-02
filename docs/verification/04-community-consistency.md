@@ -443,6 +443,18 @@ py-spy 对 hs1 采样（社群约 2600 人、事件缓存 `100K`，成员陆续�
 
     回归测试：`tests/community/test_introductions.py`；`tests/community/test_synapse_two_servers.py::test_two_servers_that_come_in_at_the_same_moment_know_of_each_other`，在原来的代码上失败。
 
+34. **刚进社群就被移出或者拉黑，他自己的服务器还当他在里面。** 2027-01-02 在两台真的服务器上量：一台新的服务器上的头一个人加入社群，0.02 到 0.2 秒以后拉黑他，24 次里有 23 次他自己的服务器不知道。他看到的社群照旧，写的话谁也收不到，也没有提示。Synapse 答加入的请求时不带成员名单，对方随后再来要。这时它的人已经不在房间里了，Synapse 就不答（403）。没有名单，它核对不了“移出”，收到了也只好丢掉，发现 19 里的几步帮不到它。
+
+    现在分三步补上：
+
+    - **他进来以前房间是什么样，它来问就答它**，10 分钟内有效，不管它的人还在不在里面（`usir_synapse/community/removals.py`）。这些本来就是对加入的回答里的，只是少了名单。别的照旧不给：他进来以后的事，更早的消息，还有没有人进来过的服务器问的。
+    - **移出他的人还没有看到他进来，也算移出。** 两条都接在同样的事件后面，谁先存下不一定。加入是先被这边收下的，照发现 19 的办法，它来问移出前面有什么就答它；加入来晚了、在这边不算数的，只答两条都接着的那几条。
+    - **把移出再告诉它一次**（`usir_synapse/community/introductions.py`），和发现 33 一样，他进来 2 秒以后发一次，30 秒以后再发一次。先移出、又拉黑的，发先头的那一条，没有它，拉黑接不上。他自己退出的，或者又受到邀请的，不发。
+
+    再量：拉黑 56 次、移出 12 次，还有社群满员时服务账号马上把他移出 9 次，他的服务器都知道。还会漏一种：拉黑先存下，他的加入来晚了，中间房间里又恰好有了别的事。那件事不该告诉它，它也就接不上。
+
+    回归测试：`tests/community/test_removals.py` 里“taken out at once”那一节，`tests/community/test_introductions.py`；`tests/community/test_synapse_two_servers.py::test_who_is_removed_as_soon_as_they_come_in_gets_to_know_it`，在原来的代码上失败；它后面的一个用另一台服务器的签名去问，查到除了上面说的什么也拿不到。
+
 ## 结论
 
 通过，不需要改用备选方案。
