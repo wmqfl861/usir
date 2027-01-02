@@ -340,6 +340,46 @@ async fn a_channel_that_refuses_an_invited_member_shows_the_invitation() {
     assert_eq!(own, Some(Membership::Invite));
 }
 
+/// The app takes itself to be in a channel, yet the server has it out and
+/// invites it back in. The invitation means it is not in the channel, so the
+/// app forgets what it thought and joins afresh, rather than staying out for
+/// good.
+#[tokio::test]
+async fn an_invitation_takes_a_seemingly_joined_channel_back_in() {
+    let c = Community::new("approval").await;
+    let dave = c.joined("dave").await;
+    let general = c.room("general").clone();
+    // As far as the app knows, it is in the channel.
+    assert!(matches!(dave.access(&c, "general"), ChannelAccess::Joined { .. }));
+    assert_eq!(
+        membership_in(&c.owner, &general, &dave.id).await,
+        Some(Membership::Join)
+    );
+
+    // On the server it is out and invited back, but no sync has said so: the
+    // app still believes it is in.
+    dave.client.leave(&general).await.unwrap();
+    c.owner.invite(&general, &dave.id).await.unwrap();
+    assert_eq!(
+        membership_in(&c.owner, &general, &dave.id).await,
+        Some(Membership::Invite)
+    );
+    assert!(matches!(dave.access(&c, "general"), ChannelAccess::Joined { .. }));
+
+    let invited = SyncItem::Invited {
+        room_id: general.clone(),
+        inviter: Some(user("owner")),
+    };
+    dave.engine.handle(&invited).await.unwrap();
+
+    // It joined the channel afresh instead of staying out.
+    assert_eq!(
+        membership_in(&c.owner, &general, &dave.id).await,
+        Some(Membership::Join)
+    );
+    assert!(matches!(dave.access(&c, "general"), ChannelAccess::Joined { .. }));
+}
+
 #[tokio::test]
 async fn a_declined_invitation_leaves_nothing_behind() {
     let c = Community::new("approval").await;
