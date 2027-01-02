@@ -91,6 +91,36 @@ pub async fn new_phones_of_the_peer_are_noticed(harness: &dyn MatrixHarness) {
     assert_eq!(of_phones, Vec::<&SyncItem>::new());
 }
 
+/// The peer gets another phone while the app is closed. That is told even when
+/// the app says only after its first sync whom it has a chat with.
+pub async fn new_phones_from_before_a_rule_are_noticed(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let news = SyncItem::PeerDevices {
+        user_id: bob.user_id.clone(),
+    };
+    let hears_of_the_next = async |alice: &TestAccount| {
+        let next = send_text(&bob, &room, "from the first phone").await;
+        let is_next = |item: &SyncItem| timeline_event(item, &next).is_some();
+        items_until(harness, alice, "the message", is_next).await
+    };
+
+    let alice = harness.restart(alice).await;
+    let second = harness.new_device(&bob).await;
+    second.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    let items = hears_of_the_next(&alice).await;
+    assert!(!items.contains(&news), "nobody has said yet that he is a peer");
+    register_peer(harness, &alice, &bob, &room).await;
+    let noticed = |item: &SyncItem| (*item == news).then_some(());
+    sync_until(harness, &alice, "the second phone", noticed).await;
+
+    // That was it: the next time there is nothing to tell.
+    let alice = harness.restart(alice).await;
+    let items = hears_of_the_next(&alice).await;
+    register_peer(harness, &alice, &bob, &room).await;
+    let items = [items, hears_of_the_next(&alice).await].concat();
+    assert!(!items.contains(&news), "nothing has changed");
+}
+
 /// The type of the to-device messages in these cases.
 const NOTE: &str = "org.usir.test.note";
 

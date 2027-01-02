@@ -83,7 +83,7 @@
 
 对方换了手机，私聊马上知道；对方的服务器连不上，不再说成“没有加密身份”（PR #1169）。
 
-- 私聊的对方换了设备，同步说一声（C2 `SyncItem::PeerDevices`），社群里几千个人的不说。身份把它变成 `IdentityEvent::DevicesChanged`，私聊的引擎本来就在等这个：马上看对方的新手机，没有回答的请求再发给它一次。
+- 私聊的对方换了设备，同步说一声（C2 `SyncItem::PeerDevices`），社群里几千个人的不说。身份把它变成 `IdentityEvent::DevicesChanged`，私聊的引擎本来就在等这个：马上看对方的新手机，没有回答的请求再发给它一次。对方在 App 关着时换的也会说：打开以后，同步常常比各个私聊先开始，那时还不知道这个人是谁的对方，就先记着，私聊的规则提到这个人以后的下一次同步再说（PR #PRNUM）。
 - 问别人的身份时，自己的服务器会说哪几台服务器没有回应，SDK 丢掉了这一段，所以看起来和“没有设置加密”一样。现在答 `USIR_MATRIX_OTHER_SERVER_UNREACHABLE`，可以重试：App 说对方的服务器没有回应，私聊的请求留着，过一会儿再发。
 - 剩下的：对方没有进过私聊的房间、又没有共同的社群时，没有谁告诉我们他换了手机，私聊的引擎每天看一次照旧（WP5）。
 - 测试：`core/usir-testkit/src/matrix/conformance.rs` 的 `new_phones_of_the_peer_are_noticed` 和 `an_account_whose_server_does_not_answer_is_unknown`（假的和真的都跑），`core/usir-matrix/tests/requests.rs`（回答里只有一半的各种情形），`core/usir-dm/tests/engine/requests.rs` 的 `a_chat_waits_for_the_other_server`，`core/usir-core/src/online/tests/modules.rs` 的 `a_request_reaches_the_peers_new_phone`（整个 App）。

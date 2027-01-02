@@ -2882,6 +2882,7 @@ impl FakeMatrix {
                 subscribers: Subscribers::new(),
                 position: SyncPosition::default(),
                 key_rules: HashMap::new(),
+                changed: peers::Changed::default(),
                 alerted: HashSet::new(),
                 outsiders: Outsiders::default(),
                 replaced: BTreeSet::new(),
@@ -3552,6 +3553,7 @@ struct ClientState {
     subscribers: Subscribers<SyncItem>,
     position: SyncPosition,
     key_rules: HashMap<RoomId, KeyRule>,
+    changed: peers::Changed,
     /// The key rule alerts reported so far, each reported once.
     alerted: HashSet<KeyRuleAlert>,
     outsiders: Outsiders,
@@ -3658,7 +3660,7 @@ impl FakeMatrixClient {
         let me = self.me(&server)?;
         let state = self.lock();
         let asks_for_rooms = state.room_list.is_due(server.clock.now());
-        Ok(!state.replaced.is_empty() || server.has_news(&me, asks_for_rooms))
+        Ok(!state.replaced.is_empty() || state.changed.is_news() || server.has_news(&me, asks_for_rooms))
     }
 
     /// Waits at most `timeout`, by the clock of the server, until that has
@@ -3853,7 +3855,8 @@ impl MatrixGateway for FakeMatrixClient {
                 server.reset_list(&me, room_id);
             }
         }
-        items.extend(server.peer_devices(&me, &state.key_rules));
+        state.changed.note(server.take_changed_peers(&me), &state.key_rules);
+        items.extend(state.changed.tell());
         let now = server.clock.now();
         let compared = state.room_list.is_due(now);
         if compared {
@@ -4483,6 +4486,7 @@ impl MatrixGateway for FakeMatrixClient {
         }
         if let KeyRule::Direct { peer, .. } = &rule {
             server.has_peer(&(me, device), peer);
+            state.changed.is_named(peer);
         }
         state.key_rules.insert(room.clone(), rule);
         state.alerted.retain(|alert| alert_room(alert) != room);
