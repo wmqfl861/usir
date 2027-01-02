@@ -191,6 +191,33 @@ async fn a_login_that_cannot_go_on_is_followed_by_another_one() {
     }
 }
 
+/// The phone has logged its device out itself, so that the server does not
+/// have it says nothing. It goes by the other phone that it has seen with the
+/// account since, also when the user turned back then and that one is gone now.
+#[tokio::test]
+async fn nothing_comes_from_that_login_once_another_phone_had_the_account() {
+    let world = World::new();
+    let (phone, _, _) = alices_phone(&world).await;
+    phone.loses(&world, Gone::Login).await;
+    let account = phone.open().await;
+    repair(&account).await.unwrap();
+    assert_eq!(stands(&account), LOG_IN);
+    eventually(|| phone.written()["devices"] == json!([])).await;
+    let other_phone = Phone::new(&world);
+    let other = other_phone.open().await;
+    world.log_in(&other, ALICE).await.unwrap();
+    assert_eq!(stands(&other), SIGNED_IN);
+
+    world.log_in(&account, ALICE).await.unwrap();
+    assert_eq!(stands(&account), (Phase::TakeoverPending, None));
+    account.log_out(true).await.unwrap();
+    other.log_out(false).await.unwrap();
+    eventually(|| other_phone.written()["devices"] == json!([])).await;
+    world.log_in(&account, ALICE).await.unwrap();
+    assert_eq!(stands(&account), SIGNED_IN);
+    assert_eq!(is_done_with_before(&account).await, []);
+}
+
 #[tokio::test]
 async fn what_is_gone_is_said_until_the_user_has_seen_it() {
     let world = World::new();

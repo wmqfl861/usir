@@ -5,6 +5,7 @@
 
 use std::num::NonZeroU32;
 use std::pin::pin;
+use std::slice;
 use std::time::Duration;
 
 use serde_json::json;
@@ -81,7 +82,7 @@ async fn the_login_before_stays_until_it_is_of_no_more_use() {
     let new = account.state().login.unwrap().device_id;
     for _ in 0..2 {
         assert_eq!(stands(&account), SIGNED_IN);
-        assert_eq!(before(&account).await, [old.clone()]);
+        assert_eq!(before(&account).await, slice::from_ref(&old));
         // It is the one from before, with its keys.
         let device = account.open_before(&old).await.unwrap().unwrap();
         assert_eq!(device.matrix.session().unwrap().device_id, old);
@@ -290,7 +291,7 @@ async fn who_is_alone_need_not_wait_for_the_end_of_the_takeover() {
         world.log_in(&account, ALICE).await.unwrap();
         phone.drop_hook();
         assert_eq!(stands(&account), PENDING, "{what}");
-        assert_eq!(before(&account).await, [old.clone()], "{what}");
+        assert_eq!(before(&account).await, slice::from_ref(&old), "{what}");
         world.server.set_reachable(true);
         if is_closed {
             phone.close(account).await;
@@ -362,7 +363,7 @@ async fn a_login_that_somebody_still_uses_is_not_lost() {
     account.mend(&old);
     eventually(|| stands(&account) == LOG_IN).await;
     in_time(&world, world.log_in(&account, ALICE)).await.unwrap();
-    assert_eq!(before(&account).await, [old.clone()]);
+    assert_eq!(before(&account).await, slice::from_ref(&old));
     let refused = account.open_before(&old).await.err().unwrap();
     assert_eq!(
         (refused.code.as_str(), refused.is_retryable()),
