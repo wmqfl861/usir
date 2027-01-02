@@ -10,6 +10,7 @@ use std::task::Poll;
 
 use usir_security::provider::Recovery;
 use usir_testkit::clock::PhoneClock;
+use usir_types::ConversationId;
 use usir_types::crypto::RECOVERY_NOTE_EVENT_TYPE;
 use usir_types::error::codes;
 
@@ -82,6 +83,10 @@ impl App {
     /// Until it only waits for news.
     async fn settles(&self, world: &World) {
         self.shows(Connection::Connected).await;
+        // The direct chats answer once they have read the archive, and then
+        // look after their push rule.
+        let nowhere = ConversationId::new("nowhere");
+        assert!(self.modules().await.chats.open(&nowhere).await.is_err());
         for _ in 0..5 {
             time_goes_by(world, SECOND).await;
         }
