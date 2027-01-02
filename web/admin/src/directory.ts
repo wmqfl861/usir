@@ -64,6 +64,7 @@ export interface Card {
   space_id: string;
   name: string;
   description?: string;
+  avatar?: string;
   category: string;
   tags: string[];
   lang: string;

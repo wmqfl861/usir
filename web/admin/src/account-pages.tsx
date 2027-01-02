@@ -11,6 +11,7 @@ import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { type Account, type AccountAnswer, type Listed, validUserId } from "./governance.ts";
 import { Entries, Reload, useLongList } from "./long-list.tsx";
+import { Nickname, Picture } from "./people.tsx";
 import type { Go } from "./places.ts";
 import {
   ACCOUNT_TEXT as A,
@@ -242,6 +243,20 @@ function AccountEntry({
         {account.tier_upgrade_ts !== undefined &&
           ` · ${A.tierUpgrade(formatTime(account.tier_upgrade_ts))}`}
       </p>
+      {account.name !== undefined && (
+        <p>
+          {A.name}
+          <Nickname name={account.name} />
+        </p>
+      )}
+      {account.avatar !== undefined && (
+        <Picture
+          key={account.avatar}
+          uri={account.avatar}
+          api={api}
+          onSessionEnded={onSessionEnded}
+        />
+      )}
       {(account.state === "suspended" || account.told !== undefined) && (
         <ToldNote about="account" told={account.told ?? {}} />
       )}

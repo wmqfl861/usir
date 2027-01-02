@@ -194,9 +194,11 @@ nav section h2 {
   white-space: pre-wrap;
 }
 
-/* What is known of an account or a community before the operator decides (subject.tsx). */
+/* What is known of an account or a community before the operator decides (subject.tsx), and of
+   the people in a report (people.tsx). */
 .before,
-.owned ul {
+.owned ul,
+.people ul {
   display: grid;
   gap: 0.25rem;
   margin: 0.5rem 0;
@@ -205,11 +207,31 @@ nav section h2 {
 }
 
 .before li,
-.owned li {
+.owned li,
+.people li {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 0.5rem;
   align-items: center;
+}
+
+/* Once it is open, a picture has the whole width, below whose it is. */
+.people .picture {
+  flex-basis: 100%;
+}
+
+/* What was so when a report came in, and is not any more. */
+.then {
+  margin-inline-start: 1rem;
+  padding-inline-start: 0.5rem;
+  border-inline-start: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+
+/* Where a name begins and ends shows, whatever it says. */
+.nickname {
+  padding: 0 0.25rem;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
 /* A character that does not show, or that turns the text, written as its number. */

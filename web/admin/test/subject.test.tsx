@@ -10,6 +10,7 @@ import {
   COMMON_TEXT as C,
   CLOSING_TEXT,
   COMMUNITY_TEXT,
+  FILE_TEXT as F,
   formatTime,
   JOIN_MODES,
   SUBJECT_TEXT as S,
@@ -44,6 +45,11 @@ afterEach(() => {
 
 const draw = (what: ComponentChildren) => render(what, root);
 
+/** What the page says of a community, on a server that says nothing more of it. */
+const facts = (about: KnownCommunity, server = new FakeServer()) => (
+  <CommunityFacts community={about} api={new AdminApi(server.fetch)} onSessionEnded={() => {}} />
+);
+
 function community(overrides: Overrides<KnownCommunity> = {}): KnownCommunity {
   return defined<KnownCommunity>({
     space_id: SPACE,
@@ -65,12 +71,26 @@ function community(overrides: Overrides<KnownCommunity> = {}): KnownCommunity {
 
 describe("which community it is", () => {
   it("is told by its name, members, owner and description", () => {
-    draw(<CommunityFacts community={community()} />);
+    draw(facts(community()));
     expect(root.querySelector(".meta")?.textContent).toBe(
       [S.members(128, 120), JOIN_MODES.approval, S.created(formatTime(NOW)), S.listed].join(" · "),
     );
     expect(root.querySelector(".ids")?.textContent).toBe(S.owner(ALICE));
     expect(root.querySelector("blockquote")?.textContent).toBe("周末\n一起骑车");
+    expect(page.buttons()).toEqual([]);
+  });
+
+  it("is told by its picture, for which the operator asks", async () => {
+    const server = new FakeServer();
+    draw(facts(community({ avatar: "mxc://hs1.usir.test/Bikes" }), server));
+    expect(server.calls).toEqual([]);
+    page.click(page.button(F.showPicture));
+    await called(server, "POST", `${API}/media/hs1.usir.test/Bikes/view`);
+
+    // Another picture is another one to ask for.
+    draw(facts(community({ avatar: "mxc://hs1.usir.test/Cars" }), server));
+    expect(page.buttons()).toEqual([F.showPicture]);
+    expect(server.calls).toHaveLength(1);
   });
 
   it("is told as far as it is known", () => {
@@ -84,7 +104,7 @@ describe("which community it is", () => {
       member_count: 0,
       local_member_count: 0,
     });
-    draw(<CommunityFacts community={bare} />);
+    draw(facts(bare));
     expect(root.textContent).toBe(S.members(0, 0));
     draw(<CommunityName community={bare} />);
     expect(root.textContent).toBe(S.unnamed);
@@ -110,7 +130,7 @@ describe("which community it is", () => {
     draw(
       <>
         <CommunityName community={community({ name })} />
-        <CommunityFacts community={community({ description: `<img src=x>${"长".repeat(400)}` })} />
+        {facts(community({ description: `<img src=x>${"长".repeat(400)}` }))}
       </>,
     );
     expect(root.textContent).toContain("<b>骑行</b>[U+202E]");

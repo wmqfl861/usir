@@ -13,7 +13,9 @@ import {
   ACCOUNT_STATES,
   ACCOUNT_TIERS,
   COMMON_TEXT as C,
+  FILE_TEXT as F,
   formatTime,
+  MEDIA_TEXT as M,
   NOTICES,
   reasonLabel,
   SUBJECT_TEXT as S,
@@ -185,6 +187,26 @@ describe("finding accounts", () => {
     expect(found().textContent).toContain(ALICE);
     expect(found().textContent).toContain(A.created(formatTime(NOW - 40 * DAY)));
     expect(page.buttons(found())).toEqual([A.suspend, A.removeGuard]);
+    expect(found().textContent).not.toContain(A.name);
+  });
+
+  it("shows the name that the account chose, and its picture once asked", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    const picture = `${API}/media/hs1.usir.test/Alice`;
+    server.answer("POST", `${picture}/quarantine`, 200, { v: 1 });
+    show(server);
+    await lookUp(server, account({ name: "客服\u202E", avatar: "mxc://hs1.usir.test/Alice" }));
+    expect(found().textContent).toContain(`${A.name}客服[U+202E]`);
+    expect(found().querySelector("h3")?.textContent).toBe(ALICE);
+    expect(page.buttons(found())).toEqual([F.showPicture, A.suspend, A.removeGuard]);
+    expect(server.callsTo("POST", `${picture}/view`)).toEqual([]);
+
+    page.click(page.button(F.showPicture));
+    await called(server, "POST", `${picture}/view`);
+    page.click(page.button(M.quarantine));
+    page.submit(found().querySelector("form"));
+    await page.shows(M.quarantined);
   });
 
   it("says when there is no such account, or it is another server's", async () => {

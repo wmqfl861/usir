@@ -267,6 +267,7 @@ class Accounts:
         log: ActionLog,
         clock_ms: Callable[[], int],
         service_user_id: str,
+        profile: Callable[[str], Awaitable[dict[str, str]]],
     ) -> None:
         self._api = api
         self._admin = admin
@@ -277,6 +278,8 @@ class Accounts:
         self._log = log
         self._clock_ms = clock_ms
         self._service_user_id = service_user_id
+        #: The ``name`` and the ``avatar`` that everybody sees (``people``).
+        self._profile = profile
         self._turns = Turns()
 
     def check_local(self, user_id: str) -> None:
@@ -319,10 +322,11 @@ class Accounts:
         days = int(self._tunables.get(APPEAL_PERIOD_DAYS))
         return Sanction(user_id, SUSPENDED, now, now, now + days * DAY_MS, None, note, told)
 
-    def _body(self, user_id: str, info: Any, row: Sanction | None) -> dict[str, Any]:
+    async def _body(self, user_id: str, info: Any, row: Sanction | None) -> dict[str, Any]:
         """``Account`` of admin-governance.yaml."""
         state = state_of(info)
         body: dict[str, Any] = {"user_id": user_id, "state": state}
+        body |= await self._profile(user_id)
         if info.creation_ts:
             body["created_ts"] = int(info.creation_ts) * 1000
         if row is not None:
@@ -346,13 +350,13 @@ class Accounts:
         info = await self._api.get_userinfo_by_id(user_id)
         if info is None:
             raise SynapseError(404, "no such account", Codes.NOT_FOUND)
-        return self._body(user_id, info, row)
+        return await self._body(user_id, info, row)
 
     async def get(self, user_id: str) -> dict[str, Any]:
         self.check_local(user_id)
         async with self._turns.of(user_id):
             info, row = await self._look(user_id)
-        return self._body(user_id, info, row)
+        return await self._body(user_id, info, row)
 
     async def page(self, state: str, cursor: str | None) -> dict[str, Any]:
         after = None if cursor is None else decode_cursor(cursor)
@@ -369,7 +373,7 @@ class Accounts:
                 async with self._turns.of(row.user_id):
                     info, current = await self._look(row.user_id)
             if current is not None and current.state == state:
-                items.append(self._body(row.user_id, info, current))
+                items.append(await self._body(row.user_id, info, current))
         answer: dict[str, Any] = {"v": 1, "items": items}
         if more:
             answer["next_cursor"] = encode_cursor(rows[-1])
@@ -405,7 +409,7 @@ class Accounts:
             await self._write(who, changed, row)
             # Again: it may have failed on the way to this the first time.
             await self._hooks.account_suspended(user_id)
-            return self._body(user_id, info, changed)
+            return await self._body(user_id, info, changed)
         await self._log.record(who, "account.suspend", user_id, note)
         await self._admin.set_suspended(user_id, True)
         row = self._suspension(user_id, self._clock_ms(), note, told)
@@ -447,7 +451,7 @@ class Accounts:
         info, row = await self._look(user_id)
         if info.is_deactivated:
             if row is not None:  # done already, by this API or after a suspension
-                return self._body(user_id, info, row)
+                return await self._body(user_id, info, row)
             raise SynapseError(404, "the account is deactivated", Codes.NOT_FOUND)
         if not info.suspended or row is None:
             raise UsirError(USIR_GOVERNANCE_NOT_SUSPENDED)

@@ -578,6 +578,22 @@ describe("a report's details", () => {
     }
   });
 
+  it("say nothing that is not so of the report", async () => {
+    const server = new FakeServer();
+    const target = { kind: "dm" as const, user_id: "@mallory:hs1.usir.test", room_id: ROOM };
+    const { comment: _none, ...bare } = report({ target, evidence: [] });
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary({ target })]));
+    show(server);
+    await details(server, bare);
+    for (const other of [R.roomGone, R.noContent, C.comment, "undefined"]) {
+      expect(root.textContent).not.toContain(other);
+    }
+    expect(buttons()).toContain(C.resolve);
+    for (const other of [C.reopen, R.showContent]) {
+      expect(buttons()).not.toContain(other);
+    }
+  });
+
   it("say that the reporter was deleted, once the retention period is over", async () => {
     const server = new FakeServer();
     server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
@@ -924,6 +940,39 @@ describe("what a report is about", () => {
     expect(root.textContent).not.toContain(S.unknown);
   });
 
+  it("is a community as it was when the report came in, too", async () => {
+    const before = {
+      name: "官方客服",
+      description: "退款找我们",
+      avatar: "mxc://hs2.usir.test/Logo",
+    };
+    for (const community of [200, 404]) {
+      const server = new FakeServer();
+      if (community === 200) {
+        here(server);
+      } else {
+        server.answer("GET", COMMUNITY, 404, { errcode: "USIR_COMMUNITY_NOT_FOUND" });
+      }
+      const target = {
+        kind: "community" as const,
+        community: { server_name: "hs1.usir.test", space_id: SPACE },
+      };
+      const answer = report({ target, evidence: [], community_before: before });
+      server.answer("GET", REPORT, 200, { v: 1, report: answer });
+      show(server, { about: ID });
+      await shows(community === 200 ? "转卖群" : S.unknown);
+      const then = root.querySelector(".then");
+      expect(then?.querySelector("p")?.textContent).toBe(`${R.communityThen}官方客服`);
+      expect(then?.querySelector("blockquote")?.textContent).toBe("退款找我们");
+      click([...(then?.querySelectorAll("button") ?? [])][0]);
+      expect(await called(server, "POST", `${API}/media/hs2.usir.test/Logo/view`)).toEqual({
+        v: 1,
+        report_id: ID,
+      });
+      act(() => render(null, root));
+    }
+  });
+
   it("is an account in a private chat, and asks for no community", async () => {
     const server = new FakeServer();
     const target = { kind: "dm" as const, room_id: ROOM, user_id: MALLORY };
@@ -934,6 +983,47 @@ describe("what a report is about", () => {
     await shows(S.reports + S.onlyThis);
     expect(labels()).toEqual([R.goToAccount(MALLORY) + C.aside(R.isReported)]);
     expect(server.calls.filter(({ url }) => url.includes("/communities/"))).toEqual([]);
+    expect(root.textContent).not.toContain(R.people);
+  });
+
+  /** What the page says of the people, of what was before and of the messages, in its order. */
+  const parts = () =>
+    [...root.querySelectorAll(".people, .before, .evidence")].map(({ className }) => className);
+
+  it("is somebody with a name, in a private chat: that comes first", async () => {
+    const server = new FakeServer();
+    const target = { kind: "dm" as const, room_id: ROOM, user_id: MALLORY };
+    const people = [{ user_id: MALLORY, name: "官方客服", avatar: "mxc://hs1.usir.test/Logo" }];
+    server.answer("GET", REPORT, 200, { v: 1, report: report({ target, evidence: [], people }) });
+    show(server, { about: ID });
+    await shows(R.people);
+    expect(parts()).toEqual(["people", "before"]);
+    expect(root.querySelector(".people")?.textContent).toContain(`官方客服 ${MALLORY}`);
+    expect(server.calls.filter(({ method }) => method === "POST")).toEqual([]);
+    click(button(F.showPicture));
+    expect(await called(server, "POST", `${API}/media/hs1.usir.test/Logo/view`)).toEqual({ v: 1 });
+  });
+
+  it("has the names of who sent the messages, above these and next to each ID", async () => {
+    const server = new FakeServer();
+    here(server);
+    const evidence = [MALLORY, OWNER].map((sender) => ({ ...(message as EvidenceItem), sender }));
+    const people = [{ user_id: MALLORY, name: `${"长".repeat(100)}尾` }];
+    const target = {
+      kind: "community" as const,
+      community: { server_name: "hs1.usir.test", space_id: SPACE },
+    };
+    server.answer("GET", REPORT, 200, { v: 1, report: report({ target, evidence, people }) });
+    show(server, { about: ID });
+    await shows("转卖群");
+    expect(parts()).toEqual(["before", "people", "evidence"]);
+    expect(root.querySelector(".people")?.textContent).toContain(`长尾 ${MALLORY}`);
+    const [first, second] = [...root.querySelectorAll(".evidence li > .meta")];
+    expect(first?.textContent).toContain(
+      `${MALLORY}${C.called[0]}${"长".repeat(80)}…${C.called[1]} · `,
+    );
+    expect(second?.textContent).toContain(`${OWNER} · `);
+    expect(second?.querySelector(".nickname")).toBeNull();
   });
 });
 

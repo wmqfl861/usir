@@ -37,8 +37,12 @@ interface FileProps {
   onSessionEnded: () => void;
   target: MediaTarget;
   /** The report whose evidence names the file; null for one of the directory, for which
-   * this server keeps nothing. Left out on the files page. */
+   * this server keeps nothing. Left out on the files page, and for the picture of an account
+   * or a community. */
   reportId?: string | null | undefined;
+  /** For a file that the operator asked for already, so that it comes at once: what becomes
+   * of its place when they close it. */
+  onClose?: (() => void) | undefined;
 }
 
 function pathOf(target: MediaTarget): string {
@@ -52,6 +56,8 @@ type Look =
   /** Not the bytes that the message was sent with. */
   | { state: "other" }
   | { state: "open"; url: string; size: number; medium: Medium | null; note: Note | null };
+
+const LOADING: Look = { state: "loading" };
 
 /** What the operator has to know about where a file comes from. */
 interface Note {
@@ -82,14 +88,15 @@ function noteOn(
 }
 
 /** The file itself, once the operator asks; ``keys`` is null for one sent as it is. */
-function FileContent({
+export function FileContent({
   api,
   onSessionEnded,
   target,
   reportId,
+  onClose,
   keys,
 }: FileProps & { keys: FileKeys | null }) {
-  const [look, setLook] = useState<Look | null>(null);
+  const [look, setLook] = useState<Look | null>(onClose === undefined ? null : LOADING);
   const { failure, fail, clear } = useFailure(onSessionEnded, mediaNotice);
   const asked = useRef<AbortController | null>(null);
   const url = useRef<string | null>(null);
@@ -101,19 +108,25 @@ function FileContent({
       url.current = null;
     }
   };
-  useEffect(() => letGo, []);
+  useEffect(() => {
+    if (onClose !== undefined) {
+      show(false);
+    }
+    return letGo;
+  }, []);
 
   const close = () => {
     letGo();
     clear();
     setLook(null);
+    onClose?.();
   };
 
   const show = async (fetch: boolean) => {
     const asking = new AbortController();
     asked.current = asking;
     clear();
-    setLook({ state: "loading" });
+    setLook(LOADING);
     try {
       const body = {
         v: 1,
@@ -239,6 +252,7 @@ export function FileActions({
   onSessionEnded,
   target,
   reportId,
+  onClose,
   keys,
   quarantined,
 }: FileProps & { keys: Attachment["keys"]; quarantined: boolean | null }) {
@@ -290,6 +304,7 @@ export function FileActions({
           onSessionEnded={onSessionEnded}
           target={target}
           reportId={reportId}
+          onClose={onClose}
           keys={keys}
         />
       )}
