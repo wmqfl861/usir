@@ -12,11 +12,13 @@
 from __future__ import annotations
 
 import json
+import resource
 import signal
 import sqlite3
 import subprocess
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -58,6 +60,18 @@ class Server:
         if self._process is not None:
             self._process.send_signal(how)
             self._process.wait(timeout=60)
+
+    @contextmanager
+    def without_room(self) -> Iterator[None]:
+        """Meanwhile the server can write nothing at all, as when its disk is full."""
+        assert self._process is not None
+        pid, limit = self._process.pid, resource.RLIMIT_FSIZE
+        before = resource.prlimit(pid, limit)
+        resource.prlimit(pid, limit, (0, before[1]))
+        try:
+            yield
+        finally:
+            resource.prlimit(pid, limit, before)
 
     def full_passes(self) -> int:
         """How often the reconciler has looked at every community, as it does after a start."""
@@ -136,13 +150,14 @@ class Phone:
         ours += " AND state_key = ?"
         is_ = dict(server.rows(ours, MEMBER, self._user.user_id))
         waits = {room_id: is_[room_id] for room_id in is_ if is_[room_id] in ("invite", "knock")}
-        # An invitation is void whose author just then lost the right to invite. Nobody tells the
-        # app of whoever was invited.
+        # An invitation is void whose author just then lost the right to invite, and so is a join
+        # with it in the same moment. Nobody tells the app of whoever was invited.
         newest = "SELECT room_id, membership, MAX(event_stream_ordering) FROM room_memberships"
         newest += " WHERE user_id = ? GROUP BY room_id"
         for room_id, membership, _ in server.rows(newest, self._user.user_id):
-            if membership == self.waits.get(room_id) == "invite":
-                waits[room_id] = membership
+            void = membership in ("invite", "join") and is_.get(room_id) != membership
+            if void and self.waits.get(room_id) == "invite":
+                waits[room_id] = "invite"
         joined = {room_id for room_id in is_ if is_[room_id] == "join"}
         found = [] if self.waits == waits else [f"it shows {self.waits}, not {waits}"]
         found += [f"it shows {room_id}" for room_id in self.rooms.keys() - joined]
@@ -371,15 +386,18 @@ def _state_of(server: Server, c: Community) -> str | None:
     return rows[0][0] if rows else None
 
 
-def settled(server: Server, c: Community) -> bool:
+def settled(server: Server, c: Community, since: float = 0) -> bool:
     """Whether the reconciler has nothing left to do, nor Synapse with new names and with those
-    who deleted their accounts."""
+    who deleted their accounts. Both may have been unable to note that something was done that
+    they began before ``since``."""
     names = "SELECT 1 FROM scheduled_tasks WHERE action = 'update_join_states'"
-    names += " AND status IN ('scheduled', 'active')"
-    left = "SELECT 1 FROM usir_community_spaces WHERE space_id = ? AND pending_since IS NOT NULL"
+    names += " AND status IN ('scheduled', 'active') AND timestamp > ?"
+    left = "SELECT 1 FROM usir_community_spaces WHERE space_id = ? AND pending_since > ?"
     left += " AND state <> 'dissolved'"  # as for the server, which looks at no other after a start
-    busy = server.rows(names) or server.rows("SELECT 1 FROM users_pending_deactivation")
-    return not (busy or server.rows(left, c.space_id)) and _state_of(server, c) != "creating"
+    since_ms = since * 1000
+    busy = server.rows(names, since_ms) or server.rows(left, c.space_id, since_ms)
+    busy = busy or server.rows("SELECT 1 FROM users_pending_deactivation")
+    return not busy and _state_of(server, c) != "creating"
 
 
 def differences(server: Server, c: Community) -> list[str]:

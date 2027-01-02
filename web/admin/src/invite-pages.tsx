@@ -20,11 +20,9 @@ import { Confirm, Failure, useFailure } from "./ui.tsx";
 export interface InvitesPageProps {
   api: AdminApi;
   onSessionEnded: () => void;
-  /** The time expiries are compared with; Date.now outside tests. */
-  now?: () => number;
 }
 
-export function InvitesPage({ api, onSessionEnded, now = Date.now }: InvitesPageProps) {
+export function InvitesPage({ api, onSessionEnded }: InvitesPageProps) {
   const list = useLongList({
     read: (from) => {
       const query = from === null ? "" : `?${new URLSearchParams({ cursor: from }).toString()}`;
@@ -55,7 +53,7 @@ export function InvitesPage({ api, onSessionEnded, now = Date.now }: InvitesPage
         <h3>{I.required}</h3>
         <ConfigEditor api={api} onSessionEnded={onSessionEnded} keys={[INVITE_REQUIRED]} />
       </section>
-      <IssueInvite api={api} onSessionEnded={onSessionEnded} onIssued={issued} now={now} />
+      <IssueInvite api={api} onSessionEnded={onSessionEnded} onIssued={issued} />
       <section>
         <h3>{I.list}</h3>
         <p class="hint">{I.listHint}</p>
@@ -69,7 +67,6 @@ export function InvitesPage({ api, onSessionEnded, now = Date.now }: InvitesPage
               api={api}
               onSessionEnded={onSessionEnded}
               onChanged={changed}
-              now={now}
             />
           )}
         </Entries>
@@ -82,12 +79,10 @@ function IssueInvite({
   api,
   onSessionEnded,
   onIssued,
-  now,
 }: {
   api: AdminApi;
   onSessionEnded: () => void;
   onIssued: (invite: InviteCode) => void;
-  now: () => number;
 }) {
   const [uses, setUses] = useState("");
   const [expires, setExpires] = useState("");
@@ -112,7 +107,7 @@ function IssueInvite({
     if (expires !== "") {
       // A datetime-local value, read in the operator's time zone.
       const ts = new Date(expires).getTime();
-      if (!Number.isFinite(ts) || ts <= now()) {
+      if (!Number.isFinite(ts) || ts <= api.now()) {
         setProblem(I.badExpiry);
         return;
       }
@@ -190,17 +185,15 @@ function InviteEntry({
   api,
   onSessionEnded,
   onChanged,
-  now,
 }: {
   invite: InviteCode;
   api: AdminApi;
   onSessionEnded: () => void;
   onChanged: (invite: InviteCode) => void;
-  now: () => number;
 }) {
   const [confirming, setConfirming] = useState(false);
   const { failure, fail, clear } = useFailure(onSessionEnded, inviteNotice);
-  const state = inviteState(invite, now());
+  const state = inviteState(invite, api.now());
 
   const revoke = async () => {
     clear();

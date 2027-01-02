@@ -28,15 +28,16 @@
 //! user has to hear in `provider/standing.rs`; the recovery key or password
 //! of a regular account in `provider/recovery.rs`, and by what this device
 //! knows an earlier one again in `provider/storage_keys.rs`; what a new phone
-//! gets back from the server in `provider/restore.rs`; how it starts over with a new
-//! cross-signing identity in `provider/reset.rs`; what goes into a backup
-//! besides the archive, and what comes from one, in `provider/backup.rs`; how
-//! the account's two phones know each other face to face in
-//! `provider/migration.rs`; how an old phone that verifies a new one hands
-//! over the record key as well in `provider/verification.rs`; how the user
-//! replaces the key of a key identity in `provider/replace.rs`, and what makes
-//! the account anew for the new key in `provider/renew.rs`; how contacts hear
-//! of that in `provider/rotation_notice.rs`.
+//! gets back from the server in `provider/restore.rs`, and what one on which the
+//! user had to log in again still has from before in `provider/login_before.rs`;
+//! how it starts over with a new cross-signing identity in `provider/reset.rs`;
+//! what goes into a backup besides the archive, and what comes from one, in
+//! `provider/backup.rs`; how the account's two phones know each other face to
+//! face in `provider/migration.rs`; how an old phone that verifies a new one
+//! hands over the record key as well in `provider/verification.rs`; how the
+//! user replaces the key of a key identity in `provider/replace.rs`, and what
+//! makes the account anew for the new key in `provider/renew.rs`; how contacts
+//! hear of that in `provider/rotation_notice.rs`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -81,6 +82,7 @@ use crate::signing::PublicKey;
 use crate::stored_key::{StoredKey, key_identity_exists};
 
 mod backup;
+mod login_before;
 mod migration;
 mod record_key;
 mod recovery;

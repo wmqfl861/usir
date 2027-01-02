@@ -416,15 +416,17 @@ impl DeviceIdentity {
 /// Whether what is left of a key backup could be `fetched`: there may be
 /// nothing, or no way to it. An error only when it may work later.
 fn unless_gone(fetched: Result<u64>) -> Result<bool> {
-    let may_come = |error: &UsirError| {
-        // This phone has to sync first, or the user has to make space on it.
-        let waits = [matrix_codes::NOT_SYNCED, archive_codes::STORAGE_FULL];
-        error.is_retryable() || waits.contains(&error.code.as_str())
-    };
     match fetched {
-        Err(error) if may_come(&error) => Err(error),
+        Err(error) if may_work_later(&error) => Err(error),
         fetched => Ok(fetched.is_ok()),
     }
+}
+
+/// Whether what has failed with `error` may work later as it is.
+pub(super) fn may_work_later(error: &UsirError) -> bool {
+    // This phone has to sync first, or the user has to make space on it.
+    let waits = [matrix_codes::NOT_SYNCED, archive_codes::STORAGE_FULL];
+    error.is_retryable() || waits.contains(&error.code.as_str())
 }
 
 /// Whether this device holds the account's cross-signing identity.

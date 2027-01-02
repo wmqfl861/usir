@@ -7,9 +7,11 @@
 // on the first page, with what to do about it; the sections further down say how each of them
 // is. Little of it can be put right from here: that takes commands on the server itself. A
 // server that install.sh did not set up watches neither the disk, the backups and the
-// certificates nor the relay, and nothing is shown about them.
+// certificates nor the relay, and nothing is shown about them. What no server can tell by
+// itself is that its clock is wrong: this page compares it with the operator's computer.
 
 import type { JSX } from "preact";
+import type { AdminApi } from "./api.ts";
 import { failing, Steps, type StepTexts } from "./condition-parts.tsx";
 import { DirectoryFailing, RelayFailing, ServersFailing } from "./connections.tsx";
 import type { Reminders, Sending, ServerCondition, SigningKeys } from "./governance.ts";
@@ -29,6 +31,25 @@ import type { Read } from "./ui.tsx";
 const MANY_REFUSED = 3;
 
 const PROVIDERS: Readonly<Record<string, string>> = { google: "Google", apple: "Apple" };
+
+/** From how far apart on two clocks are worth a line. */
+export const CLOCKS_APART_MS = 5 * 60_000;
+
+/** That the server's clock and this computer's do not agree, with what each of them says: one
+ * is wrong, and the operator can tell which. */
+export function ClockNotice({ api }: { api: AdminApi }) {
+  if (Math.abs(api.ahead) < CLOCKS_APART_MS) {
+    return null;
+  }
+  return (
+    <section class="notice condition" aria-label={T.clocks}>
+      <h3>{T.clocks}</h3>
+      <p>{T.clocksSay(formatTime(api.now()), formatTime(Date.now()))}</p>
+      <p>{T.clocksWhy}</p>
+      <Steps run={T.clockRun} command={T.clockCommand} hint={T.clockHint} />
+    </section>
+  );
+}
 
 /** `retry`: the button that has the server try others again (TryAgain). */
 export function ConditionNotice({

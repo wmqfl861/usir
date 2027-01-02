@@ -50,19 +50,14 @@ function code(prefix: string, fields: Partial<InviteCode> = {}): InviteCode {
 }
 
 function show(server: FakeServer, items: InviteCode[], onSessionEnded: () => void = () => {}) {
+  // This computer's clock, which is the real one, says something else.
+  server.now = () => NOW;
   server.answer("GET", LIST, 200, { v: 1, items });
   server.answer("GET", CONFIG, 200, {
     v: 1,
     values: { "auth.invite_code_required": REQUIRED, "auth.registration_key": REQUIRED },
   });
-  render(
-    <InvitesPage
-      api={new AdminApi(server.fetch)}
-      onSessionEnded={onSessionEnded}
-      now={() => NOW}
-    />,
-    root,
-  );
+  render(<InvitesPage api={new AdminApi(server.fetch)} onSessionEnded={onSessionEnded} />, root);
 }
 
 function codes(): string[] {
@@ -261,10 +256,7 @@ describe("the invite codes page", () => {
     const server = new FakeServer();
     server.answer("GET", LIST, 200, { v: 1, items: [code("AAAA")], next_cursor: "c1" });
     server.answer("GET", CONFIG, 200, { v: 1, values: {} });
-    render(
-      <InvitesPage api={new AdminApi(server.fetch)} onSessionEnded={() => {}} now={() => NOW} />,
-      root,
-    );
+    render(<InvitesPage api={new AdminApi(server.fetch)} onSessionEnded={() => {}} />, root);
     await vi.waitFor(() => expect(codes()).toHaveLength(1));
     server.answer("POST", LIST, 200, code("MMMM"));
 

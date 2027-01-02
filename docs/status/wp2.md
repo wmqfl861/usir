@@ -7,6 +7,18 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第五十二批（第四阶段）：清除过旧消息以后，服务器还记得哪里缺消息（验证报告 06 的发现 12）。
+
+- 问题：服务器停了一两个小时，或者和别处断开过，少收的消息要等有人往回翻才去要。Synapse 清除一个房间的旧消息时，把“还缺哪些”忘了，以后再也没有人去要，前后两段直接连在一起。写“还补不到消息的地方有记号”的约定时查到的。
+- 现在清除以后照样记着（`usir_synapse/retention/gaps.py`），翻到那里就补回来；按期删掉的不算缺的。App 不用改。
+- 服务器加第 33 版。测试：`tests/retention/test_gaps.py`，两台真的服务器上的 `tests/retention/test_synapse_gaps.py`。
+
+第五十一批（第四阶段）：数据库短短地出一次错以后，该做的马上接着做（验证报告 04 的发现 39）。
+
+- 问题：磁盘满了几秒，或者数据库正在重启，那一刻的任命、撤销、禁言没有写进每个频道，要等最多半小时。WP0 查到的。
+- 现在两秒以后就再试。给做随机操作的程序加上“磁盘满了几秒”，又查到三处同类的：新开的频道没有人进得去，申请人写的回答没有删掉，解散的社群里有的频道权限没有收回去。照着代码又找到一处。都改了，App 不用改。
+- 服务器加第 32 版。测试写在发现 39 里。做随机操作的程序每晚也有磁盘满的时候；它还少放过一种情形（冻结的权限正在写下去时，同一刻的邀请和加入都不算数，被邀请的人那里留着一个没有用的邀请），1 月 2 日红过一次，改好了。
+
 第五十批（第四阶段）：另一台服务器关着的时候谢绝邀请、撤回申请、解散社群，它回来以后也知道了（验证报告 04 的发现 37、38）。
 
 - 问题：第四十九批里还差的一处。自己这边算数，对方的服务器一直显示“已邀请”“申请中”，私聊请求也一样，因为只告诉它一次。
@@ -459,6 +471,7 @@
 - `community/held_back.py`：等在队列里的事件（通知器的 `pending_new_room_events`）和位置空出来时的回调。`test_a_message_waits_for_its_turn_and_no_longer` 查得到；上游改好以后，去掉这个文件它也该通过。
 - 读别的服务器的回答时的大小上限：联邦客户端的 `parser` 参数和 `JsonParser.MAX_RESPONSE_SIZE`（`community/answers.py`、`retention/existence.py`）。单元测试直接用 Synapse 的读取函数查。
 - `retention/history.py`：按深度和按到达顺序翻页、找清除的截止点、`expire_event`。真实 Synapse 上的 `tests/retention/test_synapse_retention.py` 查得到。上游哪天开始核对深度，这里可以简化。
+- `retention/gaps.py`：在清除一个房间的旧消息的函数（`PurgeEventsStore._purge_history_txn`）外面加一层，清除前读、清除后写 `event_backward_extremities`。`tests/retention/test_gaps.py` 跑的就是 Synapse 自己的那个函数；里面的 `test_without_the_repair_it_does_not` 哪天不过了，就是上游改好了，去掉这个文件。
 - `retention/purger.py`：房间版本 12 的房间 ID 就是建房事件的编号；建房者从那里读。
 - `retention/left.py`：本服务器的人在一个房间里的身份和那条成员事件（`get_local_users_related_to_room`、`get_local_current_membership_for_user_in_room`），邀请和申请里附带的房间状态（`unsigned` 的 `invite_room_state`、`knock_room_state`）。`common/deletion.py`：清除房间时 Synapse 漏掉的表 `current_state_delta_stream`。真实 Synapse 上的 `tests/retention/test_synapse_left_rooms.py` 都跑得到：删掉以后把数据库的每一张表搜一遍，新版本多出一张写着两个人的表，它就失败。只在 PostgreSQL 上才写的表由每晚的 `tests/e2e/wp2/test_retention.py` 搜。
 

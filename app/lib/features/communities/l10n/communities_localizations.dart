@@ -1347,6 +1347,12 @@ abstract class CommunitiesLocalizations {
   /// **'这个文件的密钥还没有到，到了会自动显示'**
   String get communitiesFilesKeyMissing;
 
+  /// In place of a group file in a channel whose key this phone does not have, and that was sent before the user joined or right afterwards, or before they logged in on this phone, such as after they had lost another one: the phone that sent it did not know that there was this one to give the key to. The key may still come with the history that an admin hands over, or never.
+  ///
+  /// In zh, this message translates to:
+  /// **'发这个文件时，你还没有进来或者刚进来，或者还没有在这台手机上登录，所以打不开。一直这样的话，可以请对方再发一次'**
+  String get communitiesFilesNotThereYet;
+
   /// In place of a group file that this phone cannot read.
   ///
   /// In zh, this message translates to:

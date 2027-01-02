@@ -39,9 +39,21 @@ export interface FileAnswer {
 
 export class AdminApi {
   readonly #fetch: Fetch;
+  #ahead = 0;
 
   constructor(fetcher: Fetch) {
     this.#fetch = fetcher;
+  }
+
+  /** How many milliseconds the server's clock is ahead of this computer's: 0 as long as they
+   * may well agree, by what its answers say. */
+  get ahead(): number {
+    return this.#ahead;
+  }
+
+  /** The time by the server's clock, for all that it gives an end. */
+  now(): number {
+    return Date.now() + this.#ahead;
   }
 
   async call<T>(method: Method, path: string, body?: unknown): Promise<T> {
@@ -81,12 +93,14 @@ export class AdminApi {
       init.headers = { ...init.headers, "Content-Type": "application/json" };
       init.body = JSON.stringify(body ?? { v: 1 });
     }
+    const asked = Date.now();
     let response: Response;
     try {
       response = await this.#fetch(HTTP_ADMIN_V1 + path, init);
     } catch {
       throw new ApiError(0, "NETWORK");
     }
+    this.#compare(response.headers.get("Date"), asked);
     if (!response.ok) {
       const { errcode, error: _message, ...params } = await readJson(response);
       throw new ApiError(
@@ -96,6 +110,15 @@ export class AdminApi {
       );
     }
     return response;
+  }
+
+  /** Compares the clocks by the ``date`` of an answer: the server had it, in whole seconds,
+   * at some time between the one when this computer ``asked`` and now. */
+  #compare(date: string | null, asked: number): void {
+    const from = Date.parse(date ?? "");
+    if (!Number.isNaN(from)) {
+      this.#ahead = Math.min(Math.max(this.#ahead, from - Date.now()), from + 1000 - asked);
+    }
   }
 }
 

@@ -948,14 +948,17 @@ impl Server {
     fn held_cross_signing_keys(&self, user: &UserId, device: &DeviceId) -> Option<Vec<String>> {
         let master_key = self.master_key(user)?;
         let held = self.accounts.get(user)?.devices.get(device)?.private_keys.as_ref()?;
-        if *held != master_key {
-            return None;
-        }
+        (*held == master_key).then(|| self.private_keys_of(held)).flatten()
+    }
+
+    /// The private keys (master, self-signing, user-signing) of the identity
+    /// `master_key`, which a device holds.
+    fn private_keys_of(&self, master_key: &MasterKey) -> Option<Vec<String>> {
         // Every identity that a device holds was made by one.
-        let master = self.master_keys.get(&master_key)?;
+        let master = self.master_keys.get(master_key)?;
         let key_of = |name: &&str| match *name {
             MASTER => b64(master),
-            name => private_key(&master_key, name),
+            name => private_key(master_key, name),
         };
         Some(CROSS_SIGNING.iter().map(key_of).collect())
     }
@@ -1227,11 +1230,19 @@ impl Server {
 
     // -- the keys of a backup file ------------------------------------------------------
 
+    /// Also for a device whose login is over: it has what it had then.
     pub(super) fn export_private_keys(&self, user: &UserId, device: &DeviceId) -> Result<PrivateKeys> {
-        self.check_not_paused(user, device)?;
+        let stored = self.accounts.get(user).and_then(|account| account.stored(device));
+        let stored = stored.ok_or_else(unknown_token)?;
+        if stored.pause.is_some() {
+            return Err(under_way());
+        }
         let secret = |text: &str| SecretBytes::new(text.as_bytes().to_vec());
-        let cross_signing = self.held_cross_signing_keys(user, device);
-        let key_backup = self.own_device(user, device)?.backup_key.as_ref();
+        let cross_signing = match &stored.private_keys {
+            Some(held) if stored.is_out => self.private_keys_of(held),
+            _ => self.held_cross_signing_keys(user, device),
+        };
+        let key_backup = stored.backup_key.as_ref();
         Ok(PrivateKeys {
             cross_signing: cross_signing.map(|keys| CrossSigningKeys {
                 master: secret(&keys[0]),

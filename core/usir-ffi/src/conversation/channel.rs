@@ -45,7 +45,7 @@ use crate::api::community::CommunityRole;
 use crate::api::conversation::{
     ConversationState, Draft, FileRoute, GapState, HistoryStart, MemberChange, Mention, MentionTarget, MessageAction,
     MessageContent, MessageDeletion, MessageSender, MessageView, MuteState, NoSendReason, Quote, RecalledBy, SendState,
-    TimelineItem, TimelineNote, WaitReason, WindowStart,
+    TimelineItem, TimelineNote, UnreadableReason, WaitReason, WindowStart,
 };
 use crate::communities;
 use crate::core::{Core, Working};
@@ -58,6 +58,10 @@ const AT_ONCE: usize = 64;
 
 /// How many messages are read at a time.
 const BATCH: usize = 100;
+
+/// How long after this device came into a channel somebody may send something
+/// there without having heard of it.
+const COMING: Duration = Duration::from_mins(1);
 
 /// How long until an archive is read again that could not be.
 const READ_AGAIN: Duration = Duration::from_secs(5);
@@ -715,7 +719,30 @@ impl Messages {
         let shown = records.iter().copied().zip(contents).collect();
         let whereabouts = |record: &MessageRecord| Whereabouts::of(self.media(), record);
         locate(&*self.archive, &self.place.id, shown, whereabouts).await?;
+        self.name_the_early(records, &mut views).await?;
         Ok(views)
+    }
+
+    /// Says why the key is missing for what was sent before others could know
+    /// that this device is in the channel.
+    async fn name_the_early(&self, records: &[&MessageRecord], views: &mut [MessageView]) -> Result<(), UsirError> {
+        let sealed = |reason| MessageContent::Unreadable { reason };
+        let without_key = sealed(UnreadableReason::KeyMissing);
+        if views.iter().all(|view| view.content != without_key) {
+            return Ok(());
+        }
+        let Ok(channels) = self.channels() else {
+            return Ok(());
+        };
+        let Some(since) = channels.there_since(&self.place.room).await? else {
+            return Ok(());
+        };
+        for (record, view) in records.iter().zip(views) {
+            if view.content == without_key && record.timestamp <= since.saturating_add(COMING) {
+                view.content = sealed(UnreadableReason::NotThereYet);
+            }
+        }
+        Ok(())
     }
 
     /// How a message shows, but for what it quotes and where its file is.

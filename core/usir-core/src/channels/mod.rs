@@ -60,7 +60,7 @@ use usir_types::{
 pub(crate) use self::arrivals::News;
 use self::history::not_there;
 pub use self::kept::KeptChannel;
-use self::kept::{About, Waiting};
+use self::kept::{About, Here, Waiting};
 pub use self::outgoing::MAY_BE_SENT;
 use self::queue::Queue;
 pub use self::seen::mark_read;
@@ -326,6 +326,15 @@ impl Channels {
     /// it yet.
     pub async fn message(&self, room: &RoomId, event: &EventId) -> Result<Option<MessageRecord>> {
         self.inner.message(room, event).await
+    }
+
+    /// The place in the channel `room` from which on this device is there:
+    /// whoever sends something after it gives the key to this one as well, once
+    /// they have heard of it. Another login starts anew, also on the same phone.
+    /// `None` while this one has not heard of the channel from the server.
+    pub async fn there_since(&self, room: &RoomId) -> Result<Option<Timestamp>> {
+        let here = Here::read(&*self.inner.archive, room, &self.inner.device).await?;
+        Ok(here.map(|here| here.since))
     }
 
     /// The user has seen `message` and everything before it. The unread count

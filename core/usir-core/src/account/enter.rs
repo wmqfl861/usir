@@ -42,7 +42,7 @@ impl Pass {
 struct Entered {
     entry: Entry,
     state: State,
-    /// Whether the server said if another phone has the account.
+    /// Whether another phone has the account, as far as the server has said.
     knows_others: bool,
 }
 
@@ -225,27 +225,37 @@ impl Inner {
             return Err(e);
         }
 
-        let mut pending = granted.takeover_required;
-        let mut knows_others = true;
-        if pending {
-            match self.answer(self.is_alone(&login, &file.devices)).await {
-                // The server counts on an earlier login of this phone.
-                Ok(true) => pending = self.answer(login.server.complete_takeover()).await.is_err(),
-                Ok(false) => {}
-                Err(_) => knows_others = false,
-            }
-        }
-        let entry = Entry {
+        let mut entry = Entry {
             server: server.clone(),
             user_id: granted.user_id.clone(),
             archive: archive_slot,
-            device: Some(DeviceEntry {
-                id: login.device_id.clone(),
-                stores: stores.slot().clone(),
-                takeover: pending.then_some(PendingTakeover { had_messages }),
-                deletion: None,
-            }),
+            device: None,
+            before: file.before_the_next(now.reason),
         };
+        let mut pending = granted.takeover_required;
+        let listed = match pending {
+            true => self.answer(self.listed(&login)).await.ok(),
+            // There is no other device.
+            false => Some(vec![login.device_id.clone()]),
+        };
+        let is_alone = listed.as_ref().map(|listed| login.is_alone(listed, &file.devices));
+        // Otherwise whoever finds that out sees to it.
+        if let (Some(listed), Some(is_alone)) = (&listed, is_alone) {
+            entry.check_before(listed, is_alone, &file.devices);
+        }
+        if pending && is_alone == Some(true) {
+            // The server counts on an earlier login of this phone.
+            pending = self.answer(login.server.complete_takeover()).await.is_err();
+        }
+        entry.device = Some(DeviceEntry {
+            id: login.device_id.clone(),
+            stores: stores.slot().clone(),
+            takeover: pending.then_some(PendingTakeover {
+                had_messages,
+                is_alone: is_alone == Some(true),
+            }),
+            deletion: None,
+        });
         let state = State {
             phase: if pending {
                 Phase::TakeoverPending
@@ -271,7 +281,7 @@ impl Inner {
         Ok(Entered {
             entry,
             state,
-            knows_others,
+            knows_others: is_alone == Some(false),
         })
     }
 }

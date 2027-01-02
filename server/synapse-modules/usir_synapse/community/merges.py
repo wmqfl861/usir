@@ -211,18 +211,23 @@ class Merges:
         events |= await self._events(c.before for c in changes if c.before not in events)
         return Look(last, lost(changes, events))
 
-    async def changed_with(self, event: Any) -> tuple[int, set[StateKey]]:
+    async def changed_with(self, event: Any) -> tuple[int, set[StateKey] | None]:
         """What a merge changed in a room when an event came that was just stored, of which
-        Synapse tells the module nothing, and a place before that."""
+        Synapse tells the module nothing, and a place before that. None: the database does not
+        tell now."""
         room_id = event.room_id
         place = int(event.internal_metadata.stream_ordering or 0)
         before = max(self._read.get(room_id, 0), place - BATCH)
         if not self._rooms.may_have_changed(room_id, before):
             return before, set()
-        changes = await self._rooms.changes(room_id, before)
+        try:
+            changes = await self._rooms.changes(room_id, before)
+            events = await self._events(change.event_id for change in changes)
+        except Exception as e:
+            logger.warning("cannot tell what a merge changed: %s", type(e).__name__)
+            return before, None
         if changes:
-            self._read[room_id] = changes[-1].stored
-        events = await self._events(change.event_id for change in changes)
+            self._read[room_id] = max(changes[-1].stored, self._read.get(room_id, 0))
         found = {(c.type, c.state_key) for c in changes if merged(c, events.get(c.event_id or ""))}
         return before, found
 

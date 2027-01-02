@@ -528,6 +528,25 @@ describe("signed in", () => {
     });
     expect(root.textContent).toContain(NOTICES.sessionEnded);
   });
+
+  it.each([9, -9])(
+    "shows that when it is so on the server, on a computer whose clock is %i hours ahead",
+    async (hours) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      const server = new FakeServer();
+      server.now = () => Date.now() - hours * HOUR;
+      const expiresTs = server.now() + 8 * HOUR;
+      signedIn(server, "ak", expiresTs);
+      open("/admin/", server);
+      await shows("ak 已登录");
+
+      const left = () => expiresTs - (Date.now() - hours * HOUR);
+      await pass(left() - 2_000);
+      expect(root.textContent).toContain("ak 已登录");
+      await pass(4_000);
+      expect(root.textContent).toContain(NOTICES.sessionEnded);
+    },
+  );
 });
 
 describe("a missing security update", () => {

@@ -26,7 +26,8 @@ export function UpdateNotice({ updates }: { updates: Read<Updates> }) {
   );
 }
 
-export function ServerVersion({ updates }: { updates: Read<Updates> }) {
+/** `now`: by the server's clock, as the time it looked last. */
+export function ServerVersion({ updates, now }: { updates: Read<Updates>; now: number }) {
   return (
     <section class="version">
       <h3>{U.title}</h3>
@@ -35,7 +36,7 @@ export function ServerVersion({ updates }: { updates: Read<Updates> }) {
       {updates !== null && "value" in updates && (
         <>
           <p>{U.installed(updates.value.release, updates.value.date)}</p>
-          <p>{newest(updates.value, Date.now())}</p>
+          <p>{newest(updates.value, now)}</p>
           {updates.value.newer?.security === false && <Upgrade />}
         </>
       )}

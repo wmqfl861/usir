@@ -15,6 +15,7 @@
 //! which it did not have before, and one on which the user has just deleted
 //! the account, when the server's answer to that got lost.
 
+mod before;
 mod close;
 mod device;
 mod enter;

@@ -103,6 +103,14 @@ void main() {
           ),
         ),
         fileOf(
+          'early',
+          null,
+          ago: const Duration(days: 2, hours: 12),
+          content: const MessageContent.unreadable(
+            reason: UnreadableReason.notThereYet,
+          ),
+        ),
+        fileOf(
           'unvouched',
           null,
           ago: const Duration(days: 2),
@@ -142,7 +150,7 @@ void main() {
       return now.core;
     },
     page: () => page,
-    size: const Size(360, 1200),
+    size: const Size(360, 1240),
     act: (tester) async {
       await settle(tester);
       await shown.download(messageId: 'coming');

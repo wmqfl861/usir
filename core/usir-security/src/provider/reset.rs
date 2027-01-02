@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use usir_types::crypto::{CrossSigningReset, ReauthCredential, RecoverySecret, RecoveryState};
 use usir_types::identity::IdentityProvider as _;
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::{ErrorKind, MasterKey, Result, UsirError};
+use usir_types::{DeviceId, ErrorKind, MasterKey, Result, UsirError};
 
 use super::{DeviceIdentity, MODULE, lock};
 use crate::contacts;
@@ -239,6 +239,21 @@ impl DeviceIdentity {
         }
     }
 
+    /// Has this device go on with the reset that this phone had begun as the
+    /// device `before`, and not finished, now that this one holds the new
+    /// identity as well.
+    pub(super) async fn go_on_with_reset_of(&self, before: &DeviceId) -> Result<()> {
+        let reset = self.noted_reset().await?;
+        let Some(reset) = reset.filter(|reset| reset.device == before.as_str()) else {
+            return Ok(());
+        };
+        if self.crypto.held_master_key().await?.as_ref() != Some(&reset.master_key) {
+            return Ok(());
+        }
+        let device = self.this_device()?.device_id.to_string();
+        self.keep_reset(&Reset { device, ..reset }).await
+    }
+
     /// The reset that another phone has begun and not finished, for this one to
     /// do it from now on: what is noted in the account
     /// ([`Self::note_recovery`]) is of another identity than the one that this
@@ -409,9 +424,13 @@ impl DeviceIdentity {
     /// What this device has kept for itself.
     async fn kept_reset(&self) -> Result<Option<Reset>> {
         let device = self.this_device()?.device_id;
+        Ok(self.noted_reset().await?.filter(|kept| kept.device == device.as_str()))
+    }
+
+    /// What this phone has kept, whichever of its devices it was then.
+    async fn noted_reset(&self) -> Result<Option<Reset>> {
         let kept = self.archive.record(MODULE, RESET_RECORD).await?;
-        let kept = kept.and_then(|kept| serde_json::from_slice::<Reset>(&kept).ok());
-        Ok(kept.filter(|kept| kept.device == device.as_str()))
+        Ok(kept.and_then(|kept| serde_json::from_slice(&kept).ok()))
     }
 
     async fn keep_reset(&self, reset: &Reset) -> Result<()> {

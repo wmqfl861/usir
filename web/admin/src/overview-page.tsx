@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The first page: codes, a disk, backups or a certificate that need the operator; what waits
-// on this server (open reports, suspended accounts), and in the directory where this backend
-// manages it (communities to review, open reports); what the server blocks, which listed
-// communities the directory has not got, which communities are being closed, what will soon be
-// kept for less time, how registering is set, how users reach the operator, who is logged in to
-// this backend, whether codes go out, what it can reach, how the disk, the backups and the
-// certificates are, and the server's version.
+// The first page: codes, a disk, backups or a certificate that need the operator; a clock that
+// does not agree with the one here; what waits on this server (open reports, suspended
+// accounts), and in the directory where this backend manages it (communities to review, open
+// reports); what the server blocks, which listed communities the directory has not got, which
+// communities are being closed, what will soon be kept for less time, how registering is set,
+// how users reach the operator, who is logged in to this backend, whether codes go out, what it
+// can reach, how the disk, the backups and the certificates are, and the server's version.
 // Reports about harm to minors come first: where some are open, they have a line of their
 // own, which leads to them alone. The counts of this server are those of each list's first
 // page; each links to its page. A list that cannot be read says so and leaves the others.
@@ -15,6 +15,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
 import { CLOSING_PATH, ClosingNotice } from "./closing-communities.tsx";
 import {
+  ClockNotice,
   CodesSection,
   ConditionNotice,
   ConditionSection,
@@ -260,6 +261,7 @@ export function OverviewPage({
   return (
     <>
       <ConditionNotice read={condition} retry={retry} />
+      <ClockNotice api={api} />
       <p class="hint">{O.intro}</p>
       <ul class="counts">
         {own.slice(0, REPORTS.length)}
@@ -299,7 +301,7 @@ export function OverviewPage({
       <RemindersSection read={condition} />
       <ConnectionsSection read={condition} retry={retry} />
       <ConditionSection read={condition} />
-      <ServerVersion updates={updates} />
+      <ServerVersion updates={updates} now={api.now()} />
     </>
   );
 }
