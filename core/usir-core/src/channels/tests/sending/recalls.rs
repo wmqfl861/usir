@@ -10,6 +10,7 @@ use std::slice;
 
 use usir_media::content::file_of;
 use usir_types::archive::RecalledBy;
+use usir_types::matrix::codes::OUTSIDE_COMMUNITY;
 
 use super::super::super::queue::Tries;
 use super::super::super::recalls::{RECALL, empty_notice};
@@ -81,6 +82,19 @@ impl Phone {
 
     async fn deletes(&self, id: &MessageId) -> Result<()> {
         self.channels.delete(&self.room, id).await
+    }
+
+    /// The server deletes what the user has taken back, and before the others
+    /// hear of that the phone is left alone.
+    async fn has_it_deleted(&self) {
+        let (inner, mut tries) = (&self.channels.inner, Tries::default());
+        assert!(inner.recall_next(&self.room, &mut tries).await.unwrap());
+        assert_eq!(self.still_to_do().await, ["back"]);
+    }
+
+    /// How often the server has refused something for good.
+    fn refusals(&self) -> usize {
+        self.told.lost.lock().unwrap().len()
     }
 
     /// The message here that is `event`.
@@ -1315,6 +1329,142 @@ async fn a_suspended_account_takes_back_only_its_own() {
     }
 }
 
+/// Right after the server has deleted it, and before the others hear of that,
+/// somebody silences everybody or puts the user out. Whoever puts the phone
+/// away at once leaves them time for that.
+#[tokio::test]
+async fn the_others_hear_of_it_once_the_user_may_speak_again() {
+    let outside = UsirError::new(ErrorKind::Conflict, OUTSIDE_COMMUNITY, "not in the space");
+    // Without an error the user is put out.
+    let refusals = [Some(forbidden()), Some(outside), None];
+    for (refusal, is_restarted) in refusals.iter().flat_map(|refusal| [(refusal, false), (refusal, true)]) {
+        let case = format!("{refusal:?}, {is_restarted}");
+        let community = Community::with_admins(true, &["carol"]).await;
+        let (mut alice, bob) = (community.member("alice").await, community.member("bob").await);
+        let one = alice.writes("one").await;
+        assert_eq!(alice.sends_out().await, []);
+        for phone in [&alice, &bob] {
+            phone.sync().await;
+        }
+        alice.takes_back(&one).await.unwrap();
+        alice.has_it_deleted().await;
+        match refusal {
+            Some(refusal) => community.server.refuse_messages(Some(refusal.clone())),
+            None => community.service.kick(&community.room, &alice.me, None).await.unwrap(),
+        }
+        // The phone asks once, and not again for everything that happens.
+        for _ in 0..3 {
+            assert_eq!(alice.sends_out().await, [], "{case}");
+            assert_eq!(alice.refusals(), 1, "{case}");
+            assert_eq!(alice.still_to_do().await, ["back"], "{case}");
+            assert_eq!(alice.shows().await[0], "recalled by Sender", "{case}");
+            if refusal.is_some() {
+                alice.hear_of(&[&community.text("two", "carol")]).await;
+            }
+            alice.sync().await;
+        }
+        if is_restarted {
+            alice = community.reopen(alice).await;
+            alice.sync().await;
+        }
+        let sending = alice.channels.keep_sending(|| (), |(), _, _| pending());
+        let mut sending = Box::pin(sending);
+        assert_eq!(goes_on(&mut sending, 500).await, None, "{case}");
+        assert_eq!(alice.refusals(), 1 + usize::from(is_restarted), "{case}");
+        assert_eq!(alice.still_to_do().await, ["back"], "{case}");
+        bob.sync().await;
+        assert_eq!(bob.shows().await[0], "one", "{case}");
+
+        match refusal {
+            Some(_) => {
+                community.server.refuse_messages(None);
+                community.has_admins(&["carol", "dave"]).await;
+            }
+            None => community.server.force_join(&community.room, &alice.me).unwrap(),
+        }
+        alice.sync().await;
+        assert_eq!(goes_on(&mut sending, 500).await, None, "{case}");
+        assert_eq!(alice.still_to_do().await, NOTHING, "{case}");
+        assert_eq!(community.notices(&bob).len(), 1, "{case}");
+        for phone in [&alice, &bob] {
+            phone.sync().await;
+            assert_eq!(phone.shows().await[0], "recalled by Sender", "{case}");
+        }
+    }
+}
+
+/// A sync says that before the phone has the answer from when they were not.
+#[tokio::test]
+async fn the_user_may_speak_again_before_the_phone_hears_of_the_refusal() {
+    let community = Community::with_admins(true, &["carol"]).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    for phone in [&alice, &bob] {
+        phone.sync().await;
+    }
+    alice.takes_back(&one).await.unwrap();
+    alice.has_it_deleted().await;
+    community.server.refuse_messages(Some(forbidden()));
+    community.server.hold_answers_to_messages(true);
+    let mut tries = Tries::default();
+    let mut asking = Box::pin(alice.channels.inner.recall_next(&alice.room, &mut tries));
+    assert!(goes_on(&mut asking, 50).await.is_none());
+    community.server.refuse_messages(None);
+    community.has_admins(&["carol", "dave"]).await;
+    alice.sync().await;
+    community.server.hold_answers_to_messages(false);
+    asking.await.unwrap();
+    assert_eq!(alice.refusals(), 1);
+    assert_eq!(alice.sends_out().await, []);
+    assert_eq!(alice.still_to_do().await, NOTHING);
+    bob.sync().await;
+    assert_eq!(bob.shows().await, ["recalled by Sender"]);
+}
+
+/// What the phone hears of that need not say anything about the rights.
+#[tokio::test]
+async fn whoever_was_out_for_a_moment_tells_the_others_after_that() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    for phone in [&alice, &bob] {
+        phone.sync().await;
+    }
+    alice.takes_back(&one).await.unwrap();
+    alice.has_it_deleted().await;
+    community.server.refuse_messages(Some(forbidden()));
+    assert_eq!(alice.sends_out().await, []);
+    assert_eq!(alice.still_to_do().await, ["back"]);
+
+    community.server.refuse_messages(None);
+    let left = community.alice_moves("left", "join", "leave");
+    let is_back = community.alice_moves("is back", "leave", "join");
+    alice.hear_of(&[&left, &is_back]).await;
+    assert_eq!(alice.sends_out().await, []);
+    assert_eq!(alice.still_to_do().await, NOTHING);
+    bob.sync().await;
+    assert_eq!(bob.shows().await[0], "recalled by Sender");
+}
+
+/// Nothing that happens in the channel would change what the server says.
+#[tokio::test]
+async fn a_notice_that_no_server_takes_does_not_stay() {
+    let community = Community::new(true).await;
+    let alice = community.member("alice").await;
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    alice.takes_back(&one).await.unwrap();
+    alice.has_it_deleted().await;
+    community
+        .server
+        .refuse_messages(Some(UsirError::invalid_input("no such thing")));
+    assert_eq!(alice.sends_out().await, []);
+    assert_eq!(alice.still_to_do().await, NOTHING);
+    assert_eq!(alice.shows().await, ["recalled by Sender"]);
+}
+
 /// The phone that comes in its place goes on with it.
 #[tokio::test]
 async fn what_is_still_to_do_is_in_a_backup() {
@@ -1480,10 +1630,12 @@ async fn what_somebody_else_has_deleted_does_not_stand_again() {
             assert_eq!(carol.sends_out().await, []);
         }
         alice.sync().await;
+        // The others are to hear it from her as well, as soon as she may say it.
         let to_do: &[&str] = if encrypted && is_first { &["back"] } else { &[] };
-        assert_eq!(alice.still_to_do().await, to_do, "{encrypted}, {is_first}");
-        refused().await;
-        assert_eq!(alice.still_to_do().await, NOTHING);
+        for _ in 0..2 {
+            assert_eq!(alice.still_to_do().await, to_do, "{encrypted}, {is_first}");
+            refused().await;
+        }
         // Her notice changes nothing when it was the user who did it first.
         assert_eq!(carol.sends_out().await, []);
         alice.sync().await;
