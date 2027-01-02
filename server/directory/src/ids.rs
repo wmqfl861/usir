@@ -193,6 +193,8 @@ mod tests {
         let v6 = ServerName::parse("[2001:db8::1]:443").expect("v6");
         assert_eq!(v6.host, Host::Ip("2001:db8::1".parse().expect("ip")));
         assert_eq!(v6.port, Some(443));
+        let highest = ServerName::parse("host:65535").expect("the highest port");
+        assert_eq!(highest.port, Some(65535));
     }
 
     #[test]
@@ -204,6 +206,8 @@ mod tests {
             "host:0",
             "host:65536",
             "host:123456",
+            "host:000080",
+            "host:+80",
             "[::1",
             "[zz::1]",
             "1.2.3.999",
@@ -214,7 +218,8 @@ mod tests {
         ] {
             assert!(ServerName::parse(bad).is_none(), "{bad}");
         }
-        assert!(ServerName::parse(&"a".repeat(256)).is_none());
+        assert!(ServerName::parse(&"a".repeat(MAX_SERVER_NAME_LEN)).is_some());
+        assert!(ServerName::parse(&"a".repeat(MAX_SERVER_NAME_LEN + 1)).is_none());
     }
 
     #[test]

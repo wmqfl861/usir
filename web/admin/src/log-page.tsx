@@ -3,9 +3,10 @@
 // command line, and when, newest first; all of it, or what was done to one thing. Read only;
 // reading it leaves no entry.
 
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
 import type { Action, Listed } from "./governance.ts";
+import { Entries, Reload, useLongList } from "./long-list.tsx";
 import type { Go } from "./places.ts";
 import type { PagePath } from "./routes.ts";
 import {
@@ -19,7 +20,6 @@ import {
   SUBJECT_TEXT as S,
 } from "./strings.ts";
 import { type About, ToldNote } from "./told.tsx";
-import { Failure, useFailure } from "./ui.tsx";
 
 export interface LogPageProps {
   api: AdminApi;
@@ -32,58 +32,26 @@ export interface LogPageProps {
 export function LogPage({ api, onNavigate, onSessionEnded, about }: LogPageProps) {
   const [kind, setKind] = useState("");
   const [target, setTarget] = useState<string | undefined>(about);
-  const [items, setItems] = useState<Action[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
-  /** Counts the lists begun, so that a page asked for before a change of the filter stays out. */
-  const list = useRef(0);
-  const { failure, fail, clear } = useFailure(onSessionEnded, adminNotice);
-
-  const read = async (from: string | null) => {
-    const mine = list.current;
-    const query = new URLSearchParams();
-    if (kind !== "") {
-      query.set("kind", kind);
-    }
-    if (target !== undefined) {
-      query.set("target", target);
-    }
-    if (from !== null) {
-      query.set("cursor", from);
-    }
-    const search = query.toString();
-    try {
-      const page = await api.call<Listed<Action>>(
-        "GET",
-        search === "" ? "/actions" : `/actions?${search}`,
-      );
-      if (list.current === mine) {
-        setItems((current) => [...(current ?? []), ...page.items]);
-        setCursor(page.next_cursor ?? null);
+  const list = useLongList({
+    read: (from) => {
+      const query = new URLSearchParams();
+      if (kind !== "") {
+        query.set("kind", kind);
       }
-    } catch (error) {
-      if (list.current === mine) {
-        setItems((current) => current ?? []);
-        fail(error);
+      if (target !== undefined) {
+        query.set("target", target);
       }
-    }
-  };
-
-  useEffect(() => {
-    list.current += 1;
-    setItems(null);
-    setCursor(null);
-    clear();
-    void read(null);
-    return () => {
-      list.current += 1;
-    };
-  }, [api, kind, target, round]);
-
-  const more = () => {
-    clear();
-    void read(cursor);
-  };
+      if (from !== null) {
+        query.set("cursor", from);
+      }
+      const search = query.toString();
+      return api.call<Listed<Action>>("GET", search === "" ? "/actions" : `/actions?${search}`);
+    },
+    of: [api, kind, target],
+    keyOf: (action) => action.action_id,
+    onSessionEnded,
+    noticeOf: adminNotice,
+  });
 
   return (
     <>
@@ -108,27 +76,13 @@ export function LogPage({ api, onNavigate, onSessionEnded, about }: LogPageProps
             ))}
           </select>
         </label>{" "}
-        <button type="button" onClick={() => setRound(round + 1)}>
-          {C.reload}
-        </button>
+        <Reload list={list} />
       </p>
-      {items === null && <p class="state">{C.loading}</p>}
-      {items !== null && items.length === 0 && failure === null && <p>{C.empty}</p>}
-      {items !== null && items.length > 0 && (
-        <ul class="entries">
-          {items.map((item) => (
-            <li key={item.action_id}>
-              <LogEntry action={item} open={(page) => onNavigate(page, item.target, target)} />
-            </li>
-          ))}
-        </ul>
-      )}
-      <Failure text={failure} />
-      {cursor !== null && (
-        <button type="button" onClick={more}>
-          {C.more}
-        </button>
-      )}
+      <Entries list={list}>
+        {(item) => (
+          <LogEntry action={item} open={(page) => onNavigate(page, item.target, target)} />
+        )}
+      </Entries>
     </>
   );
 }

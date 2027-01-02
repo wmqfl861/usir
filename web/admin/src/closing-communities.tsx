@@ -5,10 +5,11 @@
 // first page names them too, so that one that no operator meant to close is seen in time.
 
 import type { JSX } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { Foreign } from "./foreign.tsx";
 import type { ClosingCommunity, Listed } from "./governance.ts";
+import { Entries, Reload, useLongList } from "./long-list.tsx";
 import {
   COMMON_TEXT as C,
   CLOSING_TEXT,
@@ -33,56 +34,24 @@ export function ClosingCommunities({
   onSessionEnded: () => void;
   onReopened: (spaceId: string) => void;
 }) {
-  const [items, setItems] = useState<ClosingCommunity[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
-  const { failure, fail, clear } = useFailure(onSessionEnded, closingNotice);
+  const list = useLongList({
+    read: (from) => {
+      const query = from === null ? "" : `?${new URLSearchParams({ cursor: from }).toString()}`;
+      return api.call<Listed<ClosingCommunity>>("GET", `${CLOSING_PATH}${query}`);
+    },
+    of: [api],
+    keyOf: (community) => community.space_id,
+    onSessionEnded,
+    noticeOf: closingNotice,
+  });
 
-  const read = (from: string | null) => {
-    const query = from === null ? "" : `?${new URLSearchParams({ cursor: from }).toString()}`;
-    return api.call<Listed<ClosingCommunity>>("GET", `${CLOSING_PATH}${query}`);
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    setItems(null);
-    setCursor(null);
-    clear();
-    read(null).then(
-      (page) => {
-        if (!cancelled) {
-          setItems(page.items);
-          setCursor(page.next_cursor ?? null);
-        }
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          setItems([]);
-          fail(error);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api, round]);
-
-  const more = async () => {
-    try {
-      const page = await read(cursor);
-      setItems((current) => [...(current ?? []), ...page.items]);
-      setCursor(page.next_cursor ?? null);
-    } catch (error) {
-      fail(error);
-    }
-  };
   const reopened = (space: string) => {
-    setItems((current) => (current ?? []).filter((item) => item.space_id !== space));
+    list.change((items) => items.filter((item) => item.space_id !== space));
     onReopened(space);
   };
   const changed = (community: ClosingCommunity) => {
-    setItems((current) =>
-      (current ?? []).map((item) => (item.space_id === community.space_id ? community : item)),
+    list.change((items) =>
+      items.map((item) => (item.space_id === community.space_id ? community : item)),
     );
   };
 
@@ -91,33 +60,19 @@ export function ClosingCommunities({
       <h3>{CLOSING_TEXT.title}</h3>
       <p class="hint">{CLOSING_TEXT.hint}</p>
       <p class="filters">
-        <button type="button" onClick={() => setRound(round + 1)}>
-          {C.reload}
-        </button>
+        <Reload list={list} />
       </p>
-      <Failure text={failure} />
-      {items === null && <p class="state">{C.loading}</p>}
-      {items !== null && items.length === 0 && failure === null && <p>{C.empty}</p>}
-      {items !== null && items.length > 0 && (
-        <ul class="entries">
-          {items.map((item) => (
-            <li key={item.space_id}>
-              <Entry
-                community={item}
-                api={api}
-                onSessionEnded={onSessionEnded}
-                onReopened={reopened}
-                onChanged={changed}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-      {cursor !== null && (
-        <button type="button" onClick={more}>
-          {C.more}
-        </button>
-      )}
+      <Entries list={list}>
+        {(item) => (
+          <Entry
+            community={item}
+            api={api}
+            onSessionEnded={onSessionEnded}
+            onReopened={reopened}
+            onChanged={changed}
+          />
+        )}
+      </Entries>
     </section>
   );
 }

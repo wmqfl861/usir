@@ -30,7 +30,7 @@ import {
   mediaNotice,
   sentences,
 } from "./strings.ts";
-import { Confirm, Failure, NoteForm, useFailure } from "./ui.tsx";
+import { ActionButton, Confirm, Failure, NoteForm, useFailure } from "./ui.tsx";
 
 interface FileProps {
   api: AdminApi;
@@ -322,11 +322,7 @@ export function FileActions({
               {M.quarantine}
             </button>
           )}
-          {state !== false && (
-            <button type="button" onClick={release}>
-              {M.unquarantine}
-            </button>
-          )}
+          {state !== false && <ActionButton label={M.unquarantine} onPress={release} />}
           <button type="button" onClick={() => setAction("delete")}>
             {M.delete}
           </button>

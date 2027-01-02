@@ -447,6 +447,45 @@ async fn operators_remove_restore_and_approve_communities() {
     dir.finish().await;
 }
 
+/// What an operator approved stays listed whatever keywords come later, as long as it says
+/// the same. The other communities are looked through again.
+#[tokio::test]
+async fn an_approved_community_is_not_held_for_another_keyword() {
+    let (_hs1, hs2, dir, approved) = setup().await;
+    let other = space(HS2, 2);
+    hs2.list(&other, card(&other, "晨跑团", "", "sports", &["跑步"], 5));
+    assert_eq!(dir.submit(HS2, &other.id).await.0, 202);
+    let keywords = async |items: Value| {
+        let body = json!({"v": 1, "items": items});
+        let (status, _) = dir.admin("PUT", "/admin/v1/keywords", Some(body)).await;
+        assert_eq!(status, 200);
+        let status = async |id| dir.status(HS2, id).await.expect("an entry");
+        (status(&approved.id).await, status(&other.id).await)
+    };
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(keywords(json!(["夜跑"])).await, pair("review", "listed"));
+    let path = format!("/admin/v1/listings/{HS2}/{}", approved.id);
+    let (status, entry) = dir
+        .admin("PATCH", &path, Some(json!({"v": 1, "listed": true})))
+        .await;
+    assert_eq!((status, entry["status"].as_str()), (200, Some("listed")));
+    assert_eq!(
+        keywords(json!(["夜跑", "跑步"])).await,
+        pair("listed", "review")
+    );
+    assert_eq!(dir.search(&[("q", "夜跑")]).await, [approved.id.as_str()]);
+
+    // Nobody has looked at what it says since.
+    hs2.list(
+        &approved,
+        card(&approved, "晨练团", "", "sports", &["太极"], 41),
+    );
+    assert_eq!(dir.submit(HS2, &approved.id).await.0, 202);
+    assert_eq!(dir.search(&[("q", "晨练")]).await, [approved.id.as_str()]);
+    assert_eq!(keywords(json!(["太极"])).await, pair("review", "review"));
+    dir.finish().await;
+}
+
 /// The words for the owner of a removed community go to the community's own server alone,
 /// with whatever it submits next. Everybody else hears that the community is removed.
 #[tokio::test]
