@@ -677,17 +677,18 @@ impl NewKey {
     }
 
     /// Whether a backup has been checked, by [`Self::answer_quiz`] or
-    /// [`Self::check_key_file`]; kept like the key itself. This and
-    /// everything below fails with `USIR_CLIENT_NOT_FOUND` once the key does
-    /// not wait any more.
+    /// [`Self::check_key_file`]; kept like the key itself. Of one that is to
+    /// replace the account's key, not after another login on this phone: the
+    /// user may have thrown the backup away since. This and everything below
+    /// fails with `USIR_CLIENT_NOT_FOUND` once the key does not wait any more.
     pub async fn backed_up(&self) -> Result<bool, UsirError> {
         self.backup.is_checked(&self.key).await
     }
 
     /// The 12 words in order, for the user to write down, on a page of their
     /// own ("Secrets on the screen" above). Fails with
-    /// `USIR_CLIENT_NOT_FOUND` once a backup has been checked: from then on
-    /// nothing shows them again.
+    /// `USIR_CLIENT_NOT_FOUND` once a backup has been checked: nothing shows
+    /// them as long as [`Self::backed_up`] says so.
     pub async fn words(&self) -> Result<Vec<String>, UsirError> {
         let mut words = self.backup.words(&self.key).await?;
         Ok(std::mem::take(&mut *words))

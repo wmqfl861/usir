@@ -238,6 +238,31 @@ async fn the_phone_before_goes_on_with_the_new_key() {
     }
 }
 
+/// The user has made a new key and not put it in place, and goes on with
+/// another phone: there its words are good for nothing. Back on this phone they
+/// see them once more, and show once more that they have them.
+#[tokio::test]
+async fn a_new_key_that_had_come_to_nothing_is_checked_again() {
+    let world = World::new();
+    let before = App::of_a_key(&world).await;
+    let new = before.prepares().await;
+    let app = App::open(&world, Phone::new(&world)).await;
+    app.takes_over(&before, from_words(KEY)).await;
+    in_time(&world, async || stands(&before.account).0 == Phase::ReadOnly).await;
+
+    before.takes_over(&app, from_words(KEY)).await;
+    let waits = Replacement::Prepared { backed_up: false };
+    assert_eq!(replacement(&before).await, waits);
+    assert_eq!(code(before.replaces().await), key_codes::BACKUP_UNCHECKED);
+    let mut words = None;
+    before.writes_down(&mut words).await.unwrap();
+    assert_eq!(words.unwrap(), new.words().unwrap().join(" "));
+    let heard = Heard::by(&before);
+    before.replaces().await.unwrap();
+    heard.is(is_done).await;
+    is_replaced(&world, &before, &new).await;
+}
+
 /// The answer gets lost with which the server takes the new key, or one of the
 /// next. The phone goes on without the user.
 #[tokio::test]

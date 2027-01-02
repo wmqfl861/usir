@@ -166,7 +166,9 @@ impl StoredKey {
     /// this takes the place of what was known, and that of
     /// [`Self::read_submitted`] that of the key which it replaces. So does one
     /// that has replaced the key here on another phone: the server must have
-    /// let the user in with it.
+    /// let the user in with it. Another key that waits to replace this one
+    /// still does, but the user has to show again that they have a backup of
+    /// it: they may have thrown that away since.
     ///
     /// Never writes over another key, which could be the only one there is of
     /// somebody's account: fails as [`Self::is_here`] does. Fails with

@@ -1411,9 +1411,7 @@ impl<'a> Walk<'a> {
         }
         self.passes(MINUTE * 2).await;
         for n in 0..2 {
-            // The phone may have failed to look for it while the server was
-            // away, and waits before it tries that again.
-            self.within("the chat", MINUTE * 11, async |walk| {
+            self.within("the chat", MINUTE * 2, async |walk| {
                 walk.both[n].shown(&walk.chat).await.is_some()
             })
             .await;
