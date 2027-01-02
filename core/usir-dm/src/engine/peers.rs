@@ -23,7 +23,17 @@ use crate::events::clock_after;
 const CHECK_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long an account that changes its identity gets to publish its new
 /// declaration before the old one is a warning (`identity.md`, "核对的结论").
-pub(super) const UPDATE_TIME: Duration = Duration::from_secs(60);
+const UPDATE_TIME: Duration = Duration::from_secs(60);
+/// When this phone looks again for that declaration, from when it first saw
+/// that the account changes its identity. It usually comes within seconds,
+/// and until this phone has it the chat stands still.
+pub(super) const LOOKS: [Duration; 5] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+    Duration::from_secs(40),
+    UPDATE_TIME,
+];
 
 /// An account whose identity the user goes by without a chat: the peer of
 /// one that is gone, or an account that the user confirmed or met in person.
@@ -279,12 +289,17 @@ impl Core {
             // What was a warning stays one.
             let overdue = time_is_up.is_some_and(|up| up <= chat.checked) || chat.standing == Standing::Refuse;
             let standing = Standing::of(check, chat.registered(), overdue);
-            if let (Standing::Updating, Some(up)) = (standing, time_is_up) {
-                // This phone looks at an account that only asked once more,
-                // and not again at every start.
-                let once_more = chat.state == ChatState::Incoming && now < up;
-                if wanted || once_more {
-                    self.tasks.schedule(Task::CheckPeer(peer.clone()), up.max(now));
+            if let (Standing::Updating, Some(since)) = (standing, updating) {
+                let mut looks = LOOKS.iter().map(|after| since.saturating_add(*after));
+                let next = match (wanted, chat.state) {
+                    (true, _) => Some(looks.find(|look| now < *look).unwrap_or(now)),
+                    // This phone looks at an account that only asked once
+                    // more, and not again at every start.
+                    (false, ChatState::Incoming) => looks.next_back().filter(|look| now < *look),
+                    (false, _) => None,
+                };
+                if let Some(next) = next {
+                    self.tasks.schedule(Task::CheckPeer(peer.clone()), next);
                 }
             }
             let proceeds = standing == Standing::Proceed;

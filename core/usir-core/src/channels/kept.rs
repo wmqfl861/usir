@@ -214,6 +214,13 @@ impl Waiting {
         Ok(waiting)
     }
 
+    /// Those in `room`.
+    pub(super) async fn in_room(archive: &dyn Archive, room: &RoomId) -> Result<Vec<Self>> {
+        let mut waiting: Vec<Self> = read_all(archive, &format!("{}{room}/", Self::ALL)).await?;
+        waiting.retain(|waiting| waiting.room == *room);
+        Ok(waiting)
+    }
+
     /// All of them.
     pub(super) async fn all(archive: &dyn Archive) -> Result<Vec<Self>> {
         read_all(archive, Self::ALL).await

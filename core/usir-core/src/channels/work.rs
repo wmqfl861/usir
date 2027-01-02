@@ -223,6 +223,17 @@ impl<'a> Work<'a> {
         Ok(())
     }
 
+    /// The account came into the channel at `place`, as a page of what was
+    /// missing says. The sync left that out when much was said since.
+    pub(super) async fn came_at(&mut self, place: Timestamp) -> Result<()> {
+        let here = Here::read(&*self.inner.archive, self.room, &self.inner.device).await?;
+        if let Some(here) = here.filter(|here| here.since < place) {
+            self.since = place;
+            self.change(Here { since: place, ..here }.write(self.room)?);
+        }
+        Ok(())
+    }
+
     /// Whether it was created encrypted.
     pub(super) fn is_always_encrypted(&self) -> bool {
         self.channel.as_ref().is_some_and(|channel| channel.encrypted)

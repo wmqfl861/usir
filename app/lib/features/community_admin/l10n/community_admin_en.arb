@@ -36,7 +36,7 @@
   "adminIdentityChangedText": "The identity that the servers show is not the one that this phone remembers. They may have a new phone, or have set up encryption anew. Somebody may also be posing as them. Ask them in person or by phone first. Until you confirm, nothing of the community is handed to them.",
   "adminIdentityLostText": "You have a private chat with them, but this phone does not remember the identity they had, for example because the chats were restored from the server. Ask them in person or by phone first. Until you confirm, nothing of the community is handed to them.",
   "adminIdentityNotSetUpText": "Their app does that once they log in to U社. Try again then.",
-  "adminIdentityUpdatingText": "That usually takes seconds. Try again in a minute.",
+  "adminIdentityUpdatingText": "That usually takes seconds. Try again in a little while.",
   "adminIdentityRefusedText": "The proof that the servers show is not right, and somebody may be posing as them. Meet them and scan the QR code on their phone. Until then, nothing of the community is handed to them.",
   "adminConfirmText": "Once you confirm, what is in the community goes to the identity as it is now. If you have not asked them in person or by phone, do not confirm yet.",
   "adminErrorBanned": "They are banned from this community. Lift the ban first.",

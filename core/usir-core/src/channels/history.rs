@@ -117,7 +117,7 @@ impl Inner {
             page => page?,
         };
 
-        let _writing = self.writing.lock().await;
+        let writing = self.writing.lock().await;
         let Some((record, _)) = self.gap(&id, gap).await?.filter(|(_, now)| *now == missing) else {
             return Ok(Page::Done);
         };
@@ -140,6 +140,10 @@ impl Inner {
             let mut work = Work::on(self, room, Some(channel.clone())).await?;
             (_, rest) = work.fill(&gap, &part, kept_from).await?;
             work.finish().await?;
+        }
+        drop(writing);
+        if page.events.iter().any(|event| is_join_of(event, &self.me)) {
+            self.open_all(room).await?;
         }
         Ok(came)
     }
@@ -490,6 +494,11 @@ impl Work<'_> {
         }
         self.look_around().await?;
         let (events_here, known_here): (Vec<_>, Vec<_>) = here.into_iter().unzip();
+        let all = events_here.iter().zip(&places_here).chain(events.iter().zip(of_events));
+        let joined = all.filter(|(event, _)| is_join_of(event, &self.inner.me));
+        if let Some(place) = joined.map(|(_, place)| *place).max() {
+            self.came_at(place).await?;
+        }
         self.take_in(&events_here, known_here, &places_here).await?;
         let has_news = self.take_in(&events, known, of_events).await?;
         let came = match (left, has_news) {
