@@ -41,7 +41,7 @@
 - 存档：`core/usir-store/src/archive/repair.rs`，不经过 SQLite，一页一页自己读。测试把每一页各弄坏一次，也随机弄坏，丢的只是坏页上的：`core/usir-store/tests/repair.rs` 的 `each_damaged_page_loses_only_what_stood_on_it`、`whatever_is_lost_the_rest_is_as_it_was`；中途 App 没了的 `the_app_may_end_at_any_moment`。
 - 账号和整个 App：`core/usir-core/src/account/repair.rs`、`online/repairing.rs`。整理的时候别的都停下，App 看到的会话状态不变。测试：小账号的存档有 20 页，每一页各弄坏一次，账号都接着用（`account/repair/tests.rs` 的 `whatever_page_is_lost_the_account_goes_on`），和另一台手机在私聊和频道里接着说话（`online/tests/repairing.rs` 的 `a_talk_goes_on_after_a_repair`）。
 - C1：`AuthApi` 的 `archive_state`、`repair_archive`、`mark_losses_seen`。界面是 `app/lib/features/account/repair_page.dart`。
-- 还不能的：丢了的频道消息，服务器上还有的也不会自己取回来；重新登录以后，普通账号要用恢复密钥、恢复密码或者备份文件才能接着私聊，虽然原来的加密库是好的。
+- 还不能的：丢了的频道消息，服务器上还有的也不会自己取回来。整理以后要重新登录的，手机自己接着用原来的加密密钥（PR #1704）。
 
 登录已经结束的手机上，频道也能标成看过（PR #1584；私聊在 #1203 里做了）。退出登录、换到别的手机或者账号被停以后，留在手机上的消息还能看，以前看过了也一直显示未读。写进存档的是 `core/usir-core/src/channels/seen.rs`，和登录着的时候同一套规则：自己写的、还没有排好位置的那条，不当作看到了那里。测试：`core/usir-core/src/channels/tests/sending/writing.rs` 的 `what_waits_can_be_marked_as_seen_without_a_login`，从 App 调的 `core/usir-ffi/src/conversation/channel/tests/flows.rs` 的 `what_waits_can_be_marked_as_read_when_the_login_is_over`。
 

@@ -592,6 +592,25 @@ void main() {
       expect(phone.security.value.encryption, EncryptionState.notHeld);
     });
 
+    test('keeps its keys while it has been nowhere else', () async {
+      for (final isElsewhere in [false, true]) {
+        final phone = MockPhone.regular()
+          ..updateSecurity(recovery: RecoveryState.key);
+        final auth = MockUsirApp(phone: phone).auth();
+        if (isElsewhere) phone.inUseElsewhere.add(phone.session.value.userId!);
+        phone.endSession(SessionReason.logInAgain);
+        await auth.sendLoginCode(server: _server, to: _me);
+        await auth.logInWithCode(code: MockCodeCheck.code);
+        final SecurityState(:encryption, :recovery) = phone.security.value;
+        expect(
+          (encryption, recovery),
+          isElsewhere
+              ? (EncryptionState.notHeld, RecoveryState.missing)
+              : (EncryptionState.ready, RecoveryState.key),
+        );
+      }
+    });
+
     test('or on another phone brings what is set up for recovery', () async {
       final phone = MockPhone.regular();
       final core = MockUsirApp(phone: phone);

@@ -42,8 +42,14 @@ impl Heard {
         eventually(move || self.0.lock().unwrap().last().is_some_and(&so))
     }
 
+    /// All that the user had to hear about, if only for a moment.
+    pub(super) fn concerns(&self) -> Vec<Concern> {
+        let all = self.0.lock().unwrap();
+        all.iter().flat_map(|heard| heard.concerns.clone()).collect()
+    }
+
     /// What it heard of the encryption, one after the other.
-    fn stages(&self) -> Vec<Encryption> {
+    pub(super) fn stages(&self) -> Vec<Encryption> {
         let all = self.0.lock().unwrap();
         let mut stages: Vec<_> = all.iter().map(|heard| heard.encryption).collect();
         stages.dedup();

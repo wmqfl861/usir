@@ -4,6 +4,7 @@
 //! that the U社 server modules have a say in. For `crate::server_api`,
 //! which decides it as they do.
 
+use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -39,6 +40,8 @@ pub(super) struct Network {
     wrong_date: bool,
     /// How many requests get their answer before one does not.
     lose_answer_after: Option<u32>,
+    /// How many get to the server before it is gone.
+    down_after: Option<u32>,
     pub(super) slow_to_log_in: bool,
     /// How many requests have gone to the server, whether it was there or not.
     asked: AtomicU64,
@@ -63,6 +66,10 @@ impl Network {
     /// The server's answer comes back, if the way is still there.
     pub(super) fn bring_answer(&mut self) -> Result<()> {
         self.is_there()?;
+        self.down_after = self.down_after.map(|left| left - 1);
+        if self.down_after == Some(0) {
+            (self.down, self.down_after) = (true, None);
+        }
         let left = self.lose_answer_after.take();
         if left == Some(0) {
             return Err(UsirError::network("the answer was lost"));
@@ -138,7 +145,10 @@ impl Server {
     /// takeover that one of them was at.
     pub(super) fn log_out(&mut self, user: &UserId, over: impl Fn(&DeviceId) -> bool) {
         if let Some(account) = self.accounts.get_mut(user) {
-            account.devices.retain(|device, _| !over(device));
+            for (device_id, mut device) in account.devices.extract_if(.., |device, _| over(device)) {
+                device.is_out = true;
+                account.earlier_devices.insert(device_id, device);
+            }
             account.pushers.retain(|(device, _)| !over(device));
         }
         self.takeovers
@@ -222,6 +232,11 @@ impl FakeMatrix {
         self.lock().network.lose_answer_after = Some(answered);
     }
 
+    /// See [`crate::server_api::FakeServer::set_unreachable_after`].
+    pub(crate) fn set_unreachable_after(&self, requests: NonZeroU32) {
+        self.lock().network.down_after = Some(requests.get());
+    }
+
     /// The device that `access_token` belongs to.
     pub(crate) fn device_of(&self, access_token: &str) -> Result<(UserId, DeviceId)> {
         self.lock().device_of(access_token)
@@ -231,11 +246,15 @@ impl FakeMatrix {
     /// (`logout-all` in `server/deploy/`). What they are logged in with has
     /// ended, and the devices are still there.
     pub fn expire_logins(&self, user: &UserId) {
-        let mut server = self.lock();
+        let server = &mut *self.lock();
         let logins = server.access_tokens.values_mut();
-        logins
-            .filter(|login| login.user == *user)
-            .for_each(|login| login.expired = true);
+        for login in logins.filter(|login| login.user == *user) {
+            login.expired = true;
+            let account = server.accounts.get_mut(user);
+            if let Some(device) = account.and_then(|account| account.devices.get_mut(&login.device)) {
+                device.is_out = true;
+            }
+        }
     }
 
     pub(crate) fn takeover(&self, user: &UserId) -> Option<PendingTakeover> {

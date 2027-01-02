@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - auth and relay
-  version: 0.5.6
+  version: 0.5.7
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -31,9 +31,11 @@ info:
     device log in again, after a leak or when a backup was restored. In both cases what
     is on the phone stays there, readable and exportable, and the user can log in
     again. That always makes a new device, whose ID comes with the login token, so the
-    app must not reuse the encryption keys of the old one. After soft_logout the login
+    app must not go on with the device keys of the old one. After soft_logout the login
     says takeover_required, and the old device is this same phone: the app completes
-    the takeover without waiting for an answer from it.
+    the takeover without waiting for an answer from it. The account's own private keys
+    and the room keys are still on the phone then, and the app takes them over from the
+    old device (formats/identity.md), unless another phone has had the account since.
 servers:
   - url: /
 paths:

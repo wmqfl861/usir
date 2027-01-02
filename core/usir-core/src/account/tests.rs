@@ -20,7 +20,7 @@ use crate::SystemClock;
 use crate::login::codes;
 use crate::test_phone::{
     ALICE, BOB, KEY, KEY_NAME, NOTE, Phone, Then, World, by_mail, devices_of, eventually, has_note, in_time,
-    key_identity, list, no_credential, stands, take_note,
+    is_done_with_before, key_identity, list, login_expires, no_credential, stands, take_note,
 };
 
 /// The server's word that the login of `account` is over.
@@ -644,11 +644,7 @@ async fn a_takeover_that_is_just_being_completed_has_not_failed() {
 async fn an_earlier_login_of_this_phone_is_nobody_to_take_over_from() {
     let world = World::new();
     let (phone, account) = alices_phone(&world).await;
-    let user = account.state().account.unwrap().user_id;
-    world.server.matrix().expire_logins(&user);
-    let (device, refused) = refusal(&account).await;
-    account.refused(&device, &refused).await;
-    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
+    let device = login_expires(&world, &account).await;
     phone.close(account).await;
     let account = phone.open().await;
     assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
@@ -662,12 +658,11 @@ async fn an_earlier_login_of_this_phone_is_nobody_to_take_over_from() {
     assert_eq!(stands(&account), (Phase::SignedIn, None));
     assert!(has_note(&account).await);
     assert_eq!(devices_of(&account.state().login.unwrap()).await, [granted.device_id]);
+    assert_eq!(is_done_with_before(&account).await, [(device, true)]);
     eventually(|| phone.places() == (1, 1, 2)).await;
 
     // The same when the server does not say who else is there until later.
-    world.server.matrix().expire_logins(&user);
-    let (device, refused) = refusal(&account).await;
-    account.refused(&device, &refused).await;
+    login_expires(&world, &account).await;
     let server = world.server.clone();
     phone.set_hook(move |step| {
         if step == "have logged in" {
@@ -682,9 +677,7 @@ async fn an_earlier_login_of_this_phone_is_nobody_to_take_over_from() {
     assert_eq!(devices_of(&account.state().login.unwrap()).await.len(), 1);
 
     // Removed from the phone instead, it goes from the server as well.
-    world.server.matrix().expire_logins(&user);
-    let (device, refused) = refusal(&account).await;
-    account.refused(&device, &refused).await;
+    login_expires(&world, &account).await;
     account.log_out(false).await.unwrap();
     assert_eq!(phone.places(), (0, 0, 0));
     eventually(|| phone.written()["devices"] == json!([])).await;
@@ -1130,6 +1123,7 @@ async fn a_damaged_device_only_has_the_user_log_in_again() {
     for (what, damage) in damages {
         let world = World::new();
         let (phone, account) = alices_phone(&world).await;
+        let device = account.state().login.unwrap().device_id;
         phone.close(account).await;
         let good = phone.copy().await;
         damage(&phone);
@@ -1144,6 +1138,7 @@ async fn a_damaged_device_only_has_the_user_log_in_again() {
         world.log_in(&account, ALICE).await.unwrap();
         assert_eq!(stands(&account), (Phase::SignedIn, None), "{what}");
         assert!(has_note(&account).await, "{what}");
+        assert_eq!(is_done_with_before(&account).await, [(device, false)], "{what}");
         eventually(|| phone.places() == (1, 1, 2)).await;
         phone.close(account).await;
         assert_eq!(stands(&phone.open().await), (Phase::SignedIn, None), "{what}");

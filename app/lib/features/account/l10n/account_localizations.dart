@@ -732,7 +732,7 @@ abstract class AccountLocalizations {
   /// Below accountRepairLogIn; by the kind of account.
   ///
   /// In zh, this message translates to:
-  /// **'{kind, select, key{密钥还在这台手机上，点一下就行。} other{重新登录以后，要用恢复密钥、恢复密码或者备份文件，才能接着收发加密的消息。}}'**
+  /// **'{kind, select, key{密钥还在这台手机上，点一下就行。} other{登录以后，这台手机接着用原来的密钥。中间在别的手机上登录过的，要用恢复密钥、恢复密码或者备份文件取回密钥。}}'**
   String accountRepairLogInText(String kind);
 
   /// Title of a warning before accountRepairGo: the account has no recovery key. recoveryHeading is the button that goes with it.
@@ -744,7 +744,7 @@ abstract class AccountLocalizations {
   /// Below accountRepairNoRecovery.
   ///
   /// In zh, this message translates to:
-  /// **'这个账号还没有恢复密钥。修好以后要是得重新登录，又没有它，就只能重新设置加密，和你私聊的人都会看到提醒。'**
+  /// **'这个账号还没有恢复密钥。这台手机上的密钥要是也坏了，没有它就只能重新设置加密，和你私聊的人都会看到提醒。'**
   String get accountRepairNoRecoveryText;
 
   /// Button that begins with accountRepair.

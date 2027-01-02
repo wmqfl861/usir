@@ -143,7 +143,8 @@ class _RepairPageState extends State<RepairPage> {
     },
   );
 
-  /// Without a recovery key a new login cannot go on with the private chats.
+  /// Nothing but a recovery key helps when the keys on this phone are damaged
+  /// as well.
   static Widget _noRecovery(BuildContext context, AccountLocalizations texts) =>
       NoticeCard(
         tone: Tone.warning,
