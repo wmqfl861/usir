@@ -2100,8 +2100,8 @@ pub async fn direct_chats_keep_third_accounts_out(harness: &dyn MatrixHarness) {
 }
 
 /// A direct chat sends nothing while the registered master key of the peer
-/// is not its current one, and says so in a sync; with the current key it
-/// works again.
+/// is not its current one, and says so in a sync, once more only when
+/// somebody asks for that; with the current key it works again.
 pub async fn direct_chats_need_the_registered_master_key(harness: &dyn MatrixHarness) {
     let (alice, bob, room) = shared_encrypted_room(harness).await;
     let registered = MasterKey::new("bm90IHRoZSBrZXkgb2YgYm9i");
@@ -2130,8 +2130,18 @@ pub async fn direct_chats_need_the_registered_master_key(harness: &dyn MatrixHar
         alert(item, &changed)
     })
     .await;
+    let says_so = async || {
+        let items = alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        items.iter().any(|item| alert(item, &changed).is_some())
+    };
+    assert!(!says_so().await);
+    alice.matrix.repeat_alerts();
+    assert!(says_so().await);
+    assert!(!says_so().await);
 
     register_peer(harness, &alice, &bob, &room).await;
+    alice.matrix.repeat_alerts();
+    assert!(!says_so().await, "it is not so any more");
     let event = send_text(&alice, &room, "to the right key").await;
     sees_first(harness, &bob, &alice, &room, &event).await;
 }

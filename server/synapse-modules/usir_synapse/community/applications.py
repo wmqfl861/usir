@@ -24,7 +24,9 @@ of this server get it too, so that the app has one signal for every applicant.
   the application itself.
 - Invited in the same moment: the invitation holds. But the applicant's own server, when it
   has nobody in the space, goes by whichever of the two it stored last, and can show for ever
-  that they still wait. So the service account invites them once more.
+  that they still wait. So the service account invites them once more. Likewise when somebody
+  of another server took the application back in that moment, or declined an earlier
+  invitation: they see neither, and the community goes on showing them as invited.
 
 Best effort: Synapse keeps a message for another server until that server takes it,
 but a restart between the event and the send loses it, and a device the applicant
@@ -45,7 +47,7 @@ from usir_synapse.community.plan import MEMBER
 
 logger = logging.getLogger(__name__)
 
-#: By then, what happened in the same moment as an application has got here as well.
+#: By then, what happened in the same moment as an application or a leave has got here as well.
 AGAIN_MS = 5_000
 
 #: The event of a room as the admin API's room context gives it (client format), or
@@ -72,8 +74,9 @@ class ApplicationNotices:
         #: How long a join that is under way may still take (``crossings.JoinsUnderWay``).
         self._joining = joining
         self._later = later
-        #: The applications of the last moments, by space and applicant, that neither they nor
-        #: somebody who had seen them have done anything about.
+        #: What users last did, by space and user: the applications of the last moments, and
+        #: the leaves of users of other servers, that nobody who had seen them has done
+        #: anything about.
         self._new: dict[tuple[str, str], str] = {}
 
     def member_event(self, event: Any) -> None:
@@ -82,13 +85,14 @@ class ApplicationNotices:
         membership = event.content.get("membership")
         replaced = event.unsigned.get("replaces_state")
         place = (event.room_id, target)
-        if event.sender == target or replaced == self._new.get(place):
+        if replaced == self._new.get(place):
             self._new.pop(place, None)
-        if membership == "knock":
-            applied = state_event(event)
+        gone = membership == "leave" and event.sender == target
+        if membership == "knock" or (gone and not self._rooms.is_mine(target)):
+            answered = state_event(event)
 
             async def look_again() -> None:
-                await self._look_again(event.room_id, applied)
+                await self._look_again(event.room_id, answered)
 
             self._new[place] = event.event_id
             self._later(f"community_application_{event.event_id}", AGAIN_MS, look_again)
@@ -115,21 +119,24 @@ class ApplicationNotices:
 
         self._later(f"community_application_{event.event_id}", 0, after_a_knock)
 
-    async def _look_again(self, space_id: str, applied: StateEvent) -> None:
-        """Whether an application holds about which nobody has done anything since it came."""
-        user_id, marker = applied.state_key, (ev.DISSOLVED, "")
-        if self._new.get((space_id, user_id)) != applied.event_id:
+    async def _look_again(self, space_id: str, last: StateEvent) -> None:
+        """Whether an application, or a leave, holds about which nobody has done anything since
+        it came."""
+        user_id, marker = last.state_key, (ev.DISSOLVED, "")
+        if self._new.get((space_id, user_id)) != last.event_id:
             return
         del self._new[(space_id, user_id)]
         state = await self._rooms.state(space_id, [(MEMBER, user_id), marker])
         now = state.get((MEMBER, user_id))
-        if now is not None and now.membership == "ban":
-            await self._tell(space_id, user_id, "banned", now, now.content.get("reason"))
-        elif now is not None and now.membership == "invite":
+        if now is not None and now.membership == "invite":
             await self._invite_again(space_id, user_id, now)
+        elif last.membership == "leave":
+            return  # they are out, as they wanted
+        elif now is not None and now.membership == "ban":
+            await self._tell(space_id, user_id, "banned", now, now.content.get("reason"))
         elif now is None or now.membership == "leave":
             outcome = "dissolved" if marker in state else "refused"
-            await self._tell(space_id, user_id, outcome, applied)
+            await self._tell(space_id, user_id, outcome, last)
 
     async def _invite_again(self, space_id: str, user_id: str, invitation: StateEvent) -> None:
         if self._rooms.is_mine(user_id) or self._joining(space_id, user_id) > 0:

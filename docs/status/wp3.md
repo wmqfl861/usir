@@ -84,7 +84,7 @@
 
 登录以后，手机自己把账号的加密身份建好（PR #942）：注册完不用做别的，就能和别人私聊。做法见 [ADR 0029](../adr/0029-modules-follow-the-login.md) 第 11 条。
 
-- 同步循环（`core/usir-core/src/online/set_up.rs`）在第一次同步以后、每天、自己的设备或者密钥有变化时，调用 WP4 的 `DeviceIdentity::set_up`；没做成就隔 1 分钟到 1 小时再试，用户回到 App 或者手机换了网络就马上再试；换手机时只由拿着账号的那一台做。
+- 同步循环（`core/usir-core/src/online/set_up.rs`）在第一次同步以后、每天、自己的设备或者密钥有变化时，调用 WP4 的 `DeviceIdentity::set_up`；没做成就隔 1 分钟到 1 小时再试，用户回到 App 或者手机换了网络就马上再试；换手机时只由拿着账号的那一台做，别的手机正在接管时停下，除非更换密钥已经提交、或者重新设置加密服务器已经收下，那两件照样接着做，一分钟之内再试。
 - 做到哪一步在 `Modules::set_up` 里，WP4 接 C1 `SecurityApi` 时用。
 - 测试：`core/usir-core/src/online/tests/modules.rs` 的 `a_new_account_gets_its_identity`、`only_the_phone_that_has_the_account_sets_it_up`；两台真的开发服务器上的两个 App（`core/usir-core/tests/devserver/apps.rs`）也都由自己建好，不再由测试代劳。
 

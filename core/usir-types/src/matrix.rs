@@ -291,7 +291,8 @@ pub enum KeyRule {
 
 /// Something a sync showed that a [`KeyRule`] guards against. The rule has
 /// already held; the alert is for the user. Each alert is reported once per
-/// client and condition, and again after the room's rule is set anew.
+/// client and condition, and again after the room's rule is set anew or after
+/// [`MatrixGateway::repeat_alerts`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum KeyRuleAlert {
@@ -852,6 +853,16 @@ impl Outsiders {
     pub fn forget(&mut self, channel: &RoomId) {
         self.channels.remove(channel);
     }
+
+    /// The next syncs compare the channels again in which somebody was found,
+    /// and still know since when.
+    pub fn look_again(&mut self) {
+        for (compared, outside) in self.channels.values_mut() {
+            if !outside.is_empty() {
+                *compared = Timestamp::UNIX_EPOCH;
+            }
+        }
+    }
 }
 
 /// The rooms that somebody left as `items` of a sync show, or may have left
@@ -1364,6 +1375,12 @@ pub trait MatrixGateway: Send + Sync {
     fn repeat(&self, items: &[SyncItem]) {
         let _ = items;
     }
+
+    /// Has every [`SyncItem::KeyRuleAlert`] count as not reported yet: the next
+    /// syncs bring those once more that still hold. For whoever takes the place
+    /// of a subscriber that had stored them, and was gone before it had done
+    /// what they call for. To be called between two syncs.
+    fn repeat_alerts(&self) {}
 
     /// Creates a room with this account as its creator.
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId>;
@@ -2222,9 +2239,21 @@ mod tests {
             users(&["@a:s"])
         );
 
+        // Somebody asks once more: it has been there for as long.
+        outsiders.look_again();
+        assert!(is_due(&outsiders, at(61)));
+        assert_eq!(
+            outsiders.compared(&channel, &users(&["@a:s"]), at(61)),
+            users(&["@a:s"])
+        );
+        assert_eq!(outsiders.compared(&channel, &users(&[]), at(62)), users(&[]));
+        outsiders.look_again();
+        assert!(!is_due(&outsiders, at(62)), "nobody was there");
+
+        outsiders.compared(&channel, &users(&["@a:s"]), at(63));
         outsiders.forget(&channel);
-        assert!(is_due(&outsiders, at(60)));
-        assert_eq!(outsiders.compared(&channel, &users(&["@a:s"]), at(60)), users(&[]));
+        assert!(is_due(&outsiders, at(63)));
+        assert_eq!(outsiders.compared(&channel, &users(&["@a:s"]), at(73)), users(&[]));
     }
 
     #[test]

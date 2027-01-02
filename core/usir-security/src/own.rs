@@ -314,7 +314,8 @@ impl OwnKey {
     }
 
     /// Stores it in place of what there is. Of the same key, a key that is
-    /// about to replace it stays. When it is that key itself, and has been
+    /// about to replace it stays, as one without a backup as long as the
+    /// server cannot have it. When it is that key itself, and has been
     /// submitted, it comes to its place ([`accept_next`]): the server has
     /// taken it. One that has replaced the key here on another phone goes into
     /// the other place first as well.
@@ -341,11 +342,18 @@ impl OwnKey {
             None => put_seed(secrets, place, &self.seed).await?,
         }
         let before = before.filter(|before| before.own == self.own);
+        let unfinished = before.as_ref().is_some_and(|before| before.unfinished);
+        let mut next = before.and_then(|before| before.next);
+        if let Some(next) = next.as_mut().filter(|next| !next.submitted) {
+            // The user has logged in again, perhaps on another phone before:
+            // its words were good for nothing then, and may be gone.
+            next.new.backed_up = false;
+        }
         let public = Public {
             own: self.own.clone(),
             new: self.new,
-            unfinished: before.as_ref().is_some_and(|before| before.unfinished),
-            next: before.and_then(|before| before.next),
+            unfinished,
+            next,
             place,
         };
         public.write(secrets).await
@@ -1046,6 +1054,26 @@ pub(crate) mod tests {
                 assert_eq!(secrets.names(), [SECRET_NAME, SEED_NAME]);
                 assert!(!drop_next(&secrets, &public_key(5)).await.unwrap());
                 assert!(!accept_next(&secrets, &public_key(5)).await.unwrap());
+            }
+        });
+    }
+
+    /// Whoever logs in once more may have been on another phone meanwhile, and
+    /// have thrown the words of a new key away that had come to nothing.
+    #[test]
+    fn after_another_login_the_backup_of_a_new_key_is_checked_again() {
+        block_on(async {
+            for submitted in [false, true] {
+                let key = rotated();
+                let secrets = phone_with(&key).await;
+                successor(&key, 5).store_as_next(&secrets).await.unwrap();
+                let set = |next: &mut Next| (next.new.backed_up, next.submitted) = (true, submitted);
+                assert!(change_next(&secrets, &public_key(5), set).await.unwrap());
+                key.store(&secrets).await.unwrap();
+                let next = Public::read(&secrets).await.unwrap().unwrap().next.unwrap();
+                // Once the server may have it, there is no way back.
+                assert_eq!((next.submitted, next.new.backed_up), (submitted, submitted));
+                assert_eq!(both(&secrets).await, [Some(public_key(2)), Some(public_key(5))]);
             }
         });
     }

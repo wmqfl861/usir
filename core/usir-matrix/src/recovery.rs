@@ -265,6 +265,7 @@ pub(crate) fn not_found(err: &HttpError) -> bool {
     err.client_api_error_kind() == Some(&RumaErrorKind::NotFound)
 }
 
+/// As [`stores_error`] has it.
 pub(crate) fn store_error(step: &str, err: impl std::error::Error + 'static) -> UsirError {
     stores_error(step, &err)
 }
@@ -2068,9 +2069,20 @@ impl Recovery<'_> {
 
 #[cfg(test)]
 mod tests {
+    use matrix_sdk_base::crypto::store::CryptoStoreError;
+    use rusqlite::ffi::{Error as SqliteError, SQLITE_FULL};
+    use usir_types::archive::codes::STORAGE_FULL;
     use usir_types::crypto::RecoveryPassphrase;
 
     use super::*;
+
+    /// Whoever could do without what was to be stored has to wait for it then.
+    #[test]
+    fn a_phone_without_space_says_so() {
+        let full = rusqlite::Error::SqliteFailure(SqliteError::new(SQLITE_FULL), None);
+        let error = store_error("import room keys", CryptoStoreError::backend(full));
+        assert_eq!((error.kind, error.code.as_str()), (ErrorKind::Conflict, STORAGE_FULL));
+    }
 
     fn description_with(passphrase: Value) -> Value {
         json!({ "algorithm": ALGORITHM, "iv": "AAAA", "mac": "AAAA", "passphrase": passphrase })

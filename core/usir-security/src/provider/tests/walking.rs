@@ -538,8 +538,20 @@ impl<'a> Walk<'a> {
                         in_vain.push(n);
                         break;
                     }
-                    // They try once more.
-                    Ended::Failed(_) | Ended::Closed => breaks = Breaks::Nothing,
+                    Ended::Failed(_) | Ended::Closed => {
+                        // While the phone lacks the identity it asks for that
+                        // once more, and for nothing when it has it.
+                        let set_up = new.identity.set_up().await.expect(&self.story.what);
+                        if set_up == SetUp::Ready && self.story.one_in(2) {
+                            self.story.note("  and does not type it again");
+                            self.story.counts("typed once, although it broke off");
+                            let is_whole = self.is_set == Some(n) && self.backed_up.is_none();
+                            self.moves_to(new, &in_vain, is_whole).await;
+                            self.took(n, Some(is_whole));
+                            return;
+                        }
+                        breaks = Breaks::Nothing;
+                    }
                 }
             }
         }
@@ -798,6 +810,7 @@ fn whatever_happens_the_account_comes_back() {
     for what in [
         "done",
         "broke off",
+        "typed once, although it broke off",
         "refused",
         "moved",
         "moved with nothing that recovers the account for sure",

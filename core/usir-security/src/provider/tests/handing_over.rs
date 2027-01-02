@@ -9,6 +9,7 @@
 //! [`HandOver`]: crate::record_key::HandOver
 
 use super::super::record_key::{MAX_OFFER_BYTES, offered_record, record_key_record};
+use super::moving::{backup_of, front_of};
 use super::recovering::{OTHER_PASSWORD, PASSWORD, Real, TYPED, alices_phone, new_phone};
 use super::resetting::{reused, start_over};
 use super::storage_keys::{private_keys_of, remembered, used};
@@ -129,6 +130,34 @@ fn what_comes_too_early_waits_for_the_identity() {
                 let refused = phone.start_reset(Some(secret)).await.unwrap_err();
                 assert_eq!(code(refused), reused(), "{first:?}: {secret}");
             }
+        }
+    });
+}
+
+/// What another phone has handed over waits for the identity as the backup's
+/// does, and goes first: the backup may be from before the account got that one.
+#[test]
+fn a_backup_leaves_alone_what_waits() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = alices_phone(&setup, 2320).await;
+        alice.identity.set_recovery(PASSWORD).await.unwrap();
+        let front = front_of(&backup_of(&alice).await);
+        assert!(front.secrets.record_key.is_some());
+        let (key, kid) = record_key(2321);
+        let genuine = from(&alice, &key).await;
+        for (seed, breaks) in (2322..).zip([false, true]) {
+            let new = new_phone(&setup, &alice, seed).await;
+            new.identity.handle(&genuine).await.unwrap();
+            if breaks {
+                harness.network.break_at("import_private_keys", true);
+                assert!(new.identity.import_keys(&front).await.unwrap_err().is_retryable());
+            } else {
+                new.identity.import_keys(&front).await.unwrap();
+            }
+            assert_eq!(sealed_with(&new.identity).await, kid, "breaks: {breaks}");
+            assert_eq!(waiting(&new.identity).await, 0, "breaks: {breaks}");
         }
     });
 }

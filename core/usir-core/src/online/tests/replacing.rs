@@ -41,16 +41,25 @@ impl App {
         app
     }
 
-    /// The user makes a new key, and shows that they have the words.
+    /// The user makes a new key and shows that they have the words.
     async fn prepares(&self) -> StoredKey {
-        let key = self.online.prepare_key_replacement(MnemonicLanguage::English).await;
-        let key = key.unwrap();
+        self.writes_down(&mut None).await.unwrap()
+    }
+
+    /// The same, unless a new key waits already. The user has `written` the
+    /// words down before they show that.
+    pub(super) async fn writes_down(&self, written: &mut Option<String>) -> Result<StoredKey> {
+        let key = match self.online.new_key().await? {
+            Some(key) => key,
+            None => self.online.prepare_key_replacement(MnemonicLanguage::English).await?,
+        };
         let (backup, of) = (self.online.new_key_backup(), key.public_key());
-        let words = backup.words(&of).await.unwrap();
-        let places = backup.quiz(&of).await.unwrap();
+        let words = backup.words(&of).await?;
+        *written = Some(words.join(" "));
+        let places = backup.quiz(&of).await?;
         let typed: Vec<_> = places.iter().map(|place| words[place - 1].clone()).collect();
-        assert!(backup.answer_quiz(&of, &typed).await.unwrap());
-        key
+        assert!(backup.answer_quiz(&of, &typed).await?);
+        Ok(key)
     }
 
     /// The user goes on here with `key`, and has what `other` has.
@@ -71,7 +80,7 @@ impl App {
     }
 
     /// The user puts it in place, and waits for that.
-    async fn replaces(&self) -> Result<()> {
+    pub(super) async fn replaces(&self) -> Result<()> {
         self.online.replace_key().await?.run(&|_| {}).await
     }
 
@@ -229,6 +238,31 @@ async fn the_phone_before_goes_on_with_the_new_key() {
     }
 }
 
+/// The user has made a new key and not put it in place, and goes on with
+/// another phone: there its words are good for nothing. Back on this phone they
+/// see them once more, and show once more that they have them.
+#[tokio::test]
+async fn a_new_key_that_had_come_to_nothing_is_checked_again() {
+    let world = World::new();
+    let before = App::of_a_key(&world).await;
+    let new = before.prepares().await;
+    let app = App::open(&world, Phone::new(&world)).await;
+    app.takes_over(&before, from_words(KEY)).await;
+    in_time(&world, async || stands(&before.account).0 == Phase::ReadOnly).await;
+
+    before.takes_over(&app, from_words(KEY)).await;
+    let waits = Replacement::Prepared { backed_up: false };
+    assert_eq!(replacement(&before).await, waits);
+    assert_eq!(code(before.replaces().await), key_codes::BACKUP_UNCHECKED);
+    let mut words = None;
+    before.writes_down(&mut words).await.unwrap();
+    assert_eq!(words.unwrap(), new.words().unwrap().join(" "));
+    let heard = Heard::by(&before);
+    before.replaces().await.unwrap();
+    heard.is(is_done).await;
+    is_replaced(&world, &before, &new).await;
+}
+
 /// The answer gets lost with which the server takes the new key, or one of the
 /// next. The phone goes on without the user.
 #[tokio::test]
@@ -344,6 +378,38 @@ async fn it_does_not_wait_long_for_the_server() {
     world.server.set_reachable(true);
     let ((), waited) = takes(&world, SECOND, heard.is(is_done)).await;
     assert!(waited < MINUTE * 3, "{waited:?}");
+    is_replaced(&world, &app, &new).await;
+}
+
+/// Whoever has the old key logs in with it on another phone before the server
+/// has heard of the new one. That does not hold this phone up: the new key
+/// ends their takeover.
+#[tokio::test]
+async fn it_goes_on_while_somebody_takes_the_account_over() {
+    let world = World::new();
+    let app = App::of_a_key(&world).await;
+    let heard = Heard::by(&app);
+    let new = app.prepares().await;
+    cannot_tell(&world, &app.phone);
+    assert_eq!(app.replaces().await.unwrap_err().kind, ErrorKind::Network);
+    app.phone.drop_hook();
+    // It does not go on before it has heard of the other phone.
+    let at_keys = app.modules().await.user_is_at_keys();
+    world.server.set_reachable(true);
+    let other = App::open(&world, Phone::new(&world)).await;
+    other.logins().log_in_with_key(from_words(KEY)).await.unwrap();
+    assert_eq!(stands(&other.account).0, Phase::TakeoverPending);
+    in_time(&world, async || app.account.state().new_phone.is_some()).await;
+    assert_eq!(replacement(&app).await, Replacement::UnderWay);
+    drop(at_keys);
+
+    let ((), waited) = takes(&world, SECOND, heard.is(is_done)).await;
+    assert!(waited < MINUTE, "{waited:?}");
+    in_time(&world, async || {
+        stands(&other.account) == (Phase::SignedOut, Some(Reason::TakeoverEnded))
+    })
+    .await;
+    assert_eq!(stands(&app.account), (Phase::SignedIn, None));
     is_replaced(&world, &app, &new).await;
 }
 

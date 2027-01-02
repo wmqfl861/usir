@@ -15,6 +15,8 @@ use usir_types::secret_store::codes as store_codes;
 use usir_types::{ConversationId, MessageId};
 use zeroize::Zeroizing;
 
+use super::super::backup::KeysTaken;
+use super::recovering::{PASSWORD, alices_phone};
 use super::*;
 use crate::account_id;
 use crate::backup::body::{BackupReader, BackupSecrets, BackupWriter, Entry, Front, JsonObject, LineKind};
@@ -406,6 +408,52 @@ fn a_regular_account_moves_to_a_new_phone() {
         assert_eq!(rows(&*new.archive).await, rows(&*alice.identity.archive).await);
         // It knows its own identity now, also offline.
         assert_eq!(new.backup_origin(&front_of(&body)).await.unwrap(), Origin::Own);
+    });
+}
+
+/// A phone that has the identity asks the user for nothing any more, who may
+/// not import the backup once more then. So it has the record key as soon as
+/// it has the identity, and says that it waits for it until then.
+#[test]
+fn the_record_key_of_a_backup_comes_with_the_identity() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = alices_phone(&setup, 760).await;
+        alice.identity.set_recovery(PASSWORD).await.unwrap();
+        let user = alice.user_id();
+        let front = front_of(&backup_of(&alice).await);
+        let the_same = sealed_with(&alice.identity).await;
+        for (seed, (heard, is_closed)) in [(false, false), (false, true), (true, false), (true, true)]
+            .into_iter()
+            .enumerate()
+        {
+            let what = format!("heard: {heard}, closed: {is_closed}");
+            let mut new = next_phone(&setup, &user, 761 + seed as u64).await;
+            harness.network.break_at("import_private_keys", heard);
+            assert!(new.import_keys(&front).await.unwrap_err().is_retryable(), "{what}");
+            if is_closed {
+                new = Arc::new(restarted(&new));
+            }
+            assert_eq!(new.crypto.held_master_key().await.unwrap().is_some(), heard, "{what}");
+            if heard {
+                assert_eq!(sealed_with(&new).await, the_same, "{what}");
+            } else {
+                assert_eq!(cannot_seal(&new).await, waits(), "{what}");
+            }
+            // The user may do it all the same.
+            assert_eq!(new.import_keys(&front).await.unwrap(), KeysTaken::All, "{what}");
+            assert_eq!(sealed_with(&new).await, the_same, "{what}");
+            assert!(new.offered(&user).await.unwrap().is_empty(), "{what}");
+        }
+
+        // The phone of a key identity gets it with its seed, so nothing waits.
+        let (keys, _) = old_phone(&setup, 770).await;
+        let body = backup_of(&keys).await;
+        let new = restored(&setup, &body, 771).await;
+        harness.network.break_at("import_private_keys", false);
+        assert!(new.import_keys(&front_of(&body)).await.unwrap_err().is_retryable());
+        assert!(new.offered(&keys.user_id()).await.unwrap().is_empty());
     });
 }
 

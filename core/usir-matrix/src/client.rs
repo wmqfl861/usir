@@ -1757,6 +1757,11 @@ impl MatrixGateway for MatrixClient {
             .retain(|subscriber| items.iter().all(|item| subscriber.unbounded_send(item.clone()).is_ok()));
     }
 
+    fn repeat_alerts(&self) {
+        self.alerted().clear();
+        self.outsiders().look_again();
+    }
+
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId> {
         let mut initial_state: Vec<Raw<AnyInitialStateEvent>> = Vec::new();
         if request.encrypted {

@@ -7,6 +7,13 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第四十六批（第四阶段）：谢绝邀请、撤回申请，正好和邀请撞在同一刻，两边说的也一样了。
+
+- 问题：另一台服务器的人一收到邀请就谢绝，他的服务器来要离开的模板，社群这边还没有存下邀请，就答他没有受邀。他自己那边记下了谢绝，社群这边一直显示“已邀请”。撤回申请的同一刻被邀请，也可能这样。两台真的服务器上，一收到就谢绝的 24 次里有 23 次，撤回和邀请差 0.1 秒以内的 12 次里有 2 次。
+- 现在离开和加入一样，等路上的邀请存下（`usir_synapse/community/crossings.py`）。模板给出以后才发的邀请可能还是算数，5 秒以后服务账号再邀请他一次（`usir_synapse/community/applications.py`）。同样的 36 次，两边都一样。App 不用改。
+- 顺带：拉黑的人同一刻自己也被拉黑，他拉黑的人其实还在社群里，这边却把那个社群从“账号在哪些社群里”的表上划掉了，到下一次完整核对才补回来。现在先看房间里的状态（`usir_synapse/community/joins.py`）。
+- 测试：`tests/community/test_crossings.py` 多四条，`test_applications.py` 多两条，`test_joins.py` 多一条；真的 Synapse 上一条，`test_synapse_two_servers.py::test_who_declines_as_soon_as_they_are_invited_is_not_invited_any_more`，在原来的代码上失败。
+
 第四十五批（第四阶段）：刚进社群就被移出或者拉黑的人，他自己的服务器也知道了（验证报告 04 的发现 34）。
 
 - 问题：一台新的服务器上的头一个人进来，同一刻被拉黑。他的服务器还没有拿全这个房间，核对不了“移出”，来问又被拒绝，因为它的人已经不在里面了。他看到的社群照旧，写的话谁也收不到。两台真的服务器上 24 次里有 23 次这样。
@@ -408,7 +415,7 @@
 
 下面这些用到了 Synapse 的内部对象，或者换掉了它的函数，都对着 1.167.1 写。升级时先看它们在新版本里变了没有；测试能查到多少，写在后面。WP1 的总表在 [wp1.md](wp1.md) 的“下一步”第 11 条。
 
-- `community/restricted_joins.py` 换掉受限频道里找“谁能邀请”的两个方法，`community/withdrawals.py` 换掉撤回申请的一步，`community/crossings.py` 换掉改成员身份、请对方签邀请、给加入模板三步。真实 Synapse 上的 `tests/community/test_synapse_community.py` 跑得到前一个，后两个由每晚的 `tests/e2e/wp2/test_federation.py` 在两台服务器上跑。
+- `community/restricted_joins.py` 换掉受限频道里找“谁能邀请”的两个方法，`community/withdrawals.py` 换掉撤回申请的一步，`community/crossings.py` 换掉改成员身份、请对方签邀请、给加入和离开的模板四步。真实 Synapse 上的 `tests/community/test_synapse_community.py` 跑得到前一个，后两个由每晚的 `tests/e2e/wp2/test_federation.py` 在两台服务器上跑。
 - `community/matrix.py`：不限速的成员操作、设备间消息、唤醒发往别的服务器的队列、按 `unsigned.replaces_state` 往回找进空间的那一条。`test_synapse_community.py` 跑得到，唤醒队列只有每晚的测试碰得到。
 - `community/knocks.py` 和 `community/matrix.py` 里给它用的：删除一个成员事件以后，让 Synapse 从数据库重新读接在它后面的那一条（`_invalidate_local_get_event_cache`，只管自己这个进程，拆成多个进程时要改），按 `unsigned.replaces_state` 往回找；申请人自己的服务器上，找他在那个房间里的成员事件（`get_membership_event_ids_for_user`），抹掉敲门的内容（`expire_event`）。真实 Synapse 上的 `test_synapse_community.py::test_the_answer_of_an_applicant_is_gone_once_the_application_is_over` 跑得到前一半，后一半只由每晚的 `tests/e2e/wp2/test_answers.py` 在两台服务器上跑。
 - `community/merges.py` 和 `community/matrix.py` 里给它用的：写一个接在指定的事件后面、由指定的事件授权的事件（`create_event` 和 `handle_new_client_event`），房间状态的变化记录（`get_current_state_deltas_for_room_txn` 和它的缓存 `_curr_state_delta_stream_cache`），某个事件之后的状态，两边授权链的差（`get_auth_chain_difference`），按到达顺序翻页，`unsigned.replaces_state`。真实 Synapse 上的 `test_synapse_merges.py` 都跑得到，两台服务器上的 `tests/e2e/wp2/test_late_events.py` 每晚跑。怎样推算状态由房间版本定：换新的房间版本时，先看 `merges.py` 开头说的还成不成立。
