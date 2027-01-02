@@ -1383,8 +1383,9 @@ fn what_the_old_phone_sent_after_the_backup_does_not_wait_for_the_user() {
 }
 
 /// The server is asked once for what a sync brought before the import, which
-/// is also what the old phone still had to ask for, and not at all in a chat
-/// with an account that the user blocked. When the first sync comes after the
+/// is also what the old phone still had to ask for. In a chat with an account
+/// that the user blocked, that waits until it is unblocked. When the first
+/// sync comes after the
 /// import, it says itself what it leaves out. A phone that found the chat
 /// before the import, and with it the peer, has asked by then, and once more
 /// when it had the room keys.
@@ -1395,13 +1396,13 @@ fn a_phone_looks_back_once_after_an_import() {
         calls.filter(|call| *call == Call::FillGap).count()
     };
     let all = [
-        (false, Some(true), 0, 1),
-        (true, Some(true), 0, 0),
-        (false, Some(false), 2, 1),
-        (true, Some(false), 2, 0),
-        (false, None, 0, 1),
+        (false, Some(true), [0, 1, 0, 0]),
+        (true, Some(true), [0, 0, 1, 0]),
+        (false, Some(false), [2, 1, 0, 0]),
+        (true, Some(false), [2, 0, 1, 0]),
+        (false, None, [0, 1, 0, 0]),
     ];
-    for (blocked, locked, before, after) in all {
+    for (blocked, locked, expected) in all {
         let (mut world, alice, bob, chat) = talking();
         let _answer = alice.network.hold(Call::FillGap);
         for n in 0..=TIMELINE_LIMIT {
@@ -1421,12 +1422,13 @@ fn a_phone_looks_back_once_after_an_import() {
         let mut counts = vec![asked(&alice)];
         world.import(&mut alice, &rows, ImportSource::File);
         world.sync(&alice);
+        counts.push(asked(&alice));
         world.unblock(&alice, &bob.user).unwrap();
         counts.push(asked(&alice));
         world.restart(&mut alice);
         world.sync(&alice);
         counts.push(asked(&alice));
-        assert_eq!(counts, [before, after, 0], "blocked: {blocked}, locked: {locked:?}");
+        assert_eq!(counts, expected, "blocked: {blocked}, locked: {locked:?}");
     }
 }
 

@@ -169,6 +169,28 @@ fn a_withdrawn_request_goes_away() {
 }
 
 #[test]
+fn a_request_withdrawn_on_its_way_does_not_come_behind_the_next_one() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    // What comes next waits for the servers, and the other server may hear
+    // late of what ended.
+    let devices = alice.network.hold(Call::Devices);
+    let leave = alice.network.hold(Call::Leave);
+    let first = world.start(&alice, start_with(&bob.user, "Hello")).unwrap();
+    world.delete(&alice, &first).unwrap();
+    let second = world.start(&alice, start_with(&bob.user, "Hello again")).unwrap();
+    devices.open();
+    world.sync(&bob);
+    let sent = alice.network.take_to_devices();
+    let rooms: Vec<_> = sent.iter().map(|(_, content)| content["room_id"].clone()).collect();
+    assert_eq!(rooms, [json!(room_of(&second))]);
+    leave.open();
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(rooms_of(&bob), [room_of(&second)].into());
+    world.accept(&bob, &second).unwrap();
+}
+
+#[test]
 fn accepting_a_request_withdrawn_meanwhile_says_that_it_is_gone() {
     // Alice's phone takes the invitation back, and leaves the room.
     for has_left in [true, false] {
