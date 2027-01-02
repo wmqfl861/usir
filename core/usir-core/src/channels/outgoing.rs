@@ -470,10 +470,13 @@ impl Work<'_> {
         let last = self.last().await?.map(|last| last.timestamp).max(self.about.read);
         let places = places::after(last.map(Timestamp::as_millis), [now.as_millis()], now.as_millis());
         message.timestamp = Timestamp::from_millis(places[0]);
+        // Somebody can have said already that they deleted the one that the
+        // server may have. Another one has nothing of that.
+        let known = before.as_ref().map(|_| message.marks()).unwrap_or_default();
         message.remove_marks();
         let marked = message.set_marks(&Marks {
             sent_at: (now != message.timestamp).then_some(now),
-            ..Marks::default()
+            ..known
         });
         debug_assert!(marked, "what has a msgtype is an object");
         self.outs.retain(|out| out.message != message.id);
