@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
 
 use crate::error_codes;
+use crate::store::ChangeError;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApiError {
@@ -143,6 +144,18 @@ impl From<sqlx::Error> for ApiError {
     fn from(e: sqlx::Error) -> Self {
         tracing::error!(error = %e, "database error");
         ApiError::unavailable()
+    }
+}
+
+impl From<ChangeError> for ApiError {
+    fn from(e: ChangeError) -> Self {
+        match e {
+            ChangeError::Stale => ApiError::usir(
+                error_codes::USIR_DIRECTORY_CHANGED,
+                "it has been changed since it was read",
+            ),
+            ChangeError::Database(e) => e.into(),
+        }
     }
 }
 

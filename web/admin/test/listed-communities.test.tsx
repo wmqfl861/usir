@@ -106,12 +106,14 @@ describe("the listed communities", () => {
         off(2, { removed_ts: NOW + 60_000 }),
         // The directory has not said it, such as one of an older version.
         off(3),
+        off(4, { removed_ts: NOW, message }),
+        off(5, { removed_ts: NOW, reason: "spam" }),
       ]),
     );
     show(server);
 
     await page.shows(L.removedAt(formatTime(NOW)));
-    const [told, silent, unknown] = page.entries();
+    const [told, silent, unknown, words, rule] = page.entries();
     const notes = (entry?: Element) =>
       [...(entry?.querySelectorAll(".note") ?? [])].map((note) => note.textContent);
     expect(notes(told)).toEqual([L.why(reasonLabel("scam")), L.words(message)]);
@@ -121,6 +123,11 @@ describe("the listed communities", () => {
     expect(notes(silent)).toEqual([]);
     expect(unknown?.textContent).toContain(refusal("removed"));
     expect(unknown?.textContent).not.toContain(L.noWords);
+    expect(notes(words)).toEqual([L.words(message)]);
+    expect(notes(rule)).toEqual([L.why(reasonLabel("spam"))]);
+    for (const half of [words, rule]) {
+      expect(half?.textContent).not.toContain(L.noWords);
+    }
     expect(root.querySelector("b")).toBeNull();
   });
 

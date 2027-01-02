@@ -97,7 +97,11 @@ def admin(method, path, token, body=None):
 def put_back(path, body):
     """At exit, with a new assertion: the first one lasts 5 minutes."""
     st, issued = assertion(HS2, cookie)
-    admin("PUT", path, issued.get("assertion", "") if st == 200 else "", body)
+    token = issued.get("assertion", "") if st == 200 else ""
+    _, now = admin("GET", path, token)
+    if "version" in now:
+        body = {**body, "version": now["version"]}
+    admin("PUT", path, token, body)
 
 
 def preflight(origin, method):
@@ -404,9 +408,32 @@ check(
     held,
 )
 check("and searches do not find it", findable(alice, space, False) is False, word)
-st, res = admin("PATCH", path, token, {"v": 1, "listed": True, "note": notes[1]})
+# Alice writes another description while the operator still reads the first one.
+read = held[0] if held else {}
+topic = f"改过的检查 {word}"
+st, res = put_state(HS1, alice, space, "m.room.topic", {"topic": topic})
+need("change the description", st, res)
+now = {}
+for _ in range(60):
+    st, now = admin("GET", path, token)
+    if st != 200 or now.get("card", {}).get("description") == topic:
+        break
+    time.sleep(0.5)
+approval = {"v": 1, "listed": True, "note": notes[1]}
+st, res = admin("PATCH", path, token, {**approval, "revision": read.get("revision")})
+st2, still = admin("GET", path, token)
 check(
-    "the operator approves it",
+    "what the operator approves is what they have read: of another by now, nothing is done",
+    st == 409
+    and res.get("errcode") == "USIR_DIRECTORY_CHANGED"
+    and st2 == 200
+    and still.get("status") == "review"
+    and still.get("revision") == now.get("revision") != read.get("revision"),
+    (st, res.get("errcode"), st2, still.get("status")),
+)
+st, res = admin("PATCH", path, token, {**approval, "revision": now.get("revision")})
+check(
+    "the operator approves the one there is now",
     st == 200 and res.get("status") == "listed" and res.get("approved") is True,
     (st, res.get("errcode"), res.get("status")),
 )
@@ -453,7 +480,15 @@ check(
     and public.get("version") == res.get("version"),
     (st, st2),
 )
+changed = res
 st, res = admin("PUT", "/categories", token, old_categories)
+check(
+    "a change of the categories as they were before is refused",
+    st == 409 and res.get("errcode") == "USIR_DIRECTORY_CHANGED",
+    (st, res.get("errcode")),
+)
+old = {**old_categories, "version": changed.get("version")}
+st, res = admin("PUT", "/categories", token, old)
 st2, public = req(DIRECTORY, "GET", "/v1/categories")
 check(
     "the categories are put back",

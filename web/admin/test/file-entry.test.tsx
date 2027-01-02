@@ -152,13 +152,18 @@ describe("a file", () => {
     expect(root.querySelector("a")?.getAttribute("download")).toBe("AbCdEfGh0123.bin");
   });
 
-  it("can still be saved when the browser cannot show it", async () => {
-    await opened(GIF);
+  it.each([
+    ["img", GIF],
+    ["audio", VOICE],
+    ["video", VIDEO],
+  ])("can still be saved when the browser cannot show it (%s)", async (tag, stored) => {
+    await opened(stored);
+    expect(root.textContent).not.toContain(F.broken);
     act(() => {
-      root.querySelector("img")?.dispatchEvent(new Event("error"));
+      root.querySelector(tag)?.dispatchEvent(new Event("error"));
     });
     await page.shows(F.broken);
-    expect(root.querySelector("img")).toBeNull();
+    expect(root.querySelector(tag)).toBeNull();
     expect(root.querySelector("a")?.getAttribute("href")).toBe([...made.keys()][0]);
   });
 });

@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.10.2
+  version: 0.11.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -271,6 +271,23 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/listings/{server_name}/{space_id}:
+    get:
+      operationId: adminGetListing
+      summary: One community the directory knows, as it is now
+      description: A community the directory has no entry for, or a malformed server name or space ID, is 404 USIR_DIRECTORY_NOT_LISTED.
+      security: [{directoryAssertion: []}]
+      parameters:
+        - {name: server_name, in: path, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
+        - {name: space_id, in: path, required: true, schema: {$ref: '#/components/schemas/SpaceId'}}
+      responses:
+        '200':
+          description: The entry.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListingEntry'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID, USIR_DIRECTORY_NOT_LISTED]
     patch:
       operationId: adminUpdateListing
       summary: Remove, restore or approve a community
@@ -282,6 +299,13 @@ paths:
         content, and a later change is reviewed again. listed true on a community in
         another status changes only the note. A note replaces the previous one, which
         stays when the request has none; status_ts changes only with the status.
+
+        What the operator read may be some minutes old, and the community may have
+        changed its card since, or another operator its status. With the revision of the
+        entry that was read, the request counts only for that: for any other by now it is
+        409 USIR_DIRECTORY_CHANGED, and nothing is done. Whoever approves a community
+        sends it, or approves a card that nobody has read. A removal is better sent
+        without it, or a community could put it off by changing its card all the time.
 
         told is what the owner of a removed community reads in the app about why. It
         replaces what they were told before, an empty one takes that back, and without
@@ -308,6 +332,7 @@ paths:
                 listed: {type: boolean}
                 note: {type: string, maxLength: 1000, pattern: '^[^\x00]*$'}
                 told: {$ref: 'admin-governance.yaml#/components/schemas/Told'}
+                revision: {$ref: '#/components/schemas/Revision'}
       responses:
         '200':
           description: Updated.
@@ -317,8 +342,9 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Changed'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
-      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID, USIR_DIRECTORY_NOT_LISTED]
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID, USIR_DIRECTORY_CHANGED, USIR_DIRECTORY_NOT_LISTED]
   /admin/v1/rejected_servers:
     get:
       operationId: adminGetRejectedServers
@@ -338,7 +364,9 @@ paths:
         entry that no server name can match; an IPv6 address comes back in its usual
         spelling. Communities of the servers refused now leave the index at once; those
         of servers that no entry refuses any more are pulled again, except the ones that
-        an operator removed.
+        an operator removed. With the revision of the list that was read, a list that has
+        been changed since stays as it is, and the answer is 409 USIR_DIRECTORY_CHANGED:
+        otherwise the change made meanwhile would be undone.
       security: [{directoryAssertion: []}]
       requestBody:
         required: true
@@ -349,8 +377,9 @@ paths:
         '200': {$ref: '#/components/responses/RefusedServers'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Changed'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
-      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID, USIR_DIRECTORY_CHANGED]
   /admin/v1/reports:
     get:
       operationId: adminListReports
@@ -403,7 +432,9 @@ paths:
       description: >
         A note replaces the previous one, which stays when the request has none;
         state_ts changes only with the state. An ID the queue does not have is 404
-        M_NOT_FOUND.
+        M_NOT_FOUND. With the revision of the report that was read, the request counts
+        only for that: for any other by now it is 409 USIR_DIRECTORY_CHANGED, and nothing
+        is done.
       security: [{directoryAssertion: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, maxLength: 64}}
@@ -418,6 +449,7 @@ paths:
                 v: {$ref: 'common.yaml#/components/schemas/V'}
                 state: {enum: [open, resolved]}
                 note: {type: string, maxLength: 1000, pattern: '^[^\x00]*$'}
+                revision: {$ref: '#/components/schemas/Revision'}
       responses:
         '200':
           description: Updated.
@@ -427,8 +459,9 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Changed'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
-      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID, USIR_DIRECTORY_CHANGED]
   /admin/v1/review_queue:
     get:
       operationId: adminListReviewQueue
@@ -489,15 +522,17 @@ paths:
         Keywords match after NFKC normalisation and lowercasing, in traditional and in
         simplified Chinese alike, also with spaces and punctuation removed from both
         sides. Listed communities that match a new keyword move to the review queue at
-        once, unless an operator approved their current content.
+        once, unless an operator approved their current content. The revision works as
+        with the refused servers.
       security: [{directoryAssertion: []}]
       requestBody: {$ref: '#/components/requestBodies/StringList'}
       responses:
         '200': {$ref: '#/components/responses/StringList'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Changed'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
-      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID, USIR_DIRECTORY_CHANGED]
   /admin/v1/categories:
     get:
       operationId: adminGetCategories
@@ -515,7 +550,10 @@ paths:
     put:
       operationId: adminSetCategories
       summary: Replace the interest category list; bumps its version
-      description: The version in the request is ignored. Keys must stay stable; removing a key does not delist communities that use it.
+      description: >
+        The version in the request is that of the list that was read. When the list has
+        another one by now, it stays as it is and the answer is 409 USIR_DIRECTORY_CHANGED.
+        Keys must stay stable; removing a key does not delist communities that use it.
       security: [{directoryAssertion: []}]
       requestBody:
         required: true
@@ -530,8 +568,9 @@ paths:
               schema: {$ref: '#/components/schemas/Categories'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Changed'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
-      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID, USIR_DIRECTORY_CHANGED]
   /admin/v1/actions:
     get:
       operationId: adminListActions
@@ -621,6 +660,16 @@ components:
       properties:
         count: {type: integer, minimum: 0}
         newest_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+    Revision:
+      type: string
+      description: >
+        Stands for what an operator has read and decides about: of a community its status,
+        the name, description, category, tags and language of its card, the note and what
+        its owner is told; of a report its state and the note; of a list all of it. Once
+        any of these is another, so is the revision. Opaque: to be sent back as it came. A
+        directory of an older version gives none, and ignores one.
+      maxLength: 64
+      pattern: '^[A-Za-z0-9_-]+$'
     StringList:
       type: object
       required: [v, items]
@@ -629,6 +678,7 @@ components:
         items:
           type: array
           items: {type: string, maxLength: 255, pattern: '^[^\x00]*$'}
+        revision: {$ref: '#/components/schemas/Revision'}
     RefusedServers:
       type: object
       required: [v, items]
@@ -637,6 +687,7 @@ components:
         items:
           type: array
           items: {$ref: 'admin-governance.yaml#/components/schemas/BlockedServerEntry'}
+        revision: {$ref: '#/components/schemas/Revision'}
     SearchQuery:
       type: object
       required: [v]
@@ -750,6 +801,7 @@ components:
         status_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         last_ok_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         unreachable_since_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        revision: {$ref: '#/components/schemas/Revision'}
     DirectoryReport:
       type: object
       required: [id, from_server, report, received_ts, state]
@@ -768,6 +820,7 @@ components:
         received_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         state: {enum: [open, resolved]}
         note: {type: string, maxLength: 1000}
+        revision: {$ref: '#/components/schemas/Revision'}
     DirectoryAction:
       type: object
       description: One change that an operator made.
@@ -830,6 +883,11 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/StringList'}
   responses:
+    Changed:
+      description: USIR_DIRECTORY_CHANGED. It is another by now than the request is about; nothing was changed.
+      content:
+        application/json:
+          schema: {$ref: 'common.yaml#/components/schemas/Error'}
     StringList:
       description: The list.
       content:

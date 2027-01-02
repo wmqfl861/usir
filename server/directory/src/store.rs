@@ -5,6 +5,8 @@
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
@@ -107,6 +109,18 @@ pub struct Entry {
     pub next_fetch_ts: Option<i64>,
     pub attempts: i32,
     pub unreachable_since_ts: Option<i64>,
+}
+
+impl Entry {
+    /// What an operator decides about: another one once any of it is different.
+    pub fn revision(&self) -> String {
+        revision_of(&serde_json::json!([
+            self.status.as_str(),
+            self.content_hash,
+            self.admin_note,
+            self.told,
+        ]))
+    }
 }
 
 /// Columns read into an [`Entry`]. A macro so that queries stay `'static`
@@ -273,6 +287,17 @@ pub fn content_hash(card: &Card) -> String {
     let bytes = canonical::to_canonical(&value).unwrap_or_default();
     let digest = Sha256::digest(&bytes);
     digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Stands for what an operator read (`Revision` in contracts/http/directory.yaml).
+fn revision_of(read: &Value) -> String {
+    URL_SAFE_NO_PAD.encode(&Sha256::digest(read.to_string())[..16])
+}
+
+/// The revision of a list that is changed as a whole, in whatever order it comes.
+pub fn list_revision(items: &[String]) -> String {
+    let items: BTreeSet<&String> = items.iter().collect();
+    revision_of(&serde_json::json!(items))
 }
 
 /// Search tokens of a card: all of them, and those of the name alone.
@@ -769,16 +794,17 @@ impl Store {
         state: &str,
         note: Option<&str>,
         by: Operator<'_>,
-    ) -> Result<Option<ReportRow>, sqlx::Error> {
+    ) -> Result<Option<ReportRow>, ChangeError> {
         let mut change = self.change(by).await?;
-        let before: Option<String> =
-            sqlx::query_scalar("SELECT state FROM reports WHERE id = $1 FOR UPDATE")
+        let before: Option<(String, Option<String>)> =
+            sqlx::query_as("SELECT state, note FROM reports WHERE id = $1 FOR UPDATE")
                 .bind(id)
                 .fetch_optional(&mut *change.tx)
                 .await?;
-        let Some(before) = before else {
+        let Some((before, before_note)) = before else {
             return Ok(None);
         };
+        change.is_about(&report_revision(&before, before_note.as_deref()))?;
         let row = sqlx::query(concat!(
             "UPDATE reports SET state_ts = CASE WHEN state = $2 THEN state_ts ELSE $3 END, \
              state = $2, note = COALESCE($4, note) WHERE id = $1 RETURNING ",
@@ -883,8 +909,12 @@ impl Store {
     }
 
     /// Replaces the category list and bumps its version.
-    pub async fn set_categories(&self, body: &Value, by: Operator<'_>) -> Result<i32, sqlx::Error> {
+    pub async fn set_categories(&self, body: &Value, by: Operator<'_>) -> Result<i32, ChangeError> {
         let mut change = self.change(by).await?;
+        let before: i32 = sqlx::query_scalar("SELECT version FROM categories FOR UPDATE")
+            .fetch_one(&mut *change.tx)
+            .await?;
+        change.is_about(&before.to_string())?;
         let version: i32 = sqlx::query_scalar(
             "UPDATE categories SET version = version + 1, body = $1 RETURNING version",
         )
@@ -908,12 +938,14 @@ impl Store {
         &self,
         keywords: &[String],
         by: Operator<'_>,
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<(), ChangeError> {
         let mut change = self.change(by).await?;
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(KEYWORDS_LOCK)
             .execute(&mut *change.tx)
             .await?;
+        let before = self::keywords(&mut change.tx).await?;
+        change.is_about(&list_revision(&before))?;
         sqlx::query("DELETE FROM keywords")
             .execute(&mut *change.tx)
             .await?;
@@ -929,7 +961,7 @@ impl Store {
         change
             .record("keywords.set", &[&keywords.len().to_string()])
             .await?;
-        change.commit().await
+        Ok(change.commit().await?)
     }
 
     /// The entries of the refused servers, as [`ids::server_entry`] has them.
@@ -952,17 +984,17 @@ impl Store {
         &self,
         entries: &[String],
         by: Operator<'_>,
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<(), ChangeError> {
         let mut change = self.change(by).await?;
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(REFUSED_LOCK)
             .execute(&mut *change.tx)
             .await?;
-        let before: BTreeSet<String> = sqlx::query_scalar("SELECT entry FROM rejected_servers")
+        let before: Vec<String> = sqlx::query_scalar("SELECT entry FROM rejected_servers")
             .fetch_all(&mut *change.tx)
-            .await?
-            .into_iter()
-            .collect();
+            .await?;
+        change.is_about(&list_revision(&before))?;
+        let before: BTreeSet<String> = before.into_iter().collect();
         let after: BTreeSet<String> = entries.iter().cloned().collect();
         sqlx::query("DELETE FROM rejected_servers WHERE NOT (entry = ANY($1))")
             .bind(entries)
@@ -1007,7 +1039,7 @@ impl Store {
         change.record("rejected_server.add", &added).await?;
         let removed: Vec<&str> = before.difference(&after).map(String::as_str).collect();
         change.record("rejected_server.remove", &removed).await?;
-        change.commit().await
+        Ok(change.commit().await?)
     }
 
     /// Operator decision on one community: `listed = false` removes it and
@@ -1025,7 +1057,7 @@ impl Store {
         note: Option<&str>,
         told: Option<&Told>,
         by: Operator<'_>,
-    ) -> Result<Option<Entry>, sqlx::Error> {
+    ) -> Result<Option<Entry>, ChangeError> {
         let mut change = self.change(by).await?;
         let refused = refused_until_commit(&mut change.tx, server_name).await?;
         let row = sqlx::query(concat!(
@@ -1040,6 +1072,7 @@ impl Store {
         let Some(before) = row.as_ref().map(entry_from_row).transpose()? else {
             return Ok(None);
         };
+        change.is_about(&before.revision())?;
         if let (false, Some(told)) = (listed, told) {
             sqlx::query(
                 "UPDATE entries SET told = $3, heard_ts = NULL \
@@ -1304,6 +1337,14 @@ struct Change<'a> {
 }
 
 impl Change<'_> {
+    /// Whether the operator read what is there now, whose revision this is.
+    fn is_about(&self, revision: &str) -> Result<(), ChangeError> {
+        match self.by.read {
+            Some(read) if read != revision => Err(ChangeError::Stale),
+            _ => Ok(()),
+        }
+    }
+
     /// One entry of the log for each target.
     async fn record(&mut self, action: &'static str, targets: &[&str]) -> Result<(), sqlx::Error> {
         if targets.is_empty() {
@@ -1377,12 +1418,25 @@ async fn refilter(
     Ok(())
 }
 
-/// Who makes a change through the admin API, and when.
+/// Who makes a change through the admin API, when, and about what.
 #[derive(Debug, Clone, Copy)]
 pub struct Operator<'a> {
     /// The backend session, as its assertion names it: opaque.
     pub session_id: &'a str,
     pub now: i64,
+    /// The revision of what they read: what has another by now is not changed. None
+    /// changes it as it is.
+    pub read: Option<&'a str>,
+}
+
+/// Why a change was not made.
+#[derive(Debug, thiserror::Error)]
+pub enum ChangeError {
+    /// What the operator read is another by now.
+    #[error("changed since the operator read it")]
+    Stale,
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
 }
 
 /// What became of a fetched report.
@@ -1455,6 +1509,17 @@ pub struct ReportRow {
     pub state: String,
     pub state_ts: i64,
     pub note: Option<String>,
+}
+
+impl ReportRow {
+    /// What an operator decides about: another one once any of it is different.
+    pub fn revision(&self) -> String {
+        report_revision(&self.state, self.note.as_deref())
+    }
+}
+
+fn report_revision(state: &str, note: Option<&str>) -> String {
+    revision_of(&serde_json::json!([state, note]))
 }
 
 fn report_from_row(row: &PgRow) -> Result<ReportRow, sqlx::Error> {

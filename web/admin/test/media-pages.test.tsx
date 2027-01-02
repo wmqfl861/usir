@@ -110,6 +110,7 @@ describe("the page about a file or a community", () => {
     const server = new FakeServer();
     show(server);
     expect(inputs()).toEqual(["", ""]);
+    expect(root.querySelector('[role="alert"]')).toBeNull();
     expect(server.calls).toEqual([]);
   });
 });
@@ -131,6 +132,9 @@ describe("a file given by its address", () => {
       expect(root.textContent).toContain(M.badUri);
       expect(page.entries()).toEqual([]);
     }
+    address("mxc://hs1.usir.test/AbCdEfGh0123");
+    expect(root.textContent).not.toContain(M.badUri);
+    expect(page.entries()).toHaveLength(1);
     expect(server.calls).toEqual([]);
   });
 

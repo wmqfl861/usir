@@ -126,6 +126,7 @@ describe("a list read a page at a time", () => {
     page.click(page.button(C.more));
     await only().answer({ items: [] });
     expect(root.textContent).toBe(C.reload + C.empty);
+    expect(root.querySelector("ul")).toBeNull();
 
     page.click(page.button(C.reload));
     await only().fail(new TypeError("network down"));

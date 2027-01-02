@@ -1116,6 +1116,16 @@ describe("categories", () => {
     click(button(D.save));
     await shows(D.badCategory);
     expect(server.callsTo("PUT", LIST)).toHaveLength(0);
+
+    type(added.querySelector(`input[aria-label="${D.categoryKey}"]`), "good_key");
+    const good = { key: "good_key", names: { "zh-Hans": "坏", en: "Bad" } };
+    server.answer("PUT", LIST, 200, { v: 1, version: 5, categories: [games, good] });
+    click(button(D.save));
+    await shows(D.categoriesVersion(5));
+    expect(await called(server, "PUT", LIST)).toMatchObject({ categories: [games, good] });
+    expect(root.textContent).not.toContain(D.badCategory);
+    const typed = [...root.querySelectorAll<HTMLInputElement>("tbody input")].map((i) => i.value);
+    expect(typed).toEqual(["games", "游戏", "Games", "good_key", "坏", "Bad"]);
   });
 
   it("follow the directory's rules", () => {
@@ -1130,6 +1140,227 @@ describe("categories", () => {
     const many = Array.from({ length: 201 }, (_, i) => ({ ...ok, key: `k${i}` }));
     expect(validCategories(many)).toBe(false);
     expect(validCategories(many.slice(0, 200))).toBe(true);
+  });
+});
+
+// Communities change their cards, and other operators go on, while the page is open.
+describe("what is another by now than on the page", () => {
+  const CHANGED = { status: 409, body: { errcode: "USIR_DIRECTORY_CHANGED" } };
+  const REPORT = `${A}/reports/${report().id}`;
+  const notice = () => root.querySelector("article [role=alert]")?.textContent;
+  const form = () => root.querySelector<HTMLFormElement>("form.note-form");
+
+  /** One entry of ``page``, which is ``now`` by the time the operator does something. */
+  async function open(
+    page: DirectoryPath,
+    list: string,
+    read: object,
+    path: string,
+    now: object,
+  ): Promise<FakeServer> {
+    const server = new FakeServer();
+    server.answer("GET", A + list, 200, { v: 1, items: [read] });
+    server.queue(path === REPORT ? "PUT" : "PATCH", path, CHANGED);
+    server.answer("GET", path, 200, now);
+    show(page, server);
+    await shows("夜跑团");
+    return server;
+  }
+
+  it("is not approved: the operator reads it first, and decides again", async () => {
+    const held = entry({ status: "review", review_reason: "博彩", revision: "first" });
+    const card = { ...held.card, description: "跑完去押球" } as ListingEntry["card"];
+    const now = { ...held, card, revision: "second" } as ListingEntry;
+    const server = await open("directory/review", "/review_queue", held, LISTING, now);
+    click(button(D.approve));
+    await note("没有问题");
+    await shows("跑完去押球");
+    await vi.waitFor(() => expect(notice()).toBe(D.changed));
+    const approval = { v: 1, listed: true, note: "没有问题" };
+    expect(await called(server, "PATCH", LISTING)).toEqual({ ...approval, revision: "first" });
+    // Whoever pressed the button twice has not approved it either.
+    expect(form()).toBeNull();
+
+    server.answer("PATCH", LISTING, 200, entry({ approved: true }));
+    click(button(D.approve));
+    await note("");
+    expect(await called(server, "PATCH", LISTING, 2)).toEqual({
+      v: 1,
+      listed: true,
+      revision: "second",
+    });
+    await shows(D.approved);
+    expect(notice()).toBeUndefined();
+  });
+
+  const removal = entry({ status: "removed", note: "旧的", told: TOLD, revision: "first" });
+  const listed = entry({ revision: "first" });
+  const opened = report({ revision: "first" });
+  const listings = ["directory", "/listings"] as const;
+  const reports = ["directory/reports", "/reports?state=open"] as const;
+  const theirs = { note: "别人写的", revision: "second" };
+
+  // What was typed stays, to be sent in the knowledge of what somebody else has written.
+  it.each([
+    [D.editNote, listings, listed, LISTING, { v: 1, listed: true }],
+    [D.editRemoval, listings, removal, LISTING, { v: 1, listed: false, told: TOLD }],
+    [D.restore, listings, removal, LISTING, { v: 1, listed: true }],
+    [D.editNote, reports, opened, REPORT, { v: 1, state: "open" }],
+    [D.resolve, reports, opened, REPORT, { v: 1, state: "resolved" }],
+  ])(
+    "keeps the other note until “%s” is pressed again at %s",
+    async (label, at, read, path, body) => {
+      const now = { ...read, ...theirs };
+      const server = await open(at[0], at[1], read, path, now);
+      click(button(label));
+      await note("我写的");
+      await vi.waitFor(() => expect(notice()).toBe(D.changed));
+      expect(notes()).toContain(D.note("别人写的"));
+      const method = path === REPORT ? "PUT" : "PATCH";
+      const sent = { ...body, note: "我写的" };
+      expect(await called(server, method, path)).toEqual({ ...sent, revision: "first" });
+      expect(form()?.querySelector<HTMLTextAreaElement>("textarea[name=note]")?.value).toBe(
+        "我写的",
+      );
+
+      server.answer(method, path, 200, { ...now, note: "我写的" });
+      click(form()?.querySelector<HTMLButtonElement>("button[type=submit]"));
+      expect(await called(server, method, path, 2)).toEqual({ ...sent, revision: "second" });
+      await vi.waitFor(() => expect(form()).toBeNull());
+      expect(notes()).toContain(D.note("我写的"));
+      expect(notice()).toBeUndefined();
+    },
+  );
+
+  it.each([
+    [D.editNote, listings, listed, LISTING, { status: "removed" }, D.restore],
+    [D.editNote, listings, listed, LISTING, { status: "review" }, D.approve],
+    [D.editRemoval, listings, removal, LISTING, { status: "listed" }, D.remove],
+    [D.restore, listings, removal, LISTING, { status: "pending" }, D.remove],
+    [D.resolve, reports, opened, REPORT, { state: "resolved" }, D.reopen],
+  ])("leaves nothing of “%s” at %s where it is over", async (label, at, read, path, now, next) => {
+    const server = await open(at[0], at[1], read, path, { ...read, ...now, revision: "second" });
+    click(button(label));
+    await note("我写的");
+    await vi.waitFor(() => expect(notice()).toBe(D.changed));
+    expect(form()).toBeNull();
+    expect(buttons()).toContain(next);
+    expect(
+      server.calls.filter(({ method }) => method === "PATCH" || method === "PUT"),
+    ).toHaveLength(1);
+  });
+
+  it("goes off all the same, from the list and from a report", async () => {
+    for (const [at, read, label] of [
+      [listings, listed, D.remove],
+      [reports, report({ listing: listed }), D.removeCommunity],
+    ] as const) {
+      const server = new FakeServer();
+      server.answer("GET", A + at[1], 200, { v: 1, items: [read] });
+      show(at[0], server);
+      await shows("夜跑团");
+      click(button(label));
+      await note("");
+      // Without the revision: a community could put it off by changing all the time.
+      expect(await called(server, "PATCH", LISTING)).toEqual({ v: 1, listed: false });
+      render(null, root);
+    }
+  });
+
+  it("cannot be read either: then the operator hears that", async () => {
+    const server = await open(...listings, listed, LISTING, {});
+    server.answer("GET", LISTING, 404, { errcode: "USIR_DIRECTORY_NOT_LISTED" });
+    click(button(D.editNote));
+    await note("我写的");
+    await vi.waitFor(() => expect(notice()).toBe(D.notKnown));
+    expect(form()?.querySelector("textarea")?.value).toBe("我写的");
+  });
+
+  it("is a list: the change is made to the one there is now", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/keywords`;
+    const list = (revision: string, ...items: string[]) => ({
+      status: 200,
+      body: { v: 1, items, revision },
+    });
+    server.queue(
+      "GET",
+      LIST,
+      list("one", "博彩", "返利"),
+      list("two", "博彩", "套现"),
+      list("three", "套现"),
+      list("five", "代考"),
+    );
+    server.queue("PUT", LIST, CHANGED, CHANGED, list("four", "套现", "赌石"));
+    show("directory/keywords", server);
+    await shows("返利");
+    const field = () => root.querySelector<HTMLTextAreaElement>("form.add textarea");
+    type(field(), "赌石");
+    click(button(D.add));
+    await shows(D.saved);
+    const sent = () => server.callsTo("PUT", LIST).map(({ body }) => body);
+    expect(sent()).toEqual([
+      { v: 1, items: ["博彩", "返利", "赌石"], revision: "one" },
+      { v: 1, items: ["博彩", "套现", "赌石"], revision: "two" },
+      { v: 1, items: ["套现", "赌石"], revision: "three" },
+    ]);
+    expect(field()?.value).toBe("");
+    const items = () => [...root.querySelectorAll(".items li span")].map((i) => i.textContent);
+    expect(items()).toEqual(["套现", "赌石"]);
+
+    // The same when one is deleted, which somebody else may have done already.
+    server.queue("PUT", LIST, CHANGED, list("six", "代考"));
+    click(button(D.delete));
+    await vi.waitFor(() => expect(items()).toEqual(["代考"]));
+    expect(sent().slice(3)).toEqual([
+      { v: 1, items: ["赌石"], revision: "four" },
+      { v: 1, items: ["代考"], revision: "five" },
+    ]);
+    expect(root.textContent).toContain(D.saved);
+  });
+
+  it("is a list that never stays as it is: the operator hears it, and sees the last one", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/rejected_servers`;
+    server.answer("GET", LIST, 200, { v: 1, items: ["bad.example"], revision: "one" });
+    show("directory/servers", server);
+    await shows("bad.example");
+    server.answer("GET", LIST, 200, { v: 1, items: ["worse.example"], revision: "two" });
+    server.answer("PUT", LIST, 409, CHANGED.body);
+    type(root.querySelector("form.add textarea"), "spam.example");
+    click(button(D.add));
+    await shows(D.changed);
+    expect(server.callsTo("PUT", LIST)).toHaveLength(5);
+    expect(root.querySelector(".items")?.textContent).toContain("worse.example");
+    expect(root.querySelector("textarea")?.value).toBe("spam.example");
+    expect(root.textContent).not.toContain(D.saved);
+    expect(button(D.add).disabled).toBe(false);
+  });
+
+  it("is the list of categories: what was changed in them stays until it is read again", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/categories`;
+    const named = (name: string) => [{ key: "games", names: { "zh-Hans": name, en: "Games" } }];
+    server.answer("GET", LIST, 200, { v: 1, version: 4, categories: named("游戏") });
+    show("directory/categories", server);
+    await shows(D.categoriesVersion(4));
+    const name = () => root.querySelector<HTMLInputElement>(`input[aria-label="${D.categoryZh}"]`);
+    type(name(), "电子游戏");
+    server.queue("PUT", LIST, { status: 500 }, CHANGED);
+    click(button(D.save));
+    await shows(D.failed);
+    expect(buttons()).not.toContain(D.reload);
+    click(button(D.save));
+    await shows(D.changed);
+    expect(root.textContent).toContain(D.categoriesReload);
+    expect(name()?.value).toBe("电子游戏");
+
+    server.answer("GET", LIST, 200, { v: 1, version: 5, categories: named("桌游") });
+    click(button(D.reload));
+    await shows(D.categoriesVersion(5));
+    expect(name()?.value).toBe("桌游");
+    expect(root.textContent).not.toContain(D.changed);
+    expect(buttons()).not.toContain(D.reload);
   });
 });
 

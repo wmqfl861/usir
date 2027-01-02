@@ -1303,8 +1303,6 @@ export const DIRECTORY_TEXT = {
     "From a refused server the directory takes neither communities nor the reports that it hands over. spam.example stands for this server on every port, *.spam.example for every server name below it, but not for spam.example itself.",
   keywordHint:
     "One way of writing a word is enough: letter case, full or half width, and spaces or punctuation in between make no difference, nor does traditional or simplified Chinese. A new keyword is also looked for in the communities that are listed already.",
-  listHint:
-    "The whole list is replaced: what is saved is what stands on this page now. When two operators change it at the same time, the later one counts, so reload before you change something.",
   add: "Add",
   delete: "Delete",
   save: "Save",
@@ -1325,6 +1323,8 @@ export const DIRECTORY_TEXT = {
     "Every category needs a key that no other has, and a name in Chinese and in English, neither empty nor longer than 64 characters.",
   categoriesHint:
     "When you delete a category, the communities that use it stay in the directory. Never change a key that was used: the app and the servers remember a category by its key.",
+  categoriesReload:
+    "After that, these are the categories as they are now, and you make your changes again.",
   findLabel: "Name, server name or space ID",
   find: "Find",
   onlyFound: (text: string) =>
@@ -1346,6 +1346,7 @@ export const DIRECTORY_TEXT = {
   notKnown:
     "The directory does not have this community or this report; another operator may have dealt with it already. Reload.",
   badRequest: "The directory does not take this. Check what you entered.",
+  changed: "It has just been changed, so nothing was done. Look at it as it is now, then decide.",
   failed: "Something went wrong in the directory. Try again later.",
 } as const;
 

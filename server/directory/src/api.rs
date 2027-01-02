@@ -15,7 +15,7 @@ use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, FromRequest, Reque
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -124,7 +124,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/v1/listings", get(admin::listings))
         .route(
             "/admin/v1/listings/{server_name}/{space_id}",
-            patch(admin::update_listing),
+            get(admin::listing).patch(admin::update_listing),
         )
         .route(
             "/admin/v1/rejected_servers",

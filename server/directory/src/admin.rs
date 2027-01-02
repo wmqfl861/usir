@@ -38,7 +38,7 @@ use crate::error_codes;
 use crate::ids;
 use crate::reports::is_word;
 use crate::signing::{self, SignatureError};
-use crate::store::{Entry, Operator, ReportRow, Status, Told, Waiting};
+use crate::store::{Entry, Operator, ReportRow, Status, Told, Waiting, list_revision};
 use crate::text;
 
 /// `ctx` of directory assertions (contracts/formats/signing.md).
@@ -290,6 +290,16 @@ fn operator<'a>(state: &AppState, session: &'a Assertion) -> Operator<'a> {
     Operator {
         session_id: &session.session_id,
         now: state.clock.now_ms(),
+        read: None,
+    }
+}
+
+/// The revision of what the operator read, where the request names it.
+fn revision_in(body: &Map<String, Value>) -> Result<Option<&str>, ApiError> {
+    match body.get("revision") {
+        None => Ok(None),
+        Some(Value::String(revision)) => Ok(Some(revision)),
+        Some(_) => Err(ApiError::invalid_param("revision must be a string")),
     }
 }
 
@@ -328,6 +338,7 @@ pub fn entry_json(entry: &Entry) -> Value {
     if let Some(ts) = entry.unreachable_since_ts {
         out.insert("unreachable_since_ts".into(), json!(ts));
     }
+    out.insert("revision".into(), json!(entry.revision()));
     Value::Object(out)
 }
 
@@ -343,6 +354,7 @@ pub struct DirectoryReport {
     listing: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
+    revision: String,
 }
 
 /// A page of [`DirectoryReport`]s.
@@ -357,6 +369,7 @@ pub struct ReportPage {
 async fn with_listing(state: &AppState, row: ReportRow) -> Result<DirectoryReport, ApiError> {
     let entry = state.store.entry(&row.server_name, &row.space_id).await?;
     Ok(DirectoryReport {
+        revision: row.revision(),
         id: row.id,
         from_server: row.from_server,
         report: row.report,
@@ -543,20 +556,48 @@ fn is_operator_message(text: &str) -> bool {
     !text.trim().is_empty() && text.chars().count() <= MAX_NOTE_CHARS && text::is_storable(text)
 }
 
+type ListingPath = Result<Path<(String, String)>, PathRejection>;
+
+/// The server name and the space ID in the path; malformed ones are those of no community,
+/// and so is a path that is not UTF-8.
+fn listing_in(path: ListingPath) -> Result<(String, String), ApiError> {
+    let Path((server_name, space_id)) = path.map_err(|_| no_such_community())?;
+    if ids::is_server_name(&server_name) && ids::is_hashed_room_id(&space_id) {
+        Ok((server_name, space_id))
+    } else {
+        Err(no_such_community())
+    }
+}
+
+fn no_such_community() -> ApiError {
+    ApiError::usir(
+        error_codes::USIR_DIRECTORY_NOT_LISTED,
+        "the directory knows no such community",
+    )
+}
+
+/// `GET /admin/v1/listings/{server_name}/{space_id}`
+pub async fn listing(
+    State(state): State<AppState>,
+    path: ListingPath,
+) -> Result<Json<Value>, ApiError> {
+    let (server_name, space_id) = listing_in(path)?;
+    let entry = state
+        .store
+        .entry(&server_name, &space_id)
+        .await?
+        .ok_or_else(no_such_community)?;
+    Ok(Json(entry_json(&entry)))
+}
+
 /// `PATCH /admin/v1/listings/{server_name}/{space_id}`
 pub async fn update_listing(
     State(state): State<AppState>,
     Extension(session): Session,
-    path: Result<Path<(String, String)>, PathRejection>,
+    path: ListingPath,
     JsonObject(body): JsonObject,
 ) -> Result<Json<Value>, ApiError> {
-    let Path((server_name, space_id)) = path?;
-    if !ids::is_server_name(&server_name) || !ids::is_hashed_room_id(&space_id) {
-        return Err(ApiError::usir(
-            error_codes::USIR_DIRECTORY_NOT_LISTED,
-            "the directory knows no such community",
-        ));
-    }
+    let (server_name, space_id) = listing_in(path)?;
     check_v(&body)?;
     let listed = match body.get("listed") {
         Some(Value::Bool(listed)) => *listed,
@@ -565,17 +606,15 @@ pub async fn update_listing(
     };
     let note = note_of(&body)?;
     let told = told_of(&body)?;
-    let by = operator(&state, &session);
+    let by = Operator {
+        read: revision_in(&body)?,
+        ..operator(&state, &session)
+    };
     let entry = state
         .store
         .set_listed(&server_name, &space_id, listed, note, told.as_ref(), by)
         .await?
-        .ok_or_else(|| {
-            ApiError::usir(
-                error_codes::USIR_DIRECTORY_NOT_LISTED,
-                "the directory knows no such community",
-            )
-        })?;
+        .ok_or_else(no_such_community)?;
     Ok(Json(entry_json(&entry)))
 }
 
@@ -607,7 +646,7 @@ fn string_items(body: &Map<String, Value>) -> Result<Vec<String>, ApiError> {
 }
 
 fn list_body(items: &[String]) -> Json<Value> {
-    Json(json!({"v": 1, "items": items}))
+    Json(json!({"v": 1, "items": items, "revision": list_revision(items)}))
 }
 
 /// `GET /admin/v1/rejected_servers`
@@ -629,10 +668,11 @@ pub async fn set_rejected_servers(
     let entries = entries.ok_or_else(|| {
         ApiError::invalid_param("items must be server names without a port, or *. and a domain")
     })?;
-    state
-        .store
-        .set_rejected_servers(&entries, operator(&state, &session))
-        .await?;
+    let by = Operator {
+        read: revision_in(&body)?,
+        ..operator(&state, &session)
+    };
+    state.store.set_rejected_servers(&entries, by).await?;
     Ok(list_body(&state.store.rejected_servers().await?))
 }
 
@@ -649,10 +689,11 @@ pub async fn set_keywords(
 ) -> Result<Json<Value>, ApiError> {
     check_v(&body)?;
     let keywords = string_items(&body)?;
-    state
-        .store
-        .set_keywords(&keywords, operator(&state, &session))
-        .await?;
+    let by = Operator {
+        read: revision_in(&body)?,
+        ..operator(&state, &session)
+    };
+    state.store.set_keywords(&keywords, by).await?;
     Ok(list_body(&state.store.keywords().await?))
 }
 
@@ -705,7 +746,7 @@ pub async fn categories(State(state): State<AppState>) -> Result<Json<Value>, Ap
     ))
 }
 
-/// `PUT /admin/v1/categories`: replaces the list and bumps its version.
+/// `PUT /admin/v1/categories`: replaces the list of this version and bumps it.
 pub async fn set_categories(
     State(state): State<AppState>,
     Extension(session): Session,
@@ -713,10 +754,16 @@ pub async fn set_categories(
 ) -> Result<Json<Value>, ApiError> {
     check_v(&body)?;
     let list = categories_of(&body)?;
-    let version = state
-        .store
-        .set_categories(&list, operator(&state, &session))
-        .await?;
+    let read = match body.get("version") {
+        None => None,
+        Some(Value::Number(version)) => Some(version.to_string()),
+        Some(_) => return Err(ApiError::invalid_param("version must be a number")),
+    };
+    let by = Operator {
+        read: read.as_deref(),
+        ..operator(&state, &session)
+    };
+    let version = state.store.set_categories(&list, by).await?;
     Ok(Json(
         json!({"v": 1, "version": version, "categories": list}),
     ))
@@ -789,9 +836,13 @@ pub async fn resolve_report(
     if !crate::reports::is_directory_report_id(&id) {
         return Err(ApiError::not_found());
     }
+    let by = Operator {
+        read: revision_in(&body)?,
+        ..operator(&state, &session)
+    };
     let row = state
         .store
-        .set_report_state(&id, wanted, note, operator(&state, &session))
+        .set_report_state(&id, wanted, note, by)
         .await?
         .ok_or_else(ApiError::not_found)?;
     Ok(Json(with_listing(&state, row).await?))

@@ -75,6 +75,8 @@ export const USIR_DEV_BAD_REQUEST = "USIR_DEV_BAD_REQUEST";
 export const USIR_DEV_INVALID_LOCALPART = "USIR_DEV_INVALID_LOCALPART";
 /** directory (owner wp10), HTTP 401 */
 export const USIR_DIRECTORY_ASSERTION_INVALID = "USIR_DIRECTORY_ASSERTION_INVALID";
+/** directory (owner wp10), HTTP 409 */
+export const USIR_DIRECTORY_CHANGED = "USIR_DIRECTORY_CHANGED";
 /** directory (owner wp10), HTTP 404 */
 export const USIR_DIRECTORY_NOT_LISTED = "USIR_DIRECTORY_NOT_LISTED";
 /** directory (owner wp10), HTTP 403 */
@@ -172,6 +174,7 @@ export const ERROR_CODES: Readonly<Record<string, { http: number; retry: boolean
   USIR_DEV_BAD_REQUEST: { http: 400, retry: false, viaCallback: false },
   USIR_DEV_INVALID_LOCALPART: { http: 400, retry: false, viaCallback: false },
   USIR_DIRECTORY_ASSERTION_INVALID: { http: 401, retry: false, viaCallback: false },
+  USIR_DIRECTORY_CHANGED: { http: 409, retry: false, viaCallback: false },
   USIR_DIRECTORY_NOT_LISTED: { http: 404, retry: false, viaCallback: false },
   USIR_DIRECTORY_REJECTED: { http: 403, retry: false, viaCallback: false },
   USIR_DIRECTORY_UNAVAILABLE: { http: 503, retry: true, viaCallback: false },
