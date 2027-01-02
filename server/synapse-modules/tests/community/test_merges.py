@@ -847,10 +847,10 @@ def test_what_cannot_be_brought_back_is_let_go() -> None:
 def deaf(community: HandedOn, monkeypatch: pytest.MonkeyPatch) -> None:
     """Nothing tells the reconciler of what a merge changed."""
 
-    async def fail(space_id: str, event: Any) -> None:
-        raise RuntimeError("no database")
+    async def nothing(space_id: str, event: Any) -> None:
+        pass
 
-    monkeypatch.setattr(community.server.community.reconciler, "follow_merge", fail)
+    monkeypatch.setattr(community.server.community.reconciler, "follow_merge", nothing)
 
 
 def test_what_a_pass_does_not_get_to_is_done_after_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -940,6 +940,37 @@ def test_a_removal_that_fails_is_tried_again() -> None:
     community.server.settle()
     out = [community.space.membership(here(name)) for name in ("expelled", "gone")]
     assert out == ["ban", "leave"]
+
+
+@pytest.mark.parametrize("where", ["space", "channel"])
+@pytest.mark.parametrize("step", ["changes", "events"])
+def test_what_the_database_did_not_tell_is_looked_at_soon(
+    monkeypatch: pytest.MonkeyPatch, where: str, step: str
+) -> None:
+    """It is gone for a moment just when a late event was stored."""
+    community = HandedOn()
+    channel = community.channels[0]
+    pinned = {"type": PINNED, "room_id": channel.room_id, "sender": PAUL, "state_key": ""}
+    pinned["content"] = {"pinned": ["$a"]}
+    resolve(community.api.create_and_send_event_into_room(pinned))
+    rooms = community.server.community.rooms
+    there = getattr(rooms, step)
+    gone_until = community.api.clock.now_ms + 1_000
+
+    async def gone(*args: Any) -> Any:
+        if community.api.clock.now_ms < gone_until:
+            raise RuntimeError("no database")
+        return await there(*args)
+
+    monkeypatch.setattr(rooms, step, gone)
+    if where == "space":
+        community.late()
+    else:
+        back = {(PINNED, ""): None, (plan.MEMBER, here("stays")): None}
+        community.api.late(FAR, channel.room_id, back, after=channel.timeline[1].event_id)
+        assert channel.content(PINNED) is None
+    community.server.settle(horizon_ms=2 * reconciler.RETRY_MIN_MS)
+    assert community.stands() and channel.content(PINNED) == {"pinned": ["$a"]}
 
 
 def test_a_late_event_that_came_before_a_restart_is_dealt_with_after_it() -> None:

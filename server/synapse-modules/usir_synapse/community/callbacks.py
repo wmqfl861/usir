@@ -233,10 +233,7 @@ class Callbacks:
         space_id = self._reconciler.space_of(event.room_id)
         if space_id is not None and not self._is_mine(event.sender):
             # What this server's users write follows the latest that it has.
-            try:
-                await self._reconciler.follow_merge(space_id, event)
-            except Exception as e:  # the next pass looks at the space all the same
-                logger.warning("cannot tell what a merge changed: %s", type(e).__name__)
+            await self._reconciler.follow_merge(space_id, event)
         if event.type == plan.REDACTION and _by_a_service(event, self._service):
             await self._knocks.redacted(event)
         if event.type not in _WATCHED or not event.is_state():

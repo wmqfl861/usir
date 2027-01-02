@@ -19,6 +19,7 @@ from wp2_fakes import MEMBER, SERVICE, FakeEvent, Server, start_server
 
 from usir_synapse.common.testing import resolve
 from usir_synapse.community import events as ev
+from usir_synapse.community.reconciler import RETRY_MIN_MS
 
 RITA = "@rita:hs2.usir.test"
 SAM = "@sam:hs2.usir.test"
@@ -209,7 +210,7 @@ def test_what_cannot_be_erased_now_is_erased_later(caplog: pytest.LogCaptureFixt
     server.api.redaction_failures.append(SynapseError(503, "busy"))
     with caplog.at_level(logging.INFO, logger="usir_synapse.community"):
         act(server, space_id, "invite")
-        server.settle()
+        server.api.advance(server.community.reconciler.debounce_ms)
     assert erased(server, space_id) == []
     assert noted(server) == [application.event_id]
     # Whoever was let in is in all the same, and the log names nobody.
@@ -217,10 +218,27 @@ def test_what_cannot_be_erased_now_is_erased_later(caplog: pytest.LogCaptureFixt
     messages = [r.getMessage() for r in caplog.records]
     assert any("could not erase an answer" in message for message in messages)
     assert not any("rita" in m or space_id in m or ANSWER in m for m in messages)
-    resolve(server.community.full_passes())
-    server.settle()
+    server.settle(horizon_ms=RETRY_MIN_MS)  # nothing else happens in the community meanwhile
     assert erased(server, space_id) == [application.event_id]
     assert noted(server) == []
+
+
+def test_a_dissolved_community_is_over_when_all_answers_are_erased() -> None:
+    server = start_server()
+    space_id = community(server)
+    application = knock(server, space_id)
+    server.settle()
+    server.api.redaction_failures.append(SynapseError(503, "busy"))
+    dissolve(server, space_id)
+    server.api.advance(server.community.reconciler.debounce_ms)
+    # Everybody is out all the same.
+    assert server.api.room(space_id).members() == {SERVICE}
+    assert noted(server) == [application.event_id]
+    server.settle(horizon_ms=RETRY_MIN_MS)
+    assert erased(server, space_id) == [application.event_id]
+    assert noted(server) == []
+    row = resolve(server.community.store.space(space_id))
+    assert row is not None and row.state == "dissolved"
 
 
 def test_a_server_that_stopped_in_between_makes_up_for_it() -> None:
@@ -278,12 +296,9 @@ def test_what_is_erased_already_is_not_erased_again() -> None:
 def test_nothing_of_it_is_left_with_a_space_that_is_deleted() -> None:
     server = start_server()
     space_id = community(server)
-    knock(server, space_id)
-    server.settle()
-    server.api.redaction_failures.append(SynapseError(503, "busy"))
     dissolve(server, space_id)
     server.settle()
-    assert len(noted(server)) == 1
+    resolve(server.community.store.note_answer(space_id, RITA, "$late"))
     resolve(server.community.reconciler.delete_ended(0, 0))
     assert space_id not in server.api.rooms
     assert noted(server) == []

@@ -500,6 +500,20 @@ py-spy 对 hs1 采样（社群约 2600 人、事件缓存 `100K`，成员陆续�
 
     现在空间还留着的时候（`community.dissolved_days`，默认 7 天）都认。回归测试：`tests/community/test_reconciler.py::test_dissolving_removes_everyone_and_keeps_the_empty_space_for_days`；`test_synapse_two_servers.py::test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back` 里加了一个关着时解散的社群，在原来的代码上等不到。
 
+39. **数据库短短地出一次错，那一刻该改的权限最多要等半小时。** 2027-01-02 WP0 试服务器磁盘写满时查到。群主撤销一个管理员，对账器接着去改空间和每个频道的权限，数据库这时写不进去（磁盘满了几秒，或者正在重启），对账器记一条警告，就算这一轮做完了。要等社群里又有人决定了什么，或者半小时一次的全量对账，才再写。这期间被撤销的管理员在没有写成的频道里还有权限，被禁言的人还能说话。发现 3 改的是移出、邀请这些成员操作，权限和别的状态没有改到。
+
+    现在没有写成的，两秒以后再试，再不成就越隔越久。要写的状态都经过同一个函数（`reconciler.py` 的 `_send_state`），只在那里改。
+
+    给做随机操作的程序（发现 28）加上“磁盘满了几秒”：从外面把 Synapse 的进程能写的文件大小限成 0，它写数据库就失败，放开以后照常。又查到三处：
+
+    - 新开的频道建好了，还没有放人进去，这一轮就失败了。再试的那一轮看到频道已经有了，不再放人，原来的成员都进不去，要等全量对账。现在从频道建好到每个人都看过一遍之前，每一轮都是全量的。
+    - 申请结束以后，申请人写的回答没有删成，要等全量对账。现在接着试。
+    - 解散社群时，一个频道的权限没有收回去，也当作结束了，以后再也不看。现在每个频道的权限都收回、每份回答都删掉，才算解散完。
+
+    又照着代码找到一处：另一台服务器发来一个接在旧事件后面的事件，合并以后改掉了什么，要从数据库里读；正好读不出来的，也要等全量对账。现在马上把整个社群看一遍。
+
+    回归测试：`tests/community/test_reconciler.py` 的 `test_rights_that_could_not_be_written_are_tried_again`、`test_what_could_not_be_written_back_is_tried_again`、`test_a_new_channel_takes_in_everyone_although_a_pass_failed` 和 `test_a_dissolution_goes_on_until_nobody_can_write`，`test_knocks.py` 的 `test_what_cannot_be_erased_now_is_erased_later` 和 `test_a_dissolved_community_is_over_when_all_answers_are_erased`，`test_merges.py::test_what_the_database_did_not_tell_is_looked_at_soon`，在原来的代码上都失败。做随机操作的程序每晚也有磁盘满的时候。
+
 ## 结论
 
 通过，不需要改用备选方案。

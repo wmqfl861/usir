@@ -563,9 +563,7 @@ def test_a_transfer_that_a_restart_cut_off_leaves_the_owner_no_admin_either() ->
     assert all(server.api.room(r).content(plan.PL)["users"] == {kim: 90, judy: 50} for r in rooms)
 
 
-def test_what_a_pass_could_not_write_back_the_next_one_does(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_what_could_not_be_written_back_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
     server = start_server()
     space_id, _, ivan, judy = with_admins(server)
     frank = "@frank:hs2.usir.test"
@@ -589,10 +587,49 @@ def test_what_a_pass_could_not_write_back_the_next_one_does(
     assert space.content(ev.MUTE, mute) == {"v": 1, "until_ts": until}
     assert space.content(ev.ROLES)["admins"] == [ivan, judy, frank]
     monkeypatch.undo()
-    member_join(server, space_id, "grace")  # anything that starts a pass
-    server.settle()
+    server.settle(horizon_ms=60 * MINUTE)  # nothing else happens in the community meanwhile
     assert space.content(ev.MUTE, mute) == {}
     assert space.content(ev.ROLES)["admins"] == [judy, frank]
+
+
+class NoSpace:
+    """Synapse cannot store these events of the service account, as when its disk is full."""
+
+    def __init__(self, server: Server, *which: tuple[str | None, str]) -> None:
+        """``which``: a room, None being every room, and the type of an event."""
+        self.which = set(which)
+        self._rooms = server.community.rooms
+        self._send_state, self._rooms.send_state = self._rooms.send_state, self
+
+    async def __call__(self, sender: str, room_id: str, event_type: str, *rest: Any) -> str:
+        if self.which & {(None, event_type), (room_id, event_type)}:
+            raise ActionFailed("send_state", None, "DiskFull", None)
+        return await self._send_state(sender, room_id, event_type, *rest)
+
+
+@pytest.mark.parametrize("types", [{plan.PL}, {ev.STATUS}, {plan.PL, ev.STATUS}])
+@pytest.mark.parametrize("appointed", [True, False])
+def test_rights_that_could_not_be_written_are_tried_again(types: set[str], appointed: bool) -> None:
+    """Somebody gets what they were given, or loses it, as soon as the server can write again,
+    though nothing else happens in the community; and the app hears of it."""
+    server = start_server()
+    space_id = server.create_community("owner")
+    alice = member_join(server, space_id, "alice")
+    rooms = [server.api.room(r) for r in (space_id, *channels(server, space_id).values())]
+    if not appointed:
+        write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [alice]})
+        server.settle()
+    before = rooms[0].content(ev.STATUS)
+    no_space = NoSpace(server, *((None, event_type) for event_type in types))
+    write(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [alice] if appointed else []})
+    server.api.advance(server.community.reconciler.debounce_ms)
+    assert (rooms[0].content(ev.STATUS) == before) == (ev.STATUS in types)
+    assert ({room.level(alice) for room in rooms} == {0 if appointed else 50}) == (plan.PL in types)
+    no_space.which.clear()
+    server.settle(horizon_ms=RETRY_MIN_MS)
+    assert {room.level(alice) for room in rooms} == {50 if appointed else 0}
+    change = rooms[0].state[ev.ROLES, ""].event_id
+    assert rooms[0].content(ev.STATUS)["processed_event_id"] == change
 
 
 def test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_waiting() -> None:
@@ -698,6 +735,35 @@ def test_a_new_channel_takes_in_everyone_at_once() -> None:
     # Founders of the new channel are not waiting for it.
     status = server.api.room(space_id).content(ev.STATUS)
     assert all("books" not in entry["channels"] for entry in status.get("pending_invites", []))
+
+
+@pytest.mark.parametrize("fails", ["settings", "members"])
+def test_a_new_channel_takes_in_everyone_although_a_pass_failed(
+    monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """The channel was there by then. So it is not new for the next pass."""
+    server = start_server()
+    space_id = server.create_community("owner")
+    alice = member_join(server, space_id, "alice")
+    server.settle()
+    reconciler, tries = server.community.reconciler, itertools.count()
+    name = {"settings": "_apply_settings", "members": "_sync_members"}[fails]
+    goes_well = getattr(reconciler, name)
+
+    async def at_first(*args: Any, **kwargs: Any) -> None:
+        if next(tries) == 0:
+            raise RuntimeError("the database went away")
+        await goes_well(*args, **kwargs)
+
+    monkeypatch.setattr(reconciler, name, at_first)
+    added = {"key": "books", "name": "书单", "kind": "chat", "order": 3}
+    listed = server.api.room(space_id).content(ev.CHANNELS)["channels"]
+    write(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": [*listed, added]})
+    server.api.advance(reconciler.debounce_ms)
+    books = server.api.room(channels_from_db(server, space_id)["books"])
+    assert books.members() == {SERVICE}
+    server.settle(horizon_ms=RETRY_MIN_MS)
+    assert books.members() == {SERVICE, OWNER, alice}
 
 
 def rename(server: Server, room_id: str, user: str, name: str) -> None:
@@ -1248,6 +1314,26 @@ def test_a_server_may_keep_the_space_of_a_dissolved_community_no_longer_than_its
     server.settle()
     assert delete_ended(server, 9 * MINUTE) == []
     assert set(delete_ended(server, MINUTE)) == {space_id, *rooms.values()}
+
+
+def test_a_dissolution_goes_on_until_nobody_can_write() -> None:
+    server = start_server()
+    space_id = server.create_community("owner")
+    rooms = channels(server, space_id)
+    alice = member_join(server, space_id, "alice")
+    server.settle()
+    no_space = NoSpace(server, (rooms["general"], plan.PL))
+    dissolve(server, space_id)
+    server.api.advance(server.community.reconciler.debounce_ms)
+    assert [key for key in rooms if can_write(server, alice, rooms[key])] == ["general"]
+    assert server.api.room(space_id).members() == {SERVICE}
+    row = resolve(server.community.store.space(space_id))
+    assert row is not None and row.state == "dissolving"
+    no_space.which.clear()
+    server.settle(horizon_ms=RETRY_MIN_MS)
+    assert not can_write(server, alice, rooms["general"])
+    row = resolve(server.community.store.space(space_id))
+    assert row is not None and row.state == "dissolved"
 
 
 def test_a_dissolution_goes_on_until_everyone_is_out_of_the_space() -> None:

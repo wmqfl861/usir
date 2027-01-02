@@ -3,9 +3,10 @@
 
 They come and go, invite, remove, ban and mute each other, write, change settings, channels and
 roles, hand communities on and dissolve them; one after another, or several of them in the same
-moment. The server is stopped or killed now and then, also before it could answer. Whenever the
-reconciler has nothing left to do, everything has to be as people decided (``wp2_world``): the
-space, every channel, the public preview, and what each phone made of its syncs.
+moment. The server is stopped or killed now and then, also before it could answer, and for some
+moments it cannot write because its disk is full. Whenever the reconciler has nothing left to
+do, everything has to be as people decided (``wp2_world``): the space, every channel, the public
+preview, and what each phone made of its syncs.
 
     python tests/community/wp2_people.py --seed 7 --steps 300 --runs 20
 
@@ -32,6 +33,7 @@ import traceback
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -55,10 +57,22 @@ PATIENCE_S = 60
 #: How often in a row everything may be wrong although the reconciler rests: it can be about to
 #: start again.
 LOOKS = 12
+#: How often the disk of the server is full for a moment after somebody did something, or while
+#: they do; for how long; and when at the latest it has made up for what it could not write.
+FULL = 0.05
+FULL_S = (0.05, 0.3, 1, 3)
+AGAIN_S = 20
 
 
 class People:
-    def __init__(self, server: Server, seed: int, seats: int, say: Callable[[str], None]) -> None:
+    def __init__(
+        self,
+        server: Server,
+        seed: int,
+        seats: int,
+        say: Callable[[str], None],
+        full: float = FULL,
+    ) -> None:
         self.server, self.seats, self.say = server, seats, say
         self.rng = random.Random(seed)  # noqa: S311 - dice, not secrets
         self.phones: dict[str, Phone] = {}
@@ -72,6 +86,8 @@ class People:
         self.counts: Counter[str] = Counter()
         #: How often anything was asked.
         self.steps = 0
+        #: How often the disk is full, and from when until when it was.
+        self.full, self.was_full = full, [(0.0, 0.0)]
         #: Who asked last, what, and the answer.
         self.asker, self.asked, self.answer = "", "", {}
         #: Whether the server may be gone before it answers, and whether it was.
@@ -93,6 +109,8 @@ class People:
         except (OSError, http.client.HTTPException):
             if not self.cut:
                 raise
+            status, self.unanswered = 200, True
+        if status >= 500 and self.cut:  # its disk is full
             status, self.unanswered = 200, True
         self.asker, self.asked = who.user_id, f"{who.user_id.split(':')[0]} {what}"
         result = "no answer" if self.unanswered else str(status)
@@ -579,16 +597,16 @@ class People:
             time.sleep(self.rng.random() * 2 * pause)
         self.near = self.users
 
-    def together(self, c: Community, *, cut: bool) -> None:
-        """Several people do something in the same moment, most of it to the same few. With
-        ``cut``, the server is killed meanwhile."""
-        self.say(f"-- together{', and the server is killed' if cut else ''}")
+    def together(self, c: Community, *, cut: str = "") -> None:
+        """Several people do something in the same moment, most of it to the same few. ``cut``:
+        meanwhile the server is ``killed``, or its disk is ``full``."""
+        self.say(f"-- together{cut and f', and the server is {cut}'}")
         near = self.a_few()
         hands: list[tuple[People, Community]] = []
         for _ in range(self.rng.choice([2, 3, 4, 6])):
             somebody = copy.copy(self)
             somebody.rng = random.Random(self.rng.getrandbits(32))  # noqa: S311
-            somebody.near, somebody.cut, somebody.steps = near, cut, self.steps
+            somebody.near, somebody.cut, somebody.steps = near, bool(cut), self.steps
             hands.append((somebody, c.hand()))
         wrong: list[Exception] = []
 
@@ -607,11 +625,14 @@ class People:
             thread.start()
         if cut:
             time.sleep(self.rng.random() * 0.12)
+        if cut == "killed":
             self.server.stop(signal.SIGKILL)
             self.say("-- the server is killed")
+        elif cut:
+            self.fill_the_disk()
         for thread in threads:
             thread.join()
-        if cut:
+        if cut == "killed":
             self.server.start()
         self.steps += sum(somebody.steps - self.steps for somebody, _ in hands)
         c.join_hands([mine for _, mine in hands])
@@ -623,18 +644,20 @@ class People:
 
     def settle(self, c: Community) -> None:
         """Wait for the reconciler; then all has to be as decided."""
-        started, looks = time.monotonic(), 0
+        started, looks = time.time(), 0
         time.sleep(0.15)
         while True:
+            now, full = time.time(), self.was_full[-1][1]
+            again = now < full + AGAIN_S
             found = ["the server is not done"]
-            if settled(self.server, c):
+            if settled(self.server, c, since=0 if again else full):
                 found = differences(self.server, c)
                 looks += 1
             else:
                 looks = 0
             if not found:
                 break
-            if looks > LOOKS or time.monotonic() - started > PATIENCE_S:
+            if (looks > LOOKS and not again) or now > started + PATIENCE_S:
                 raise Wrong("\n  ".join([f"in {c.space_id}:", *found]))
             time.sleep(0.25)
         self._look_at_rejected(c)
@@ -663,6 +686,30 @@ class People:
                     break
             else:
                 raise Wrong("\n  ".join([f"on the phone of {user_id}:", *found]))
+
+    def fill_the_disk(self) -> None:
+        """For a moment the server cannot write what follows from what they did."""
+        for_s = self.rng.choice(FULL_S)
+        self.say(f"-- the disk is full for {for_s} s")
+        began = time.time()
+        with self.server.without_room():
+            time.sleep(for_s)
+        self.was_full.append((began, time.time()))
+        self.counts["full disk -"] += 1
+
+    def perhaps_fill_the_disk(self) -> None:
+        if self.rng.random() < self.full:
+            time.sleep(self.rng.random() * 0.6)  # the reconciler begins soon after they are done
+            self.fill_the_disk()
+
+    def errors(self) -> list[str]:
+        """What the modules logged as an error, but not because the disk was full."""
+        found = []
+        for line in module_errors(self.server.api):
+            logged = datetime.strptime(line[:23], "%Y-%m-%d %H:%M:%S,%f").timestamp()
+            if not any(begin <= logged <= end + 1 for begin, end in self.was_full):
+                found.append(line)
+        return found
 
     def restart(self) -> None:
         how = self.rng.choice([signal.SIGTERM, signal.SIGKILL, signal.SIGKILL])
@@ -702,10 +749,14 @@ class People:
             if self.rng.random() < 0.5:
                 if not c.rests:
                     self.settle(c)
-                self.together(c, cut=self.rng.random() < 0.1)
+                cuts = {"killed": 0.1, "full": self.full, "": 1}
+                [cut] = self.rng.choices(list(cuts), list(cuts.values()))
+                self.together(c, cut=cut)
+                self.perhaps_fill_the_disk()
                 self.settle(c)
             else:
                 self.one_after_another(c)
+                self.perhaps_fill_the_disk()
             if self.rng.random() < 0.04:
                 self.deletes_their_account()
             if self.rng.random() < 0.05:
@@ -722,7 +773,7 @@ class People:
         self.say("-- all is as people decided")
 
 
-def live(directory: Path, seed: int, steps: int) -> str:
+def live(directory: Path, seed: int, steps: int, full: float = FULL) -> str:
     """How often what was answered with what. The story is in ``story.txt``."""
     seats = random.Random(seed).choice([4, 5, 5_000])  # noqa: S311
     tunables = {
@@ -741,10 +792,10 @@ def live(directory: Path, seed: int, steps: int) -> str:
                 clock = time.strftime("%H:%M:%S", time.localtime(now))
                 story.write(f"{clock}.{int(now * 1000) % 1000:03} {line}\n")
 
-            people = People(server, seed, seats, say)
+            people = People(server, seed, seats, say, full)
             try:
                 people.live(steps)
-                if errors := module_errors(server.api):
+                if errors := people.errors():
                     raise Wrong("\n  ".join(["in the log:", *errors[:5]]))
             except Exception as e:
                 say(f"-- WRONG: {e}")
@@ -754,10 +805,10 @@ def live(directory: Path, seed: int, steps: int) -> str:
     return ", ".join(f"{what}: {times}" for what, times in sorted(people.counts.items()))
 
 
-def one_run(seed: int, steps: int) -> int:
+def one_run(seed: int, steps: int, full: float) -> int:
     directory = Path(tempfile.mkdtemp(prefix=f"people-{seed}-"))
     try:
-        print(f"--seed {seed}: all is as people decided. {live(directory, seed, steps)}")
+        print(f"--seed {seed}: all is as people decided. {live(directory, seed, steps, full)}")
     except Exception as e:
         if not isinstance(e, Wrong):
             traceback.print_exc(file=sys.stdout)
@@ -773,14 +824,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="People do things at random on a real server.")
     parser.add_argument("--seed", type=int, default=int(time.time()), help="which people")
     parser.add_argument("--steps", type=int, default=300, help="how many things they do")
+    parser.add_argument("--full", type=float, default=FULL, help="how often the disk is full")
     parser.add_argument("--runs", type=int, default=1, help="how many runs, with the next seeds")
     parser.add_argument("--at-once", type=int, default=4, help="how many of them at once")
     args = parser.parse_args()
     if args.runs == 1:
-        return one_run(args.seed, args.steps)
+        return one_run(args.seed, args.steps, args.full)
 
     def another(seed: int) -> int:
-        command = [sys.executable, __file__, "--seed", str(seed), "--steps", str(args.steps)]
+        command = [sys.executable, __file__, "--seed", str(seed)]
+        command += ["--steps", str(args.steps), "--full", str(args.full)]
         run = subprocess.run(command, capture_output=True, text=True)  # noqa: S603
         print(run.stdout + run.stderr, end="", flush=True)
         return run.returncode
