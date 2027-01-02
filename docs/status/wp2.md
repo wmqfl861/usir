@@ -7,6 +7,13 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第四十四批（第四阶段）：两个人同一刻进社群，各自是自己那台服务器上的头一个，也马上互相知道了（验证报告 04 的发现 33）。
+
+- 问题：其中一台服务器不知道另一个人进来了，要等空间里再有变化，可能是几天以后。加密的社群里，App 只把密钥交给空间里的人，那个人也就读不出这边写的话。在三台真的服务器上试出来的，九次里九次都这样。
+- 现在有人从一台新的服务器进了空间或者频道，社群的服务器过 2 秒把房间里最新的一条再发给它一次，30 秒以后再发一次，它收到了就会来要前面的（`usir_synapse/community/introductions.py`）。App 不用改。
+- 服务器加第 25 版。第四十三批的两处也写进这一版的说明。
+- 测试：`tests/community/test_introductions.py` 六条；真的 Synapse 上一条，三台服务器，`test_synapse_two_servers.py::test_two_servers_that_come_in_at_the_same_moment_know_of_each_other`。
+
 第四十三批（第四阶段）：申请加入的同一刻被拉黑，申请人也听得到结果。
 
 - 问题：服务器收下了申请、答了成功，和拉黑合并以后它却从来不算数。审核的人看不到，也没有哪个事件会结束它，申请人那边一直显示在等。社群同一刻不再接受申请，或者同一刻解散了，也是这样。随机操作的程序找到的。
