@@ -19,6 +19,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/me/clear_files_page.dart';
 import 'package:usir_app/features/me/storage_page.dart';
+import 'package:usir_app/shell/connection_watch.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../support/fake_system.dart';
@@ -85,6 +86,13 @@ void main() {
   setUpGoldens();
 
   pageGolden('storage', core: demoCore, page: () => const StoragePage());
+
+  pageGolden(
+    'storage_full',
+    core: () => demoCore()..connectionNow.value = Connection.storageFull,
+    page: () => const StoragePage(),
+    act: (tester) => tester.pump(ConnectionWatch.patience),
+  );
 
   pageGolden(
     'storage_none',

@@ -16,6 +16,7 @@ import 'package:usir_app/features/account/repair_page.dart';
 import 'package:usir_app/features/keys/replace_key_page.dart';
 import 'package:usir_app/features/me/notifications_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
+import 'package:usir_app/features/me/storage_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/alert_page.dart';
@@ -50,6 +51,7 @@ void main() {
     ('banner_no_network', Connection.noNetwork),
     ('banner_server_silent', Connection.serverUnreachable),
     ('banner_connecting', Connection.connecting),
+    ('banner_storage_full', Connection.storageFull),
   ]) {
     pageGolden(
       name,
@@ -183,6 +185,23 @@ void main() {
     await goBack(tester);
 
     await become(tester, core, Connection.connected);
+    expect(_connection, findsNothing);
+  });
+
+  testWidgets('leads to where the user can make room on a full phone', (
+    tester,
+  ) async {
+    final core = await start(tester);
+    await become(tester, core, Connection.storageFull);
+    await tester.pump(ConnectionWatch.patience);
+    expect(find.text('手机的存储空间不够了，收不到新消息'), findsOneWidget);
+    await tapOn(tester, _connection);
+    expect(find.byType(StoragePage), findsOneWidget);
+    expect(key('storage.full'), findsOneWidget);
+
+    await become(tester, core, Connection.connected);
+    expect(key('storage.full'), findsNothing);
+    await goBack(tester);
     expect(_connection, findsNothing);
   });
 

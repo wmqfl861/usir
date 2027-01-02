@@ -885,6 +885,10 @@
   "@accountWrongDate": {
     "description": "Banner on every tab: the server's certificate is not good at the time that the phone has, most likely because the phone's date is wrong. The app keeps trying"
   },
+  "accountStorageFull": "手机的存储空间不够了，收不到新消息",
+  "@accountStorageFull": {
+    "description": "Banner on every tab: this phone has too little space left, so no new messages come in. Opens the page “Storage”"
+  },
   "accountConnecting": "正在连接服务器",
   "@accountConnecting": {
     "description": "Banner on every tab: connecting takes longer than usual"

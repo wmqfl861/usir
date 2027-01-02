@@ -704,6 +704,10 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'Cannot reach your server. Is the date of this phone right?';
 
   @override
+  String get accountStorageFull =>
+      'This phone is out of storage and gets no new messages';
+
+  @override
   String get accountConnecting => 'Connecting to your server';
 
   @override

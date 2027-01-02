@@ -18,6 +18,7 @@ import '../../shell/updates_scope.dart';
 import '../keys/l10n/keys_localizations.dart';
 import '../keys/replace_key_page.dart';
 import '../me/notifications_page.dart';
+import '../me/storage_page.dart';
 import '../moving/bring_over_page.dart';
 import '../security/alert_page.dart';
 import '../security/security_alerts.dart';
@@ -122,6 +123,11 @@ class AccountBanner extends StatelessWidget {
       Connection.wrongDate => StatusBanner(
         key: const Key('banner.connection'),
         text: texts.accountWrongDate,
+      ),
+      Connection.storageFull => StatusBanner(
+        key: const Key('banner.connection'),
+        text: texts.accountStorageFull,
+        onTap: () => openPage<void>(context, const StoragePage()),
       ),
       Connection.connecting => StatusBanner(
         key: const Key('banner.connection'),

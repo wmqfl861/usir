@@ -228,7 +228,8 @@ class PhonePush {
     Connection.connecting ||
     Connection.noNetwork ||
     Connection.serverUnreachable ||
-    Connection.wrongDate => false,
+    Connection.wrongDate ||
+    Connection.storageFull => false,
   };
 
   /// One after the other: the user can take a while to answer. A bug in one

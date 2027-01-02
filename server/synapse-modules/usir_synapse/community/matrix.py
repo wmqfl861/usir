@@ -187,6 +187,9 @@ class Rooms(Protocol):
         """Have Synapse check in the background whether another server missed events of
         this one, and send it those (``Reconciler._wake`` says what for)."""
 
+    async def send_again(self, server_name: str, event_id: str) -> None:
+        """Have Synapse send an event to one server in the room, which may have it already."""
+
     # What ``merges`` needs. A place is one in the order in which this server stores events.
 
     def last_stored(self) -> int:
@@ -240,6 +243,16 @@ def _failed(what: str, e: Exception) -> ActionFailed:
         retry = getattr(e, "retry_after_ms", None)
         return ActionFailed(what, e.code, e.errcode, int(retry) if retry is not None else None)
     return ActionFailed(what, None, type(e).__name__, None)
+
+
+async def join_ends(rooms: Rooms, sender: str, room_id: str, ends: list[str]) -> str:
+    """The event that follows all of these: one that is added for that (``JOINT``), or the only
+    one there is."""
+    while len(ends) > 1:
+        first, ends = ends[:MAX_FOLLOWED], ends[MAX_FOLLOWED:]
+        joint = await rooms.follow(sender, room_id, JOINT, None, {}, first)
+        ends = [joint.event_id, *ends]
+    return ends[0]
 
 
 class ModuleRooms:
@@ -430,6 +443,11 @@ class ModuleRooms:
     def wake(self, server_name: str) -> None:
         if self._hs is not None:
             self._hs.get_federation_sender().wake_destination(server_name)
+
+    async def send_again(self, server_name: str, event_id: str) -> None:
+        if self._hs is not None:
+            event = await self._hs.get_datastores().main.get_event(event_id)
+            await self._hs.get_federation_sender()._send_pdu(event, [server_name])
 
     # ``merges``: the module API tells what a room's state is, not how it came to be. Synapse
     # keeps that for the sync of the apps. Pinned to Synapse 1.167 like the rest;

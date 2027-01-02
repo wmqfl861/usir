@@ -828,6 +828,22 @@ fn the_settings_of_a_side_reach_the_other_over_the_channel() {
     assert!(is_connected(&world, &alice));
 }
 
+/// The offers that could not go say nothing about Bob, so the next one comes
+/// as soon as ever.
+#[test]
+fn a_server_that_was_away_does_not_make_offers_rarer() {
+    let (mut world, alice, bob, chat) = apps_open();
+    alice.network.set_online(false);
+    let _shown = world.show(&alice, &chat);
+    world.pass(MINUTE * 10);
+    clear(&[&alice]);
+    alice.network.set_online(true);
+    world.pass(SECOND * 30);
+    assert_eq!(signals(&alice), ["offer"]);
+    world.sync_all(&[&alice, &bob]);
+    assert!(is_connected(&world, &alice));
+}
+
 // --- Messages that only the peer can help on ---------------------------------
 
 #[test]

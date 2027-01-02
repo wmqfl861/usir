@@ -85,11 +85,11 @@ class Callbacks:
         classify: Callable[[str], Awaitable[RoomClass | None]],
         recheck_devices: Callable[[Iterable[str]], Awaitable[None]],
         check_other_servers: Callable[[], bool] = lambda: True,
-        joined: Callable[[str, str], None] = lambda room_id, user_id: None,
+        joined: Callable[[str, str, str], None] = lambda room_id, user_id, event_id: None,
     ) -> None:
         """``creating``: the accounts with a community being created, and the number of the
         request. ``classify``: what a room of a community on another server is (``remote``).
-        ``joined(room_id, user_id)``: a join of a room of a local community is here."""
+        ``joined(room_id, user_id, event_id)``: a join of a room of a local community is here."""
         self._reconciler = reconciler
         self._applications = applications
         self._knocks = knocks
@@ -251,7 +251,7 @@ class Callbacks:
         made_here = False
         if event.type == plan.MEMBER and event.content.get("membership") == "join":
             user_id = event.get_state_key() or ""
-            self._joined(event.room_id, user_id)
+            self._joined(event.room_id, user_id, event.event_id)
             made_here = self._reconciler.made_join(event.room_id, user_id)
         if event.type == plan.MEMBER and event.room_id == space_id:
             self._applications.member_event(event)
