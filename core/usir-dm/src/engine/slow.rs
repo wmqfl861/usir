@@ -199,10 +199,10 @@ impl Beside {
     }
 
     /// Whether the server is to get files that take long, as far as anybody
-    /// can tell. It has to be twice as fast: the peer has to get them from
+    /// can tell. A little faster is not enough: the peer has to get them from
     /// there, too.
     fn helps_to_give(&self) -> bool {
-        self.to_server.is_as_fast_as(2, 1)
+        self.to_server.is_as_fast_as(3, 2)
     }
 
     /// Whether it is to bring them. On a narrow line the two ways together are
@@ -388,7 +388,7 @@ mod tests {
         };
         assert_eq!(helps(12_499), (false, false));
         assert_eq!(helps(12_500), (false, true));
-        assert_eq!(helps(19_999), (false, true));
-        assert_eq!(helps(20_000), (true, true));
+        assert_eq!(helps(14_999), (false, true));
+        assert_eq!(helps(15_000), (true, true));
     }
 }
