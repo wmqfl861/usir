@@ -22,7 +22,7 @@
         </receiver>
         <activity
             android:name=".DistributorStandIn$Page"
-            android:exported="false"
+            android:exported="true"
             android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
