@@ -81,7 +81,7 @@ impl App {
     }
 
     /// Until it only waits for news.
-    async fn settles(&self, world: &World) {
+    pub(super) async fn settles(&self, world: &World) {
         self.shows(Connection::Connected).await;
         self.has_begun_to_chat().await;
         for _ in 0..5 {

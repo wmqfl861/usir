@@ -434,6 +434,11 @@ fn olm_message(event: &ProcessedToDeviceEvent) -> Option<(Value, &EncryptionInfo
     passed_on.then(|| (json, encryption_info, DeviceKey::new(key)))
 }
 
+/// Whether the app gets `event`.
+pub(crate) fn is_passed_on(event: &ProcessedToDeviceEvent) -> bool {
+    to_device_event(event, &Senders::default()).is_some()
+}
+
 fn to_device_event(event: &ProcessedToDeviceEvent, senders: &Senders) -> Option<ToDeviceEvent> {
     if let Some((json, info, key)) = olm_message(event) {
         let sender_master_key = senders.devices.get(&(info.sender.clone(), key.clone())).cloned();

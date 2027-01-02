@@ -18,7 +18,7 @@ mod rules;
 mod storing;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -107,6 +107,8 @@ struct State {
     lost: Option<&'static str>,
     /// Requests about this are refused.
     refused: Option<&'static str>,
+    /// Whoever asks for this waits for as long as it likes.
+    stuck: Option<&'static str>,
     /// Syncs do not tell that the keys of the account have changed.
     quiet: bool,
 }
@@ -340,6 +342,7 @@ impl Server {
             let same = |asked: &&Asked| asked.by == request.phone && asked.what == what;
             let before = state.asked.iter().filter(same).count();
             let is_refused = state.refused == Some(&*what);
+            let is_stuck = state.stuck == Some(&*what);
             let breaks = match state.lost == Some(&*what) {
                 true => Some((before, false)),
                 false => state.breaks.filter(|(at, _)| *at == before),
@@ -350,6 +353,12 @@ impl Server {
                 broken: breaks.is_some(),
             });
             match breaks {
+                _ if is_stuck => {
+                    drop(state);
+                    // It has gone away.
+                    let _ = stream.read(&mut [0]);
+                    return;
+                }
                 Some((_, heard)) => {
                     if heard {
                         state.answer(&request);

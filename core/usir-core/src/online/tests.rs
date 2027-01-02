@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 mod backups;
+mod breaking_off;
 mod channels;
 mod communities;
 mod contacts;

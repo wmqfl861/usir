@@ -37,6 +37,19 @@ pub(super) struct Mishaps {
     named: Option<EventId>,
     /// See [`FakeMatrix::stand_still`].
     stands_still: bool,
+    /// See [`FakeMatrix::stop_syncs`].
+    syncs_stop: Option<SyncStop>,
+}
+
+/// Where a sync can get no further.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncStop {
+    /// A part of the answer is there, and no more comes: the connection has
+    /// gone without a word.
+    InTheAnswer,
+    /// The client has taken in all of it, and asks for what it needs after
+    /// that.
+    AfterTheAnswer,
 }
 
 impl FakeMatrix {
@@ -71,6 +84,17 @@ impl FakeMatrix {
     /// has asked for before is done, and it still hears the news.
     pub fn stand_still(&self, still: bool) {
         self.lock().mishaps.stands_still = still;
+    }
+
+    /// Test control: from now on no sync that has something to bring, or has
+    /// waited for long enough, gets any further than here until this is over.
+    pub fn stop_syncs(&self, stop: Option<SyncStop>) {
+        self.lock().mishaps.syncs_stop = stop;
+    }
+
+    /// A sync gets to `here`.
+    pub(super) async fn sync_goes_on(&self, here: SyncStop) {
+        self.is_over(|mishaps| mishaps.syncs_stop == Some(here)).await;
     }
 
     async fn lets_answers_go(&self) {

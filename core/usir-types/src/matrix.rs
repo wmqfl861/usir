@@ -1332,9 +1332,9 @@ pub trait MatrixGateway: Send + Sync {
     ///
     /// Whoever starts a sync waits for its end: when its future is dropped
     /// while it is at the server's answer, what that has is missing until the
-    /// app starts again. To have one end early there is
-    /// [`Self::interrupt_sync`]. After a failure the next sync goes on where
-    /// this one was.
+    /// app starts again. To have one end early there are
+    /// [`Self::interrupt_sync`] and [`Self::break_off_sync`]. After a failure
+    /// the next sync goes on where this one was.
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>>;
 
     /// Has a [`Self::sync_once`] end that still waits for the server: it
@@ -1342,6 +1342,15 @@ pub trait MatrixGateway: Send + Sync {
     /// next one asks for the same again. One whose answer has begun to come
     /// goes on to its end. Does nothing when there is none.
     fn interrupt_sync(&self) {}
+
+    /// The same, but it also ends one of whose answer only a part is there:
+    /// for when the rest may never come, or nobody waits for it any more. What
+    /// has come of it comes again with the next one. Only once all of it is
+    /// there the sync goes on to its end, which can still take a while: it may
+    /// have to ask the server for something else.
+    fn break_off_sync(&self) {
+        self.interrupt_sync();
+    }
 
     /// The items of every later sync.
     fn subscribe(&self) -> BoxStream<'static, SyncItem>;

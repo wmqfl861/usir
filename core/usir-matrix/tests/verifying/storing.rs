@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What becomes of messages that a phone cannot store, as when it has no space
-//! left. They wait on the server until a sync goes on from a later token, and
-//! each of them opens only once.
+//! left, and of those in an answer that it does not wait for. They wait on the
+//! server until a sync goes on from a later token, and each of them opens only
+//! once.
 
+use std::future::poll_fn;
+use std::pin::pin;
+use std::task::Poll;
+
+use futures::future::{Either, select};
 use rusqlite::Connection;
-use usir_types::MasterKey;
 use usir_types::matrix::{DeviceTarget, SyncItem};
+use usir_types::{ErrorKind, MasterKey};
 
 use super::*;
 
@@ -168,5 +174,88 @@ fn what_can_never_be_read_does_not_hold_up_the_rest() {
             }
             assert_eq!(pings(&new).await.expect("sync"), [text]);
         }
+    });
+}
+
+/// When it has taken in an answer, the SDK asks for the keys of whose have
+/// changed, and only then the sync ends. An app that ends meanwhile gets what
+/// has come after the next start, and one that goes on with the next sync.
+#[test]
+fn what_has_come_is_there_although_the_sync_did_not_end() {
+    usir_testkit::block_on(async {
+        let server = Server::start();
+        let (old, mut new) = phones(&server).await;
+        let identity = verify(&old, &new).await;
+        pings(&new).await.expect("sync");
+        for (text, starts_again) in [("one", false), ("two", true), ("three", false)] {
+            ping(&old, &new, &identity, text).await;
+            {
+                let mut state = server.state();
+                state.keys_changed = state.moved();
+                state.stuck = Some("keys/query");
+            }
+            let before = server.asked("keys/query");
+            let asks = async {
+                while server.asked("keys/query") == before {
+                    tokio::task::yield_now().await;
+                }
+            };
+            match select(pin!(pings(&new)), pin!(asks)).await {
+                Either::Left((brought, _)) => panic!("the sync has come to its end: {brought:?}"),
+                Either::Right(_) => server.state().stuck = None,
+            }
+            if starts_again {
+                new = new.restarted(&server).await;
+            }
+            assert_eq!(pings(&new).await.expect("sync"), [text]);
+            new.client.taken(new.client.position()).await.expect("note it");
+            assert!(pings(&new).await.expect("sync").is_empty());
+        }
+    });
+}
+
+/// Whoever breaks off a sync does not know how far it is. Each message comes
+/// once all the same: with that sync, which then goes on to its end, or with
+/// the next one.
+#[test]
+fn a_sync_can_be_broken_off_at_any_moment() {
+    usir_testkit::block_on(async {
+        let server = Server::start();
+        let (old, new) = phones(&server).await;
+        let identity = verify(&old, &new).await;
+        pings(&new).await.expect("sync");
+        let (mut ended, mut went_on) = (0, 0);
+        for steps in 0.. {
+            let text = steps.to_string();
+            ping(&old, &new, &identity, &text).await;
+            let mut sync = pin!(pings(&new));
+            let mut left = steps;
+            let is_over = poll_fn(|cx| match left {
+                0 => Poll::Ready(false),
+                _ => {
+                    left -= 1;
+                    sync.as_mut().poll(cx).map(|brought| {
+                        assert_eq!(brought.expect("sync"), [&*text]);
+                        true
+                    })
+                }
+            });
+            if is_over.await {
+                break;
+            }
+            new.client.break_off_sync();
+            match sync.await {
+                Ok(brought) => {
+                    assert_eq!(brought, [&*text], "after {steps} steps");
+                    went_on += 1;
+                }
+                Err(e) => {
+                    assert_eq!(e.kind, ErrorKind::Cancelled, "{e:?}");
+                    assert_eq!(pings(&new).await.expect("sync"), [&*text], "after {steps} steps");
+                    ended += 1;
+                }
+            }
+        }
+        assert!(ended > 1 && went_on > 1, "{ended} {went_on}");
     });
 }

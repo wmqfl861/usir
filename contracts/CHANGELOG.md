@@ -53,6 +53,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2027-01-02 | C2 `MatrixGateway` 新方法 `break_off_sync` | `core/usir-types/src/matrix.rs`。和 `interrupt_sync` 一样叫一次同步早点结束，只是回答来了一半的也结束；全都到了的照旧做完。有默认实现（就是 `interrupt_sync`）。做法见 [ADR 0028](../docs/adr/0028-sync-loop.md) 第 5 条 | 只有 `usir-core` 的同步循环调它，别的包不用改 | #1768 |
 | 2027-01-02 | C4 新的设备间消息 `org.usir.community.key_request`；C2 `MatrixGateway::room_keys` 只有说明 | `contracts/events/community/org.usir.community.key_request.schema.json`。换手机那几天别人在加密频道里写的，密钥没有给到新手机，以前永远读不出来。现在手机过两分钟自己问写的那台手机要，对方只给写的时候本来就该收到的账号，还要是同一套加密身份（[ADR 0041](../docs/adr/0041-room-keys-that-a-phone-asks-for.md)）。问和答都在 `usir-matrix` 里，别的包收不到这种消息 | WP4、WP6：不用改，收件人的规则没有变；WP8：不用改，灰掉的消息会自己打开 | #1745 |
 | 2027-01-02 | C2 App 关着时，私聊的对方换了设备，打开以后也会说 | `core/usir-types/src/matrix.rs` 的 `SyncItem::PeerDevices`，只有说明。规则（`KeyRule::Direct`）还没有提到那个人时同步带来的变化，以前就没有了；现在先记着，规则提到以后的下一次同步再说。App 结束以前没有人提到的，照旧没有了 | WP4、WP5：不用改，`PeerDevices` 来得比以前全 | #1708 |
 | 2027-01-02 | C2 `CryptoGateway::export_room_keys`：一部分一部分地读，中途会失败 | `core/usir-types/src/crypto.rs`。答的流每一项从 `Json` 改成 `Result<Json>`。手机边读边给，不再一次把全部房间密钥装进内存，所以读到一半可能失败；失败以后接着读，从停下的地方继续，就此放弃的没有拿到全部。开始读以后才到的，可能不在里面（以前一定不在） | WP4：`backup/export.rs` 和搬到新手机的那一半已经跟着改好；WP5：只有两个测试文件 | #1703 |

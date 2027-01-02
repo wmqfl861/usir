@@ -13,8 +13,12 @@
 //! The server does not do that with to-device messages. It deletes them when
 //! a sync goes on from a later token, and an Olm message opens only once. Those
 //! that are not taken are noted as well, before anybody gets them, and the
-//! first sync hands them out again. An app that ends between the SDK's
-//! writing and this one loses them.
+//! first sync hands them out again.
+//!
+//! The SDK ends a sync only when it has also asked the server for what it needs
+//! after it, which without a network takes up to a minute. So what it has opened
+//! is noted before that, as it gives it to its event handlers. An app that ends
+//! in the moment between its writing and this one loses those messages.
 //!
 //! The note is one value in the SDK's crypto store, which encrypts it.
 
@@ -22,14 +26,20 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::lock::Mutex as AsyncMutex;
+use matrix_sdk::Client;
+use matrix_sdk::deserialized_responses::{EncryptionInfo, ProcessedToDeviceEvent};
+use matrix_sdk::event_handler::RawEvent;
+use matrix_sdk::ruma::events::AnyToDeviceEvent;
+use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedRoomId};
 use matrix_sdk_base::crypto::store::{CryptoStore, CryptoStoreError, DynCryptoStore};
 use matrix_sdk_base::store::{DynStateStore, StateStoreDataKey, StateStoreDataValue};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use usir_types::Result;
 use usir_types::matrix::{SyncItem, SyncPosition, ToDeviceEvent};
 
+use crate::convert;
 use crate::error::stores_error;
 use crate::recovery::store_error;
 
@@ -67,6 +77,25 @@ pub(crate) struct Stand {
     pub(crate) devices: Arc<BTreeSet<OwnedDeviceId>>,
 }
 
+/// A to-device message as the SDK has opened it, and how that was encrypted.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Opened {
+    event: Raw<AnyToDeviceEvent>,
+    encryption: Option<EncryptionInfo>,
+}
+
+impl From<Opened> for ProcessedToDeviceEvent {
+    fn from(Opened { event, encryption }: Opened) -> Self {
+        match encryption {
+            Some(encryption_info) => Self::Decrypted {
+                raw: event,
+                encryption_info,
+            },
+            None => Self::PlainText(event),
+        }
+    }
+}
+
 /// See the module documentation.
 pub(crate) struct Syncs {
     state: Mutex<State>,
@@ -88,6 +117,9 @@ struct State {
     /// The to-device messages that were not taken before the start, until the
     /// first sync gives them out again.
     waiting: Vec<ToDeviceEvent>,
+    /// Those that the SDK has opened and nobody has got, also before the start:
+    /// their sync has not come to its end.
+    opened: Vec<Opened>,
     /// Nobody got one of the SDK's answers. The next start brings that again,
     /// if it goes back to before it.
     is_broken: bool,
@@ -111,7 +143,7 @@ impl Syncs {
     pub(crate) async fn resume(crypto: &DynCryptoStore, state: &DynStateStore) -> Result<Self> {
         let note = crypto.get_custom_value(NAME).await;
         let note = note.map_err(|e| stores_error("read where the syncs were", &e))?;
-        let (mut taken, waiting) = note.and_then(|note| read(&note)).unwrap_or_default();
+        let (mut taken, waiting, opened) = note.and_then(|note| read(&note)).unwrap_or_default();
         let token = state.get_kv_data(StateStoreDataKey::SyncToken).await;
         let token = token.map_err(|e| stores_error("read the sync token", &e))?;
         let token = token.and_then(StateStoreDataValue::into_sync_token);
@@ -132,6 +164,7 @@ impl Syncs {
             taken,
             is_noted: true,
             waiting,
+            opened,
             ..State::default()
         };
         Ok(Self {
@@ -144,6 +177,47 @@ impl Syncs {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Notes on `shelf` what `client` opens in its syncs, and has it go on only
+    /// then.
+    pub(crate) fn follow<S>(self: &Arc<Self>, client: &Client, shelf: &S)
+    where
+        S: Shelf + Clone + Send + Sync + 'static,
+    {
+        let (syncs, shelf) = (Arc::clone(self), shelf.clone());
+        client.add_event_handler(
+            move |_: AnyToDeviceEvent, event: RawEvent, encryption: Option<EncryptionInfo>| {
+                let (syncs, shelf) = (Arc::clone(&syncs), shelf.clone());
+                async move {
+                    let event = Raw::from_json(event.0);
+                    syncs.open(&shelf, Opened { event, encryption }).await;
+                }
+            },
+        );
+    }
+
+    /// The SDK has opened `message`.
+    async fn open(&self, shelf: &impl Shelf, message: Opened) {
+        if !convert::is_passed_on(&message.clone().into()) {
+            return;
+        }
+        let _one_at_a_time = self.noting.lock().await;
+        let note = {
+            let mut state = self.state();
+            state.opened.push(message);
+            state.note(None)
+        };
+        // Otherwise that is done when somebody is about to get it.
+        if shelf.put(note).await.is_ok() {
+            self.state().is_noted = true;
+        }
+    }
+
+    /// What the SDK has opened and nobody has got so far.
+    pub(crate) fn opened(&self) -> Vec<ProcessedToDeviceEvent> {
+        let opened = self.state().opened.clone();
+        opened.into_iter().map(ProcessedToDeviceEvent::from).collect()
+    }
+
     /// How the last sync left the account.
     pub(crate) fn last(&self) -> Stand {
         self.state().last.clone()
@@ -154,9 +228,10 @@ impl Syncs {
         self.state().waiting.clone()
     }
 
-    /// Whether there are any.
-    pub(crate) fn has_waiting(&self) -> bool {
-        !self.state().waiting.is_empty()
+    /// Whether there is something to give out already.
+    pub(crate) fn has_some(&self) -> bool {
+        let state = self.state();
+        !(state.waiting.is_empty() && state.opened.is_empty())
     }
 
     pub(crate) fn position(&self) -> SyncPosition {
@@ -178,13 +253,14 @@ impl Syncs {
         });
         let messages: Vec<ToDeviceEvent> = messages.collect();
         let _one_at_a_time = self.noting.lock().await;
-        if !messages.is_empty() {
-            let note = self.state().note(&messages);
+        if !messages.is_empty() || self.has_some() {
+            let note = self.state().note(Some(&messages));
             shelf.put(note).await?;
             self.state().is_noted = true;
         }
         let mut state = self.state();
         state.waiting.clear();
+        state.opened.clear();
         state.give(stand, messages, items.is_empty());
         Ok(())
     }
@@ -198,7 +274,7 @@ impl Syncs {
             if state.is_noted {
                 return Ok(());
             }
-            state.note(&[])
+            state.note(None)
         };
         shelf.put(note).await?;
         self.state().is_noted = true;
@@ -240,16 +316,24 @@ impl State {
         self.taken = stand;
     }
 
-    /// The note, when `more` is about to be given out.
-    fn note(&self, more: &[ToDeviceEvent]) -> Vec<u8> {
-        let waiting = self.given.iter().flat_map(|given| &given.messages).chain(more);
+    /// The note. Instead of what waits and what is only opened it has `more`
+    /// when that is about to be given out, which is what has become of both.
+    fn note(&self, more: Option<&[ToDeviceEvent]>) -> Vec<u8> {
+        let (waiting, opened) = match more {
+            Some(more) => (more, &[][..]),
+            None => (&*self.waiting, &*self.opened),
+        };
         let mut left = MOST_WAITING;
-        let waiting = waiting.map_while(|message| {
-            let message = serde_json::to_value(message).ok()?;
+        let mut fits = |message: serde_json::Result<Value>| {
+            let message = message.ok()?;
             left = left.checked_sub(message.to_string().len())?;
             Some(message)
-        });
+        };
+        let waiting = self.given.iter().flat_map(|given| &given.messages).chain(waiting);
+        let waiting = waiting.map_while(|message| fits(serde_json::to_value(message)));
         let waiting: Vec<Value> = waiting.collect();
+        let opened = opened.iter().map_while(|message| fits(serde_json::to_value(message)));
+        let opened: Vec<Value> = opened.collect();
         let Stand { token, rooms, devices } = &self.taken;
         let note = json!({
             "v": VERSION,
@@ -257,13 +341,14 @@ impl State {
             "rooms": **rooms,
             "devices": **devices,
             "waiting": waiting,
+            "opened": opened,
         });
         note.to_string().into_bytes()
     }
 }
 
 /// What [`State::note`] wrote; `None` for anything else.
-fn read(note: &[u8]) -> Option<(Stand, Vec<ToDeviceEvent>)> {
+fn read(note: &[u8]) -> Option<(Stand, Vec<ToDeviceEvent>, Vec<Opened>)> {
     #[derive(Deserialize)]
     struct Note {
         v: u64,
@@ -271,6 +356,9 @@ fn read(note: &[u8]) -> Option<(Stand, Vec<ToDeviceEvent>)> {
         rooms: BTreeSet<OwnedRoomId>,
         devices: BTreeSet<OwnedDeviceId>,
         waiting: Vec<Value>,
+        /// Earlier versions did not write it.
+        #[serde(default)]
+        opened: Vec<Value>,
     }
     let note: Note = serde_json::from_slice(note).ok()?;
     let stand = Stand {
@@ -279,7 +367,8 @@ fn read(note: &[u8]) -> Option<(Stand, Vec<ToDeviceEvent>)> {
         devices: Arc::new(note.devices),
     };
     let waiting = note.waiting.into_iter().map(serde_json::from_value);
-    (note.v == VERSION).then(|| (stand, waiting.flatten().collect()))
+    let opened = note.opened.into_iter().map(serde_json::from_value);
+    (note.v == VERSION).then(|| (stand, waiting.flatten().collect(), opened.flatten().collect()))
 }
 
 #[cfg(test)]
@@ -364,6 +453,35 @@ mod tests {
             event_type: "org.usir.test".to_owned(),
             content: json!({ "text": text }),
         })
+    }
+
+    /// The SDK has opened [`message`], which bob's phone encrypted.
+    fn opened(text: &str) -> Opened {
+        let opened = json!({
+            "event": { "type": "org.usir.test", "sender": "@bob:s", "content": { "text": text } },
+            "encryption": {
+                "sender": "@bob:s",
+                "sender_device": null,
+                "forwarder": null,
+                "algorithm_info": { "OlmV1Curve25519AesSha2": { "curve25519_public_key_base64": "key" } },
+                "verification_state": "Verified",
+            },
+        });
+        serde_json::from_value(opened).unwrap()
+    }
+
+    /// What of that nobody has got.
+    fn left_over(syncs: &Syncs) -> Vec<String> {
+        let opened = syncs.opened();
+        let texts = opened.iter().map(|event| match event {
+            ProcessedToDeviceEvent::Decrypted { raw, encryption_info } => {
+                assert_eq!(encryption_info.sender, "@bob:s");
+                let event: Value = raw.deserialize_as_unchecked().unwrap();
+                event["content"]["text"].as_str().unwrap().to_owned()
+            }
+            _ => panic!("{event:?}"),
+        });
+        texts.collect()
     }
 
     fn texts(messages: &[ToDeviceEvent]) -> Vec<&str> {
@@ -472,6 +590,68 @@ mod tests {
         });
     }
 
+    /// The app ends while the SDK still asks the server for something.
+    #[test]
+    fn what_the_sdk_has_opened_is_noted_at_once() {
+        block_on(async {
+            let device = Device::new();
+            let syncs = device.open().await;
+            device.give(&syncs, "s1", &[], &[message("one")]).await;
+            let syncs = device.open().await;
+            assert!(syncs.has_some());
+            for text in ["two", "three"] {
+                syncs.open(&device.crypto, opened(text)).await;
+            }
+
+            let syncs = device.open().await;
+            assert!(syncs.has_some());
+            assert_eq!(texts(&syncs.waiting()), ["one"]);
+            assert_eq!(left_over(&syncs), ["two", "three"]);
+            let items = ["one", "two", "three"].map(message);
+            let position = device.give(&syncs, "s2", &[], &items).await;
+            assert!(!syncs.has_some());
+            // That came with the next sync.
+            syncs.open(&device.crypto, opened("four")).await;
+            syncs.take(&device.crypto, SyncPosition::default()).await.unwrap();
+            let again = device.open().await;
+            assert_eq!(texts(&again.waiting()), ["one", "two", "three"]);
+            assert_eq!(left_over(&again), ["four"]);
+            syncs.take(&device.crypto, position).await.unwrap();
+            let again = device.open().await;
+            assert_eq!((again.waiting(), left_over(&again)), (vec![], vec!["four".to_owned()]));
+
+            // Nothing that anybody gets has become of it.
+            device.give(&syncs, "s3", &[], &[]).await;
+            assert!(!syncs.has_some());
+            assert!(!device.open().await.has_some());
+        });
+    }
+
+    /// Room keys and the like are for the SDK alone.
+    #[test]
+    fn only_what_the_app_gets_is_noted() {
+        block_on(async {
+            let device = Device::new();
+            let syncs = device.open().await;
+            let Opened { encryption, .. } = opened("");
+            let event = |event_type: &str| {
+                let event = json!({ "type": event_type, "sender": "@bob:s", "content": {} });
+                serde_json::from_value(event).unwrap()
+            };
+            for (event, encryption) in [(event("m.room_key"), encryption), (event("org.usir.test"), None)] {
+                syncs.open(&device.crypto, Opened { event, encryption }).await;
+            }
+            assert!(!syncs.has_some());
+            let closed = event("org.usir.community.application_closed");
+            let closed = Opened {
+                event: closed,
+                encryption: None,
+            };
+            syncs.open(&Full, closed).await;
+            assert!(matches!(syncs.opened()[..], [ProcessedToDeviceEvent::PlainText(_)]));
+        });
+    }
+
     /// Nobody gets a message that would be lost if the app ended now.
     #[test]
     fn what_cannot_be_noted_is_not_given_out() {
@@ -551,9 +731,11 @@ mod tests {
             "rooms": ["!a:s", "!b:s"],
             "devices": ["TABLET"],
             "waiting": [message],
+            "opened": [],
         });
-        let note = state.note(std::slice::from_ref(&more));
+        let note = state.note(Some(std::slice::from_ref(&more)));
         assert_eq!(serde_json::from_slice::<Value>(&note).unwrap(), expected);
-        assert_eq!(read(&note), Some((stand("s1", &["!a:s", "!b:s"]), vec![more])));
+        let (from, waiting, _) = read(&note).unwrap();
+        assert_eq!((from, waiting), (stand("s1", &["!a:s", "!b:s"]), vec![more]));
     }
 }

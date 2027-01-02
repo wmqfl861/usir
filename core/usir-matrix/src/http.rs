@@ -13,23 +13,24 @@
 //!   waits for an answer. Over HTTP/1.1 the system does so (`SO_KEEPALIVE`,
 //!   which reqwest sets).
 //! - It says when the answer to a sync begins to come ([`Waiting`]), which
-//!   `Client::sync_once` does not. Until then the sync can be given up, and
-//!   afterwards it cannot: the server gives most of a sync only once, and the
-//!   SDK writes down that it has it before anybody else has seen it.
+//!   `Client::sync_once` does not. Until then a sync can be given up without
+//!   any loss. Afterwards only what has come of the answer is lost, as long as
+//!   the SDK has not begun to take it in: that it does when all of it is
+//!   there, and from then on the sync has to go on. The server gives most of a
+//!   sync only once, and the SDK writes down that it has it before anybody
+//!   else has seen it.
 //!
 //! Files go with others ([`Files`]).
 
 use std::error::Error;
 use std::iter;
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::future::{Either, select};
 use matrix_sdk::reqwest::{self, redirect, retry, tls};
-use tokio::sync::Notify;
-use tokio::sync::futures::Notified;
+use tokio::sync::watch;
 use usir_types::{Result, UsirError};
 
 use crate::taking_in;
@@ -174,10 +175,11 @@ fn watch(waiting: Arc<Waiting>) -> retry::Builder {
     retry::for_host(Homeserver).no_budget().classify_fn(move |attempt| {
         if attempt.status().is_some() {
             let is_sync = attempt.uri().path().ends_with("/sync");
+            let is_watched = taking_in::answer_comes(is_sync);
             if is_sync {
-                waiting.answer_comes();
+                // Nobody says it later when the SDK is left to itself.
+                waiting.is_at(if is_watched { Stage::Answered } else { Stage::TakenIn });
             }
-            taking_in::answer_comes(is_sync);
         }
         if attempt.error().is_some_and(is_untouched) {
             attempt.retryable()
@@ -202,26 +204,53 @@ fn is_untouched(error: &(dyn Error + 'static)) -> bool {
     })
 }
 
+/// How far a sync is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Stage {
+    /// Nothing of the answer has come.
+    #[default]
+    Asked,
+    /// It comes, and the rest of it may never do.
+    Answered,
+    /// All of it is there, and the SDK takes it in.
+    TakenIn,
+}
+
 /// The sync that waits for the server, if one does.
 #[derive(Default)]
 pub(crate) struct Waiting {
-    answered: AtomicBool,
-    given_up: Notify,
+    stage: Mutex<Stage>,
+    calls: watch::Sender<Calls>,
+}
+
+/// How often it was to end so far.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Calls {
+    /// In whichever way.
+    all: u64,
+    /// Also when a part of the answer was there.
+    with_a_part: u64,
 }
 
 impl Waiting {
     /// A sync begins, one at a time. From here on it can be given up.
     pub(crate) fn begin(&self) -> Attempt<'_> {
-        self.answered.store(false, Ordering::SeqCst);
+        let calls = self.calls.subscribe();
+        let before = *calls.borrow();
         Attempt {
             waiting: self,
-            given_up: self.given_up.notified(),
+            before,
+            calls,
         }
     }
 
-    /// Gives the sync up that waits.
-    pub(crate) fn give_up(&self) {
-        self.given_up.notify_waiters();
+    /// Gives the sync up that waits; once the answer has begun to come only
+    /// if this is to be so `with_a_part` of it.
+    pub(crate) fn give_up(&self, with_a_part: bool) {
+        self.calls.send_modify(|calls| {
+            calls.all += 1;
+            calls.with_a_part += u64::from(with_a_part);
+        });
     }
 
     /// Runs `sync`, a part of the one that has begun, to its end, or until
@@ -232,27 +261,54 @@ impl Waiting {
             Either::Right((done, _)) => Some(done),
             // Nobody else polls the sync: when it has not seen the answer by
             // now, it has done nothing with it.
-            Either::Left(((), sync)) if self.answered.load(Ordering::SeqCst) => Some(sync.await),
-            Either::Left(_) => None,
+            Either::Left(((), _)) if self.stage() == Stage::Asked => None,
+            Either::Left(((), sync)) => Some(sync.await),
         }
     }
 
-    fn answer_comes(&self) {
-        self.answered.store(true, Ordering::SeqCst);
+    /// The sync is this far now.
+    pub(crate) fn is_at(&self, stage: Stage) {
+        *self.stage.lock().unwrap_or_else(PoisonError::into_inner) = stage;
+    }
+
+    fn stage(&self) -> Stage {
+        *self.stage.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// A sync that [`Waiting`] knows of.
 pub(crate) struct Attempt<'a> {
     waiting: &'a Waiting,
-    given_up: Notified<'a>,
+    /// How it was when this began.
+    before: Calls,
+    calls: watch::Receiver<Calls>,
 }
 
 impl Attempt<'_> {
-    /// Runs `sync` to its end, or until it is given up before its answer
-    /// comes: `None`.
-    pub(crate) async fn run<T>(self, sync: impl Future<Output = T>) -> Option<T> {
-        self.waiting.run_until(self.given_up, sync).await
+    /// Runs `sync` to its end, or until it is given up: `None`.
+    pub(crate) async fn run<T>(mut self, sync: impl Future<Output = T>) -> Option<T> {
+        self.waiting.is_at(Stage::Asked);
+        let mut sync = pin!(sync);
+        loop {
+            // As above: the other one first, and nobody else polls the sync.
+            match select(pin!(self.calls.changed()), &mut sync).await {
+                Either::Right((done, _)) => return Some(done),
+                Either::Left(_) => {}
+            }
+            if self.is_given_up() {
+                return None;
+            }
+        }
+    }
+
+    /// Whether it is to end, as far as it is now.
+    fn is_given_up(&mut self) -> bool {
+        let calls = *self.calls.borrow_and_update();
+        match self.waiting.stage() {
+            Stage::Asked => calls != self.before,
+            Stage::Answered => calls.with_a_part != self.before.with_a_part,
+            Stage::TakenIn => false,
+        }
     }
 }
 

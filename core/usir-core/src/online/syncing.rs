@@ -43,6 +43,12 @@ const LONGEST_ASKED_WAIT: Duration = Duration::from_secs(600);
 /// How long to catch up with the server before everything rests.
 const CATCH_UP: Duration = Duration::from_secs(10);
 
+/// How long a sync may go on after everything is over. Once all of its answer
+/// is there it stores that, which takes a moment, and asks for what it needs
+/// after that, which without a network takes up to a minute. By then whoever
+/// opens the app again in this process has long stopped waiting.
+const ENDS_WITHIN: Duration = Duration::from_secs(8);
+
 /// How long the modules have for what the syncs have brought before others
 /// take their place.
 const SETTLED_WITHIN: Duration = Duration::from_secs(5);
@@ -203,7 +209,7 @@ impl Work {
                     let wait = wait_after(*failures, longest, &*self.rng).saturating_sub(since);
                     tokio::select! {
                         () = self.clock.sleep(wait.max(asked_wait(&e))) => {}
-                        () = self.signals.change(device) => {}
+                        _ = self.signals.change(device) => {}
                     }
                 }
             }
@@ -225,7 +231,7 @@ impl Work {
             pending().await
         };
         tokio::select! {
-            () = self.signals.change(device) => {}
+            _ = self.signals.change(device) => {}
             () = tidy => {}
         }
     }
@@ -240,7 +246,7 @@ impl Work {
                 biased;
                 synced = &mut syncing => synced,
                 () = self.clock.sleep(CATCH_UP) => {
-                    matrix.interrupt_sync();
+                    matrix.break_off_sync();
                     syncing.await
                 }
             };
@@ -260,6 +266,11 @@ impl Work {
     /// One sync. When the phone changes meanwhile it need not go on for that,
     /// and neither when `at_work` is over: what the server has not answered
     /// yet is asked for again.
+    ///
+    /// When the user only leaves the app, an answer that comes may come to its
+    /// end. Over a slow network the next one would take as long again. But the
+    /// rest of it never comes when the network is gone, and nobody waits for
+    /// it when everything is to rest or to end.
     async fn sync(&mut self, login: &Login, news_within: Duration, at_work: &AtWork) -> Result<Vec<SyncItem>> {
         let (matrix, device) = (&login.device.matrix, &login.device_id);
         let mut syncing = matrix.sync_once(news_within);
@@ -267,11 +278,16 @@ impl Work {
             tokio::select! {
                 biased;
                 synced = &mut syncing => return synced,
-                () = self.signals.change(device) => {
-                    matrix.interrupt_sync();
+                has_other_network = self.signals.change(device) => {
                     let stand = self.signals.stand(device);
+                    match stand {
+                        Stand::Ready | Stand::Background if !has_other_network => matrix.interrupt_sync(),
+                        _ => matrix.break_off_sync(),
+                    }
                     if stand == Stand::Over {
-                        return syncing.await;
+                        // What nobody gets comes again after the next start.
+                        let ended = timeout(&*self.clock, ENDS_WITHIN, syncing).await;
+                        return ended.unwrap_or_else(|_| Err(UsirError::closed("the sync did not end")));
                     }
                     self.show(stand.connection());
                 }

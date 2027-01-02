@@ -819,8 +819,9 @@ async fn the_self_check_asks_for_the_versions() {
 }
 
 /// A sync that waits for the server can be given up, and the next one asks
-/// for the same. One whose answer has begun to come goes on to its end: the
-/// server would not tell the client again.
+/// for the same. One whose answer has begun to come goes on to its end, unless
+/// it is broken off: the rest may never come. What the client does when all of
+/// it is there is in `verifying/storing.rs`.
 #[test]
 fn a_sync_can_be_given_up_until_its_answer_comes() {
     const NEWS: &str = r#"{"next_batch":"s1","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
@@ -831,14 +832,15 @@ fn a_sync_can_be_given_up_until_its_answer_comes() {
     /// One sync at the server.
     #[derive(Default)]
     struct Step {
-        /// The server has it, and has written half of the answer if it does.
+        /// The server has it, and has written half of the answer but for the
+        /// first time.
         there: Signal,
         /// The server goes on.
         goes_on: Signal,
     }
 
     usir_testkit::block_on(async {
-        let steps: Arc<[Step; 2]> = Arc::default();
+        let steps: Arc<[Step; 3]> = Arc::default();
         let asked = Arc::new(Mutex::new(Vec::new()));
         let (steps_of_server, asked_of_server) = (Arc::clone(&steps), Arc::clone(&asked));
         let writes = move |request: &str, stream: &mut TcpStream| {
@@ -857,7 +859,7 @@ fn a_sync_can_be_given_up_until_its_answer_comes() {
             let answer = written(200, NEWS);
             let (begin, rest) = answer.as_bytes().split_at(answer.len() / 2);
             let step = &steps_of_server[number];
-            if number == 1 {
+            if number > 0 {
                 stream.write_all(begin)?;
             }
             step.there.set();
@@ -883,19 +885,23 @@ fn a_sync_can_be_given_up_until_its_answer_comes() {
                 });
                 begun.await.expect("wait for the server");
                 client.interrupt_sync();
-                if number == 1 {
-                    steps[number].goes_on.set();
+                match number {
+                    1 => client.break_off_sync(),
+                    2 => steps[number].goes_on.set(),
+                    _ => {}
                 }
             });
             outcome
         };
-        let refusal = given_up(0).await.expect_err("nothing of the answer is there");
-        assert_eq!((refusal.kind, refusal.code.as_str()), (ErrorKind::Cancelled, CANCELLED));
-        steps[0].goes_on.set();
-        let items = given_up(1).await.expect("half of the answer is there");
+        for number in [0, 1] {
+            let refusal = given_up(number).await.expect_err("the answer is not there");
+            assert_eq!((refusal.kind, refusal.code.as_str()), (ErrorKind::Cancelled, CANCELLED));
+            steps[number].goes_on.set();
+        }
+        let items = given_up(2).await.expect("half of the answer is there");
         let is_join = |item: &SyncItem| matches!(item, SyncItem::Timeline(event) if event.event_id.as_str() == "$join");
         assert!(items.iter().any(is_join), "{items:?}");
-        assert_eq!(*asked.lock().expect("the syncs"), [false, false], "asked for the same");
+        assert_eq!(*asked.lock().expect("the syncs"), [false; 3], "asked for the same");
     });
 }
 
