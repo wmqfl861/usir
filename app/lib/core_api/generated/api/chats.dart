@@ -39,8 +39,10 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// connection offers and online notices and does not show its new
   /// requests, and the server no longer delivers what it sends, in
   /// communities too. A block is per account: it holds in every chat with
-  /// the peer, and after they all left the list. The peer is not told.
-  /// Doing it again does nothing. Fails with
+  /// the peer, and after they all left the list. The peer is not told. The
+  /// account's server keeps whom it blocks, for its next phone too; when it
+  /// cannot be reached now, it hears of it later, and until then only this
+  /// phone ignores the peer. Doing it again does nothing. Fails with
   /// `USIR_CHAT_IDENTITY_UNCONFIRMED` for a chat in which the user has to
   /// choose the peer first ([`ChatAlert::PeerChoiceNeeded`]).
   Future<void> blockPeer({required String chatId});
@@ -133,7 +135,10 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// does nothing.
   Future<void> unblockAccount({required String blockId});
 
-  /// Unblocks the peer's account. Doing it again does nothing.
+  /// Unblocks the peer's account. Once the server knows, what the peer
+  /// wrote in private chats meanwhile comes, as far as the server still has
+  /// it. What it wrote in communities and its requests do not. Doing it
+  /// again does nothing.
   Future<void> unblockPeer({required String chatId});
 }
 
