@@ -45,13 +45,12 @@ from typing import TYPE_CHECKING, Any
 
 from synapse.api.constants import Direction
 from synapse.api.errors import SynapseError
+from synapse.types import RoomStreamToken
 from synapse.util.async_helpers import DeferredEvent
 
 from usir_synapse.common.missed_messages import MissedMessages, cut
 
 if TYPE_CHECKING:
-    from synapse.types import RoomStreamToken
-
     from usir_synapse.common.context import ModuleContext
     from usir_synapse.common.missed_messages import Page
 
@@ -209,6 +208,7 @@ class OlderMessages:
         request = _request.get()
         if request is None:
             return await self._latest(**asked)
+        asked = await self._anchor(asked)
         page = await self._whole(**asked)
         request.settled = len(page[0]) < limit
         return page
@@ -222,6 +222,37 @@ class OlderMessages:
         if len(above[0]) == len(page[0]):
             return page  # nothing that is here lies before what is missing, or not on this page
         return above if above[0] else ([], from_key, True)
+
+    async def _anchor(self, asked: dict[str, Any]) -> dict[str, Any]:
+        """A sync hands the phone a place in the stream (``prev_batch``). Where that place is
+        below zero, the phone's timeline reaches into history that this server got from others,
+        whose place in the stream is not its place in the room: going back from it by the stream
+        skips messages (issue #1423, found by the nightly check). Turn it into a place in the
+        room's order instead. The event the sync kept is the one at ``stream + 1`` (Synapse writes
+        ``prev_batch`` as that event's stream less one); its depth, with the stream as it was, is a
+        historical token to the same boundary, so a phone that still holds the old place is read
+        right too. A place at or above zero, or one already by depth, is left as it is."""
+        from_key = asked.get("from_key")
+        if from_key is None or from_key.topological is not None or from_key.stream >= 0:
+            return asked
+        depth = await self._topological_at(asked["room_id"], from_key.stream + 1)
+        if depth is not None:
+            key = RoomStreamToken(topological=depth, stream=from_key.stream)
+            asked = {**asked, "from_key": key}
+        return asked
+
+    async def _topological_at(self, room_id: str, stream: int) -> int | None:
+        """The depth of the event at this place in the stream, or None if there is none."""
+
+        def txn(txn: Any) -> int | None:
+            txn.execute(
+                "SELECT topological_ordering FROM events WHERE room_id = ? AND stream_ordering = ?",
+                (room_id, stream),
+            )
+            row = txn.fetchone()
+            return None if row is None else int(row[0])
+
+        return await self._store.db_pool.runInteraction("usir_anchor", txn)
 
     async def _whole(self, *, room_id: str, limit: int, **asked: Any) -> Page:
         """A page that lacks nothing: others are asked for what is missing at the latest place,
