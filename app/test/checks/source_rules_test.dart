@@ -67,6 +67,12 @@ void main() {
       expect(_apply(namelessFields), isEmpty);
     });
 
+    test('leaves alone what the user opens while a page waits', () {
+      // The app that measures has neither notifications nor links.
+      bool isShipped(String found) => !found.startsWith('features/measure/');
+      expect(_apply(pagesOnTopAfterWaiting).where(isShipped), isEmpty);
+    });
+
     test('keeps the design free of features, texts and data', () {
       final found = _apply(
         (path, source) => path.startsWith('design/')
@@ -210,6 +216,71 @@ void main() {
             'decoration: InputDecoration(hintText: hint)));',
       ]) {
         expect(namelessFields('a.dart', code), isEmpty, reason: code);
+      }
+    });
+  });
+
+  group('pagesOnTopAfterWaiting', () {
+    List<String> found(String body) => pagesOnTopAfterWaiting(
+      'a.dart',
+      'Future<void> go(BuildContext context) async {\n'
+          '$body\n'
+          '}',
+    );
+
+    test('finds what closes or replaces the one on top', () {
+      for (final (body, name, instead) in [
+        ('await save(); closePage(context);', 'closePage', 'closePageOf'),
+        (
+          'if (await save() && mounted) closePage<bool>(context, true);',
+          'closePage',
+          'closePageOf',
+        ),
+        ('closePage(context, await name());', 'closePage', 'closePageOf'),
+        (
+          'await save(); replacePage<void>(context, page);',
+          'replacePage',
+          'replacePageOf',
+        ),
+        (
+          'await save(); await openOverFirstPage<void>(context, page);',
+          'openOverFirstPage',
+          'replacePageOf with overFirst',
+        ),
+        (
+          'await logOut(); if (!mounted) return; backToTabs(context);',
+          'backToTabs',
+          'backToTabsFrom',
+        ),
+        (
+          'backToPage(context); await save(); closePage(context);',
+          'closePage',
+          'closePageOf',
+        ),
+      ]) {
+        expect(found(body), [
+          'a.dart:2: $name after a wait, not $instead',
+        ], reason: body);
+      }
+    });
+
+    test('leaves the others alone', () {
+      for (final body in [
+        // Nobody has waited.
+        'closePage(context); await save();',
+        'await openOverFirstPage<void>(context, page);',
+        'await show(onDone: () => closePage(context));',
+        // The page that waited.
+        'await save(); closePageOf(context);',
+        'await save(); replacePageOf(context, page, overFirst: true);',
+        // The last word about what is over.
+        'await delete(); await openOverFirstPage(context, page, stays: true);',
+        // Nothing is on top.
+        'await save(); backToPage(context); replacePage<void>(context, page);',
+        // Of something else.
+        'await save(); file.closePage(context);',
+      ]) {
+        expect(found(body), isEmpty, reason: body);
       }
     });
   });
