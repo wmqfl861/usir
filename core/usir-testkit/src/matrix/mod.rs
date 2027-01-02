@@ -4725,8 +4725,21 @@ impl CryptoGateway for FakeMatrixClient {
     /// This device sees another identity of the account at once, the real
     /// client with its next sync or question.
     async fn held_master_key(&self) -> Result<Option<MasterKey>> {
-        let own = self.own_identity(&self.server.lock())?;
-        Ok(own.master_key.filter(|_| own.has_private_keys))
+        let (user, device) = self.stored_me()?;
+        let server = self.server.lock();
+        let Some(account) = server.accounts.get(&user) else {
+            return Ok(None);
+        };
+        // It hears of no other identity once its login is over.
+        let is_shown = |device: &Device, held: &MasterKey| {
+            let shown = account.identity.as_ref().map(|identity| &identity.master_key);
+            device.is_out || shown == Some(held)
+        };
+        let held = account.stored(&device).and_then(|device| {
+            let held = device.private_keys.as_ref();
+            held.filter(|held| is_shown(device, held))
+        });
+        Ok(held.cloned())
     }
 
     async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {

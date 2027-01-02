@@ -311,8 +311,13 @@ pub async fn a_phone_has_its_keys_after_its_login(harness: &dyn MatrixHarness) {
     let (keys, exported) = (private_keys(&bob).await, room_keys(&bob).await);
     assert!(keys.cross_signing.is_some() && keys.key_backup.is_some());
     assert_eq!(exported.len(), 1);
-    let identity = bob.crypto.last_held_master_key().await.expect("which identity");
-    assert!(identity.is_some());
+    let holds = async |device: &TestAccount| {
+        let held = device.crypto.held_master_key().await.expect("the identity");
+        let last = device.crypto.last_held_master_key().await.expect("the last one");
+        assert!(held.is_some() && held == last, "{held:?} and {last:?}");
+        held
+    };
+    let identity = holds(&bob).await;
 
     bob.matrix.log_out().await.expect("log out");
     let bob = harness.reopen(bob).await;
@@ -320,8 +325,7 @@ pub async fn a_phone_has_its_keys_after_its_login(harness: &dyn MatrixHarness) {
     assert!(refused.is_login_over(), "{refused}");
     assert_eq!(private_keys(&bob).await, keys);
     assert_eq!(room_keys(&bob).await, exported);
-    let still = bob.crypto.last_held_master_key().await.expect("which identity");
-    assert_eq!(still, identity);
+    assert_eq!(holds(&bob).await, identity);
 
     let next = harness.new_device(&bob).await;
     next.matrix.sync_once(harness.sync_timeout()).await.expect("sync");

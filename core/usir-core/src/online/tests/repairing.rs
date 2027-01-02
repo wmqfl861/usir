@@ -10,7 +10,7 @@ use usir_types::error::codes;
 use usir_types::{AppLifecycle as _, Archive, ConversationId, JoinMode, Result, RoomId};
 
 use super::channels::both_in_a_channel;
-use super::modules::{PASSWORD, TENTH, in_time, start_chat, takes};
+use super::modules::{TENTH, in_time, start_chat, takes};
 use super::*;
 use crate::SystemClock;
 use crate::test_phone::{BOB, Gone};
@@ -21,7 +21,7 @@ const DAMAGED: (Phase, Option<Reason>) = (Phase::ArchiveUnavailable, Some(Reason
 pub(super) struct Talk {
     pub(super) world: World,
     pub(super) bob: App,
-    chat: ConversationId,
+    pub(super) chat: ConversationId,
     pub(super) room: RoomId,
 }
 
@@ -30,6 +30,11 @@ impl Talk {
     pub(super) async fn begins() -> (Self, App) {
         let world = World::new();
         let alice = App::set_up_with_password(&world, ALICE).await;
+        Self::begins_with(world, alice).await
+    }
+
+    /// The same with the phone `alice`.
+    pub(super) async fn begins_with(world: World, alice: App) -> (Self, App) {
         let bob = App::set_up(&world, BOB).await;
         let chat = start_chat(&alice, &bob).await;
         let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Approval).await;
@@ -129,8 +134,6 @@ async fn a_talk_goes_on_after_a_repair() {
         assert_eq!(Gone::of(&alice.account), gone);
         if gone == Gone::Login {
             world.log_in(&alice.account, ALICE).await.unwrap();
-            alice.shows(Connection::Connected).await;
-            alice.recover(PASSWORD).await;
         }
         alice.shows(Connection::Connected).await;
         // Here all messages are on one page.
