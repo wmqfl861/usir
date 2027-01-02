@@ -39,8 +39,8 @@ impl Core {
     /// what the peer wrote meanwhile, and the peer's phone does not know that:
     /// for it, the server has the message and will hand it over.
     pub fn go_over_again(&mut self, id: &ConversationId) {
-        let is_known = |chat: &&mut Chat| chat.state != ChatState::Incoming && chat.registration.is_some();
-        if let Some(chat) = self.chats.get_mut(id).filter(is_known) {
+        let is_answered = |chat: &&mut Chat| chat.state != ChatState::Incoming;
+        if let Some(chat) = self.chats.get_mut(id).filter(is_answered) {
             // All that is missing by now is in there.
             chat.gaps = vec![TimelineGap::whole_timeline()];
             self.unsaved.insert(Kept::Chat(id.clone()));

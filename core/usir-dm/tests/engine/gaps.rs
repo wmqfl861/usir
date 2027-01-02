@@ -303,11 +303,12 @@ fn nobody_hears_what_a_blocked_peer_wrote_meanwhile() {
     assert_eq!(pages(&bob), 0);
     assert_eq!(counted(&mut world, &bob, &chat).len(), TIMELINE_LIMIT);
     // All of it comes once the user unblocks the peer, and what was missing
-    // before that.
+    // before that, at one go.
     fails.open();
     world.unblock(&bob, &alice.user).unwrap();
     let everything: Vec<_> = (0..2 * part).collect();
     assert_eq!(counted(&mut world, &bob, &chat), everything);
+    assert_eq!(pages(&bob), 1);
 }
 
 #[test]
