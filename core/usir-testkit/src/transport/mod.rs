@@ -67,6 +67,7 @@ pub fn loopback_pair(clock: Arc<dyn Clock>, rng: Arc<dyn Rng>) -> (LoopbackTrans
             kind: ConnectionKind::Direct,
             max_frame_len: MAX_FRAME_LEN,
             queues: Default::default(),
+            stalled: [false; 2],
             stats: [LinkStats::default(); 2],
         }),
         notify: Default::default(),
@@ -107,6 +108,8 @@ struct State {
     max_frame_len: usize,
     /// Frames on the way to each side, by channel.
     queues: [[Queue; 2]; 2],
+    /// Whether nothing arrives of what a side sends.
+    stalled: [bool; 2],
     /// Counters by sending side.
     stats: [LinkStats; 2],
 }
@@ -127,6 +130,10 @@ impl Shared {
                 state.queues[channel][side].clear();
             }
         }
+        self.wake();
+    }
+
+    fn wake(&self) {
         for notify in self.notify.iter().flatten() {
             notify.notify_waiters();
         }
@@ -165,6 +172,19 @@ impl LoopbackLink {
     /// at first, like the channels of C5.
     pub fn set_max_frame_len(&self, max_frame_len: usize) {
         self.shared.lock().max_frame_len = max_frame_len;
+    }
+
+    /// While `stalled`, nothing arrives of what end `side` sends, as when a
+    /// network is gone for a while. All of it does afterwards, unless the link
+    /// closed: a channel loses nothing on the way.
+    pub fn stall(&self, side: usize, stalled: bool) {
+        self.shared.lock().stalled[side] = stalled;
+        self.shared.wake();
+    }
+
+    /// Whether nothing arrives in one of the directions, or in both.
+    pub fn is_stalled(&self) -> bool {
+        self.shared.lock().stalled.contains(&true)
     }
 
     /// Whether the link is still up.
@@ -242,8 +262,9 @@ impl Transport for LoopbackTransport {
                     return Ok(None);
                 }
                 let now = self.shared.clock.now();
+                let arrives = !state.stalled[1 - self.side];
                 let queue = &mut state.queues[self.channel][self.side];
-                match queue.front() {
+                match queue.front().filter(|_| arrives) {
                     Some((due, _)) if *due <= now => {
                         return Ok(queue.pop_front().map(|(_, frame)| frame));
                     }
@@ -319,6 +340,24 @@ mod tests {
         tokio::task::yield_now().await;
         a.send(vec![1]).await.unwrap();
         assert_eq!(receiver.await.unwrap().unwrap(), Some(vec![1]));
+    }
+
+    #[tokio::test]
+    async fn what_a_link_that_stalls_has_arrives_afterwards() {
+        let (a, b, link, _) = pair();
+        link.stall(0, true);
+        assert!(link.is_stalled());
+        a.send(vec![1]).await.unwrap();
+        a.send(vec![2]).await.unwrap();
+        assert_eq!(b.recv().now_or_never(), None);
+        // The other direction goes on.
+        b.send(vec![3]).await.unwrap();
+        assert_eq!(a.recv().await.unwrap(), Some(vec![3]));
+        let receiver = tokio::spawn(async move { [b.recv().await.unwrap(), b.recv().await.unwrap()] });
+        tokio::task::yield_now().await;
+        link.stall(0, false);
+        assert!(!link.is_stalled());
+        assert_eq!(receiver.await.unwrap(), [Some(vec![1]), Some(vec![2])]);
     }
 
     #[tokio::test]

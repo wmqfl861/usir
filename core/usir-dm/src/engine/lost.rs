@@ -55,15 +55,20 @@ impl Core {
     /// chat that its own has lost: the peer's, unless it is the same. `None`
     /// for a chat that is not active.
     pub fn way_back(&self, id: &ConversationId) -> Option<String> {
-        self.chats.get(id).filter(|chat| chat.state == ChatState::Active)?;
-        self.way_out(id)
+        let chat = self.chats.get(id).filter(|chat| chat.state == ChatState::Active)?;
+        self.other_server(chat)
     }
 
     /// The server by way of which it comes back only to leave, so that the
     /// peer hears of that. The peer can have said yes to a request without this
-    /// phone knowing. `None` for one that the user has not answered.
+    /// phone knowing. `None` for one to which the user has not.
     pub fn way_out(&self, id: &ConversationId) -> Option<String> {
-        let chat = self.chats.get(id).filter(|chat| chat.state != ChatState::Incoming)?;
+        let may_be_in = |chat: &&Chat| chat.state != ChatState::Incoming || chat.may_be_in;
+        self.other_server(self.chats.get(id).filter(may_be_in)?)
+    }
+
+    /// The server of the peer of a chat, unless it is the one of this account.
+    fn other_server(&self, chat: &Chat) -> Option<String> {
         let server = chat.peer.server_name().filter(|server| !server.is_empty())?;
         (self.me.server_name() != Some(server)).then(|| server.to_owned())
     }
@@ -81,12 +86,26 @@ impl Core {
         if self.way_back(&id).is_some() {
             return self.lose(&id);
         }
-        let asked = |chat: &Chat| chat.state == ChatState::Requested;
-        let is_open = self.chats.get(&id).is_some_and(asked);
+        // The user can still accept it, by way of the peer's server.
+        let waits = |chat: &&Chat| chat.state == ChatState::Incoming && self.other_server(chat).is_some();
+        if self.chats.get(&id).filter(waits).is_some() {
+            return;
+        }
+        let was_open = |chat: &Chat| matches!(chat.state, ChatState::Requested | ChatState::Active);
+        let was_open = self.chats.get(&id).is_some_and(was_open);
         self.out_of(room);
-        if let Some(chat) = self.chats.get_mut(&id).filter(|_| is_open) {
-            chat.room_lost = Some(RoomLost::default());
+        if was_open {
+            self.over_by_loss(&id);
             self.accepted_after_all(&id);
+        }
+    }
+
+    /// A chat is over, or a request, because the server has lost its room. So
+    /// the peer's phone may have it still, and hears what the user takes back.
+    pub fn over_by_loss(&mut self, id: &ConversationId) {
+        if let Some(chat) = self.chats.get_mut(id) {
+            chat.room_lost = Some(RoomLost::default());
+            self.unsaved.insert(Kept::Chat(id.clone()));
         }
     }
 
@@ -201,6 +220,7 @@ impl Core {
     fn not_let_in(&mut self, id: &ConversationId) {
         if let Some(room) = self.chats.get(id).map(|chat| chat.room_id.clone()) {
             self.out_of(&room);
+            self.over_by_loss(id);
         }
     }
 }

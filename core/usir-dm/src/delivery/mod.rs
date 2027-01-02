@@ -20,6 +20,11 @@
 //!   the channel closed before the receipt, the post failed, the server
 //!   dropped it after its retention period, or the phone restarted before the
 //!   channel or the post confirmed it.
+//! - A channel can be dead long before anybody notices. When the peer confirms
+//!   nothing on it for a while ([`Delivery::channel_silent`]), what is on it
+//!   and what follows goes through the server as well, as far as that may have
+//!   it, until the next receipt on the channel. Files do not go there for
+//!   that, so that a message with some goes only if they are there already.
 //! - The server gets one message at a time, and the next one once it took
 //!   this one: the room has them in their order, and those that still wait
 //!   can go on a channel that opens, unseen by the server.
@@ -50,7 +55,9 @@
 //!   encrypted to-device message once the server may be used, otherwise with
 //!   the summary of the next channel. What came through the server gets its
 //!   receipt there even when a side keeps its messages off it: without one
-//!   the sender would take the message for one that the server dropped.
+//!   the sender would take the message for one that the server dropped. It
+//!   gets it there beside an open channel too, which the sender may not see,
+//!   or not trust, any more.
 //! - On every channel set-up both sides send a summary (in `Hello`). When the
 //!   peer shows up again (a channel, or anything from it through the server)
 //!   what the server dropped is sent again. What is on the server and missing
@@ -448,6 +455,11 @@ struct Channel {
     /// How large the files of a message on it may be; `None` before this
     /// phone knows.
     file_limit: Option<u64>,
+    /// The peer has confirmed nothing on it for a while.
+    is_silent: bool,
+    /// Something of the peer came through the server since it opened, and the
+    /// peer may not have the receipt there.
+    is_bypassed: bool,
 }
 
 /// The delivery state of one direct chat on this phone.
@@ -792,7 +804,8 @@ impl Delivery {
         } else {
             ServerUse::Everything
         };
-        let through_server = self.server >= least && self.channel.is_none() && !self.state.hold;
+        let no_channel_does = self.channel.is_none_or(|channel| channel.is_bypassed);
+        let through_server = self.server >= least && no_channel_does && !self.state.hold;
         if self.state.owes_receipt && through_server {
             self.receipt()
         } else {
@@ -1104,6 +1117,8 @@ impl Delivery {
             path,
             peer_summary: false,
             file_limit: None,
+            is_silent: false,
+            is_bypassed: false,
         });
         let mut step = Step::default();
         step.actions.push(Action::Hello(self.summary()));
@@ -1124,6 +1139,37 @@ impl Delivery {
             self.finish(&mut step);
         }
         step
+    }
+
+    /// Whether something on the open channel waits for the receipt of the peer
+    /// that the server could have as well. Report it with
+    /// [`Delivery::channel_silent`] when that takes too long.
+    pub fn awaits_receipt(&self) -> bool {
+        let trusted = self.channel.is_some_and(|channel| !channel.is_silent);
+        let waits = |entry: &Outgoing| {
+            matches!(entry.slot, Slot::OnChannel(_)) && !entry.has_files() && entry.is_for(self.server)
+        };
+        trusted && self.state.outgoing.iter().any(waits)
+    }
+
+    /// The peer has confirmed nothing on the open channel for a while. Until it
+    /// does, nobody knows whether anything gets through there, so that what the
+    /// server may have goes both ways, and has its files there if it has any.
+    pub fn channel_silent(&mut self) -> Step {
+        let mut step = Step::default();
+        if let Some(channel) = &mut self.channel {
+            channel.is_silent = true;
+            self.flush(&mut step, false);
+            self.finish(&mut step);
+        }
+        step
+    }
+
+    /// The peer confirmed something on the open channel.
+    fn hears_on_channel(&mut self) {
+        if let Some(channel) = &mut self.channel {
+            channel.is_silent = false;
+        }
     }
 
     /// The channel closed: what was on it and not confirmed goes on the next
@@ -1310,9 +1356,13 @@ impl Delivery {
     /// The peer is here, and its summary did not have what is on the server:
     /// the copy may be lost (a crash after the sync, a copy that it cannot
     /// decrypt), or was not there yet. It goes on the channel too, if that
-    /// takes it; the peer keeps it once.
+    /// takes it; the peer keeps it once. What went both ways because the
+    /// channel is silent is there already.
     fn bring_along(&mut self) {
-        let Some(channel) = self.channel.filter(|channel| channel.peer_summary) else {
+        let Some(channel) = self
+            .channel
+            .filter(|channel| channel.peer_summary && !channel.is_silent)
+        else {
             return;
         };
         for entry in &mut self.state.outgoing {
@@ -1329,6 +1379,7 @@ impl Delivery {
         if self.receipt().as_ref() == Some(content) {
             self.state.owes_receipt = false;
             self.state.server_brought = false;
+            self.channel.iter_mut().for_each(|channel| channel.is_bypassed = false);
         }
         let mut step = Step::default();
         self.finish(&mut step);
@@ -1357,6 +1408,7 @@ impl Delivery {
     /// channel.
     pub fn on_summary(&mut self, summary: &Summary, now: Timestamp) -> Step {
         let mut step = Step::default();
+        self.hears_on_channel();
         if let Some(channel) = &mut self.channel {
             channel.peer_summary = true;
         }
@@ -1576,7 +1628,10 @@ impl Delivery {
 
     /// Confirms what came on `path` from the peer's current device.
     fn answer(&mut self, path: Path, step: &mut Step) {
-        self.state.server_brought |= path == Path::Server;
+        if path == Path::Server {
+            self.state.server_brought = true;
+            self.channel.iter_mut().for_each(|channel| channel.is_bypassed = true);
+        }
         self.push_ack(step);
         // Anything through the server shows that the peer is online.
         self.flush(step, path == Path::Server);
@@ -1586,6 +1641,9 @@ impl Delivery {
     /// server.
     pub fn on_ack(&mut self, ack: &Ack, path: Path, now: Timestamp) -> Step {
         let mut step = Step::default();
+        if path != Path::Server {
+            self.hears_on_channel();
+        }
         self.apply_ack(ack, now, &mut step);
         if ack.epoch == self.state.epoch && ack_is_valid(ack) {
             // A copy on the server that the peer still lacks while it
@@ -1702,9 +1760,11 @@ impl Delivery {
     /// the server dropped: the peer is online.
     fn flush(&mut self, step: &mut Step, resume: bool) {
         let (open, server, hold) = (self.channel, self.server, self.state.hold);
-        // Not when the channel takes it, or may do so in a moment.
+        let is_silent = open.is_some_and(|channel| channel.is_silent);
+        // Not when the channel takes it, or may do so in a moment, unless
+        // nobody knows whether that still gets it to the peer.
         let may_post = |entry: &Outgoing| {
-            let may_go_on = open.is_some_and(|channel| entry.may_go_on(&channel));
+            let may_go_on = !is_silent && open.is_some_and(|channel| entry.may_go_on(&channel));
             entry.is_for(server) && entry.is_ready() && !may_go_on && !hold
         };
         for entry in &mut self.state.outgoing {
@@ -1725,51 +1785,55 @@ impl Delivery {
         for place in 0..self.state.outgoing.len() {
             let entry = &mut self.state.outgoing[place];
             let channel = open.filter(|channel| entry.goes_on(channel));
-            if channel.is_none() && !entry.is_for(server) {
-                continue;
+            if entry.slot == Slot::NotReceived && resume && (channel.is_some() || entry.is_for(server)) {
+                entry.slot = Slot::Pending;
+                self.touched.insert(entry.id.clone());
             }
-            match entry.slot {
-                Slot::Pending => {}
-                Slot::NotReceived if resume => {
-                    entry.slot = Slot::Pending;
-                    self.touched.insert(entry.id.clone());
-                }
-                _ => continue,
+            if let Some(Channel { id, path, .. }) = channel.filter(|_| entry.slot == Slot::Pending) {
+                entry.message_mut().into_iter().for_each(|message| {
+                    message.paths.insert(path);
+                });
+                self.hand_over(place, Slot::OnChannel(id), step);
             }
+            let entry = &self.state.outgoing[place];
+            let waits = match entry.slot {
+                Slot::Pending => true,
+                Slot::OnChannel(_) => is_silent,
+                _ => false,
+            };
             let next = match entry.what {
                 What::Message(_) => &mut post_next,
                 What::Recall { .. } => &mut recall_next,
             };
-            if channel.is_none() && !(may_post(entry) && std::mem::take(next)) {
-                continue;
-            }
-            if let Some(Channel { id, path, .. }) = channel {
-                entry.slot = Slot::OnChannel(id);
-                entry.message_mut().into_iter().for_each(|message| {
-                    message.paths.insert(path);
-                });
-            } else {
+            if waits && may_post(entry) && std::mem::take(next) {
                 self.state.posts += 1;
-                entry.slot = Slot::Posting {
-                    attempt: self.state.posts,
-                    begun: false,
-                };
+                let (attempt, begun) = (self.state.posts, false);
+                self.hand_over(place, Slot::Posting { attempt, begun }, step);
             }
-            entry.seq.get_or_insert_with(|| self.state.numbers.take());
-            self.touched.insert(entry.id.clone());
-            step.actions.extend(self.action(&self.state.outgoing[place]));
         }
     }
 
+    /// Gives the message or the recall at `place` to the way that `slot` says.
+    fn hand_over(&mut self, place: usize, slot: Slot, step: &mut Step) {
+        let entry = &mut self.state.outgoing[place];
+        entry.slot = slot;
+        entry.seq.get_or_insert_with(|| self.state.numbers.take());
+        self.touched.insert(entry.id.clone());
+        step.actions.extend(self.action(&self.state.outgoing[place]));
+    }
+
     /// Confirms what this phone received of the peer's current epoch, now or
-    /// once there is a path.
+    /// once there is a path. What came through the server beside the open
+    /// channel is confirmed both ways: the peer may not see that channel any
+    /// more, or not trust it.
     fn push_ack(&mut self, step: &mut Step) {
         let Some(epoch) = self.state.peer_epoch else {
             return;
         };
         let on_channel = self.channel.is_some();
-        self.state.owes_receipt = !on_channel;
-        self.state.server_brought &= !on_channel;
+        let does = self.channel.is_some_and(|channel| !channel.is_bypassed);
+        self.state.owes_receipt = !does;
+        self.state.server_brought &= !does;
         if on_channel {
             let ack = self.state.received.to_ack(epoch);
             step.actions.push(Action::Frame(Body::Ack(ack)));

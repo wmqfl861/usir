@@ -180,6 +180,13 @@ enum Op {
     /// How long a direct path takes from now on until it is there, and each
     /// frame on the channels that come.
     Slow(Duration, Duration),
+    /// Whether nothing arrives of what a phone sends on the channels that it
+    /// has now, while nobody notices: the network is bad, or its address new.
+    Stall(usize, bool),
+    /// The user writes in a chat while both have the app open, and maybe a
+    /// channel: nothing arrives there of what the phone sends, or the one of
+    /// the peer, for so long.
+    Falter(usize, Index, bool, Duration),
     SetFull(usize, bool),
     /// The next such call goes wrong.
     Break(usize, Call, Failure),
@@ -411,6 +418,8 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
                 .boxed(),
         ),
         (2, phone().prop_map(Op::ChangeNetwork).boxed()),
+        (2, stall().boxed()),
+        (3, falter().boxed()),
         (
             4,
             (phone(), prop::bool::weighted(0.6))
@@ -471,6 +480,17 @@ fn minutes_ahead() -> impl Strategy<Value = i64> {
     prop_oneof![2 => Just(0), 2 => -10..10i64, 2 => (-12..12i64).prop_map(|hours| hours * 60), 1 => -5_000..5_000i64]
 }
 
+/// More often than not, what stalls goes on only once it is noticed.
+fn stall() -> impl Strategy<Value = Op> {
+    (phone(), prop::bool::weighted(0.7)).prop_map(|(i, stalled)| Op::Stall(i, stalled))
+}
+
+/// The channel goes on before anybody notices, or nobody can any more.
+fn falter() -> impl Strategy<Value = Op> {
+    (phone(), any::<Index>(), any::<bool>(), 1..20u64)
+        .prop_map(|(i, chat, own, secs)| Op::Falter(i, chat, own, Duration::from_secs(secs)))
+}
+
 /// How long a frame is on its way.
 fn way() -> impl Strategy<Value = Duration> {
     prop_oneof![Just(0), 1..2_000u64].prop_map(Duration::from_millis)
@@ -510,6 +530,8 @@ fn talk_and_files() -> impl Strategy<Value = Op> {
         8 => Just(Op::SyncAll),
         12 => pass.prop_map(Op::Pass),
         3 => way().prop_map(|way| Op::Slow(Duration::ZERO, way)),
+        2 => stall(),
+        3 => falter(),
         3 => route.prop_map(|route| Op::Route(0, 1, route)),
         6 => (phone(), call, failure()).prop_map(|(i, call, failure)| Op::Break(i, call, failure)),
         3 => Just(Op::Release),
@@ -581,6 +603,8 @@ fn talk_and_moves() -> impl Strategy<Value = Op> {
         3 => (phone(), call, failure()).prop_map(|(i, call, failure)| Op::Break(i, call, failure)),
         2 => Just(Op::Release),
         2 => chat().prop_map(|(i, chat)| Op::LoseRoom(i, chat)),
+        2 => falter(),
+        2 => phone().prop_map(|i| Op::ShowApp(i, false)),
         10 => new_phones(),
     ]
 }
@@ -617,6 +641,7 @@ struct Backup {
     around: Vec<String>,
     read: BTreeMap<ConversationId, Option<BTreeSet<MessageId>>>,
     read_to: BTreeMap<ConversationId, Place>,
+    unsure_to: BTreeMap<ConversationId, Place>,
     before_import: BTreeSet<MessageId>,
     allowed: BTreeMap<MessageId, bool>,
 }
@@ -706,6 +731,10 @@ struct Run {
     read: [BTreeMap<ConversationId, Option<BTreeSet<MessageId>>>; 3],
     /// The last one of them.
     read_to: [BTreeMap<ConversationId, Place>; 3],
+    /// The same by a backup that has that one from the server, as the phone
+    /// may, too. Then the phone cannot say whether all before it came along,
+    /// and takes what comes there later for read.
+    unsure_to: [BTreeMap<ConversationId, Place>; 3],
     /// The messages that each phone had already when it took in the rest of a
     /// backup. It takes them for read when the user had read further by the
     /// time of the backup.
@@ -809,6 +838,7 @@ impl Run {
             forged_recalls: BTreeSet::new(),
             read: Default::default(),
             read_to: Default::default(),
+            unsure_to: Default::default(),
             before_import: Default::default(),
             allowed: Default::default(),
             had: Default::default(),
@@ -1056,6 +1086,26 @@ impl Run {
                 delay,
                 ..FakeP2pConfig::default()
             }),
+            Op::Stall(i, true) => self.world.stall(&self.phones[i]),
+            Op::Stall(i, false) => self.world.resume(&self.phones[i]),
+            Op::Falter(i, index, own, after) => {
+                if let Some(chat) = self.pick_active(i, index) {
+                    let peer = self.place(peer_of(&chat));
+                    for i in [i, peer] {
+                        self.shown[i] = true;
+                        self.world.show_app(&self.phones[i], true);
+                    }
+                    // The first message has the two look for a channel.
+                    self.write(i, &chat);
+                    self.sync_all();
+                    self.world.stall(&self.phones[if own { i } else { peer }]);
+                    // It may have turned out to be over.
+                    if self.active_chats(i).iter().any(|active| active.id == chat.id) {
+                        self.write(i, &chat);
+                    }
+                    self.world.pass(after);
+                }
+            }
             Op::SetFull(i, full) => {
                 self.full[i] = full;
                 self.was_full[i] |= full;
@@ -1294,6 +1344,7 @@ impl Run {
                 .collect(),
             read: self.read[i].clone(),
             read_to: self.read_to[i].clone(),
+            unsure_to: self.unsure_to[i].clone(),
             before_import: self.before_import[i].clone(),
             allowed: self.allowed[i].clone(),
         }
@@ -1312,6 +1363,7 @@ impl Run {
             around: backup.around.clone(),
             read: backup.read.clone(),
             read_to: backup.read_to.clone(),
+            unsure_to: backup.unsure_to.clone(),
             before_import: backup.before_import.clone(),
             allowed: backup.allowed.clone(),
         })
@@ -1386,11 +1438,13 @@ impl Run {
         self.unsaid_before[i] = unsaid.map(|id| (id.clone(), on_server.contains(id))).collect();
         self.read[i].clear();
         self.read_to[i].clear();
+        self.unsure_to[i].clear();
         self.before_import[i].clear();
         self.allowed[i].clear();
         match to {
             Move::Archive => {
                 self.before_import[i] = backup.before_import.clone();
+                self.unsure_to[i] = backup.unsure_to.clone();
                 self.hold(i);
             }
             Move::Backup(import) => self.take_in(i, &backup, import),
@@ -1425,6 +1479,12 @@ impl Run {
         for (chat, theirs) in &backup.read_to {
             let ours = self.read_to[i].entry(chat.clone()).or_insert(theirs.clone());
             *ours = theirs.clone().max(ours.clone());
+            let there = self.world.archived(&self.phones[i], chat);
+            let last = there.iter().find(|message| message.id == theirs.1);
+            if last.is_some_and(|last| last.marks().doubt.is_some()) {
+                let ours = self.unsure_to[i].entry(chat.clone()).or_insert(theirs.clone());
+                *ours = theirs.clone().max(ours.clone());
+            }
         }
     }
 
@@ -1812,7 +1872,16 @@ impl Run {
     /// What holds at any time.
     fn check(&mut self) {
         for i in 0..PEOPLE.len() {
-            self.found[i] = self.world.found(&self.phones[i]);
+            let found = self.world.found(&self.phones[i]);
+            let before = std::mem::replace(&mut self.found[i], found);
+            // The user may have wanted to hear from the peer until the answer
+            // came, which was there already.
+            let new = |chat: &ChatView| self.found[i].contains(&chat.id) && !before.contains(&chat.id);
+            let wanted = self.phones[i]
+                .chats()
+                .into_iter()
+                .filter(|chat| new(chat) && !is_doubtful(chat));
+            self.were_wanted[i].extend(wanted.filter_map(|chat| chat.peer));
             assert!(
                 self.found[i].is_empty() || self.moved_on[i].is_some(),
                 "{} had its chats",
@@ -2176,8 +2245,10 @@ impl Run {
             // answered.
             let note = messages.iter().filter(|message| self.notes.contains(&message.id));
             let read_to = self.read_to[i].get(&chat.id).cloned().max(note.map(place_of).max());
+            let unsure_to = self.unsure_to[i].get(&chat.id);
             let is_passed = |message: &&&MessageRecord| {
-                self.before_import[i].contains(&message.id) && read_to >= Some(place_of(message))
+                let (is_from_before, place) = (self.before_import[i].contains(&message.id), place_of(message));
+                unsure_to >= Some(&place) || (is_from_before && read_to >= Some(place))
             };
             let least = new.iter().filter(|message| !is_passed(message)).count();
             let (unread, most) = (self.world.unread(phone, &chat.id) as usize, new.len());
@@ -2936,12 +3007,15 @@ fn memberships(world: &mut World, phone: &Phone, room: &RoomId, peer: Option<&Us
 
 /// Whom the user of `phone` wants to hear from, as far as it knows.
 fn wanted_peers(phone: &Phone) -> BTreeSet<UserId> {
-    let is_wanted = |chat: &ChatView| {
-        let doubtful = chat.alerts.iter().any(|alert| *alert != ChatAlert::ExtraAccount);
-        matches!(chat.state, ChatState::Requested | ChatState::Active) && !chat.blocked && !doubtful
-    };
+    let is_wanted =
+        |chat: &ChatView| matches!(chat.state, ChatState::Requested | ChatState::Active) && !is_doubtful(chat);
     let chats = phone.chats().into_iter().filter(is_wanted);
     chats.filter_map(|chat| chat.peer).collect()
+}
+
+/// Whether something stands against the peer of a chat.
+fn is_doubtful(chat: &ChatView) -> bool {
+    chat.blocked || chat.alerts.iter().any(|alert| *alert != ChatAlert::ExtraAccount)
 }
 
 /// 128 cases per property in CI; `PROPTEST_CASES` asks for more.

@@ -26,7 +26,7 @@ use super::jobs::{Finding, Outcome, Remote};
 use super::messages::Note;
 use super::state::{Core, Kept};
 use super::tasks::Task;
-use crate::chat::{Chat, ChatState};
+use crate::chat::{Chat, Standing};
 use crate::delivery::{Delivery, IncomingMsg, IncomingRecall, OutgoingStatus, Path, RECORD_MODULE, Unfinished};
 use crate::view;
 
@@ -114,10 +114,16 @@ impl Core {
     }
 
     /// Whether the peer's phone still has to hear of a message that the user
-    /// took back. An account that is not in the chat any more has no phone
-    /// with the message.
+    /// took back.
     fn tells_recall(&self, id: &ConversationId) -> bool {
-        self.chats.get(id).is_some_and(Chat::is_open) && self.lines.get(id).is_some_and(Delivery::owes_recall)
+        self.hears_recalls(id).is_some() && self.lines.get(id).is_some_and(Delivery::owes_recall)
+    }
+
+    /// A chat whose messages the peer's phone may have, as long as the peer is
+    /// who it was.
+    pub fn hears_recalls(&self, id: &ConversationId) -> Option<&Chat> {
+        let hears = |chat: &&Chat| chat.is_with_peer() && chat.standing == Standing::Proceed;
+        self.chats.get(id).filter(hears)
     }
 
     /// Whether this phone keeps track of the phones of `peer`.
@@ -182,7 +188,7 @@ impl Core {
         self.forget_files(id);
         let mut rest = self.lines.remove(id)?.end();
         let chat = self.chats.get(id)?;
-        if chat.state != ChatState::Active || chat.registration.is_none() {
+        if !chat.is_with_peer() || chat.registration.is_none() {
             rest.recalls.clear();
         }
         (rest != Unfinished::default()).then(|| TakenBack {

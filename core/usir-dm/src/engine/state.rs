@@ -286,6 +286,9 @@ pub(super) struct Core {
     pub awaits_first_sync: bool,
     /// What the server has of whom the user blocks.
     pub ignoring: IgnoreList,
+    /// The first sync has shown whether the server's push rule for nudges is
+    /// as the user wants it.
+    pub saw_nudge_rule: bool,
     /// The record key that the peer records are sealed with, as far as this
     /// phone knows.
     pub record_key: Option<RecordKey>,
@@ -353,6 +356,7 @@ impl Core {
             found: BTreeMap::new(),
             awaits_first_sync: true,
             ignoring: IgnoreList::default(),
+            saw_nudge_rule: false,
             record_key: None,
             lead: Lead::default(),
             reads_records: false,
@@ -409,8 +413,6 @@ impl Core {
         self.load_found(&conversations).await?;
         self.compare_ignore_list().await;
         self.count_rotations().await;
-        // Another phone or a backup may have left it otherwise.
-        self.tasks.schedule(Task::KeepNudgeRule, self.now());
 
         self.load_lines(&conversations).await?;
         self.load_files().await?;

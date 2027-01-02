@@ -75,7 +75,7 @@ impl Core {
         let list = list.unwrap_or_default();
         for user in list.difference(&self.ignoring.listed.clone()) {
             // Another app can have put the account itself there.
-            drop(self.block(user.clone(), None, true));
+            drop(self.block(user.clone(), None, true).await);
         }
         self.on_ignore_list(&list);
     }

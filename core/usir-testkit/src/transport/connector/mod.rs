@@ -214,6 +214,17 @@ impl FakeP2p {
         self.links_with(&[a, b])
     }
 
+    /// While `stalled`, nothing arrives of what `device` sends on the channels
+    /// that it has now ([`LoopbackLink::stall`]).
+    pub fn stall(&self, device: &DeviceTarget, stalled: bool) {
+        for session in lock(&self.shared.state).sessions.values() {
+            let sides = [&session.offerer, &session.answerer].into_iter().enumerate();
+            for (side, _) in sides.filter(|(_, end)| end.as_ref().is_some_and(|end| end.me == *device)) {
+                session.link.iter().for_each(|link| link.stall(side, stalled));
+            }
+        }
+    }
+
     fn links_with(&self, devices: &[&DeviceTarget]) -> Vec<LoopbackLink> {
         let state = lock(&self.shared.state);
         let has_end = |session: &Session, device: &DeviceTarget| {

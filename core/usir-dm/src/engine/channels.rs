@@ -368,7 +368,8 @@ impl Core {
         let now = self.now();
         let links = self.connections.values().map(|connection| &connection.link);
         // An offer that may go now waits for something else.
-        let of = |link: &Link| link.patience().or(link.next_offer().filter(|next| *next > now));
+        let next_offer = |link: &Link| link.next_offer().filter(|next| *next > now);
+        let of = |link: &Link| link.patience().or(link.receipt_due()).or(next_offer(link));
         links.filter_map(of).min()
     }
 
@@ -574,6 +575,20 @@ impl Core {
             None if known => self.deliver(id, |line, _| line.channel_closed()),
             None => {}
         }
+        self.heed_silence(id);
+    }
+
+    /// The channel of a chat may be dead when the peer confirms nothing on it
+    /// for a while. What the server may have goes there too then.
+    fn heed_silence(&mut self, id: &ConversationId) {
+        let (now, awaits) = (self.now(), self.lines[id].awaits_receipt());
+        let Some(connection) = self.connections.get_mut(id) else {
+            return;
+        };
+        connection.link.expects_receipt(awaits, now);
+        if awaits && connection.link.is_silent() {
+            self.deliver(id, |line, _| line.channel_silent());
+        }
     }
 
     /// What a step of a delivery has to send on the channel. The rest, which
@@ -649,6 +664,12 @@ impl Core {
         let Ok(body) = frame::decode(bytes) else {
             return;
         };
+        if matches!(
+            &body,
+            Body::Ack(_) | Body::Summary(_) | Body::Hello(Hello { summary: Some(_), .. })
+        ) {
+            connection.link.hears();
+        }
         match body {
             Body::Hello(hello) => {
                 connection.relay_file_limit = hello.relay_file_limit;

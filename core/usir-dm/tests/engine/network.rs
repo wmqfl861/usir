@@ -1015,7 +1015,7 @@ impl PushRules for Network {
     }
 
     async fn synced_push_rules(&self) -> Result<Option<Vec<PushRule>>> {
-        unused()
+        self.matrix.synced_push_rules().await
     }
 }
 

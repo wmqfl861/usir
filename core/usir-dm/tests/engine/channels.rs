@@ -424,13 +424,14 @@ fn what_was_on_a_channel_that_broke_goes_through_the_server() {
     let (mut world, alice, mut bob, chat, _shown) = connected();
     world.pass(MINUTE);
     world.close(&mut bob);
+    world.pass(NOTICED - SECOND);
     let id = world.send(&alice, &chat, "Hello").unwrap();
     assert_eq!(
         world.outgoing(&alice, &chat, &id),
         over(Path::Direct, OutgoingState::Sent)
     );
     // It is noticed after a while, and then nobody answers.
-    world.pass(NOTICED);
+    world.pass(SECOND);
     assert_eq!(world.outgoing(&alice, &chat, &id).state, OutgoingState::Pending);
     world.pass(SECOND * 2);
     let both = status_of(OutgoingState::Sent, [Path::Server, Path::Direct].into());
@@ -1313,10 +1314,9 @@ fn a_receipt_goes_only_once_the_message_is_saved() {
     bob.disk.set_full(false);
     world.pass(MINUTE);
     assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
-    assert_eq!(
-        world.outgoing(&alice, &chat, &id),
-        over(Path::Direct, OutgoingState::Delivered)
-    );
+    // Her phone did not wait for that long.
+    let both = status_of(OutgoingState::Delivered, [Path::Direct, Path::Server].into());
+    assert_eq!(world.outgoing(&alice, &chat, &id), both);
 }
 
 #[test]
