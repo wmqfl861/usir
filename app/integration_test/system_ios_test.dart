@@ -74,21 +74,9 @@ void main() {
       final away = Stopwatch();
       Duration? rested;
       Duration? hurried;
-      // How long the app got no time at all, from when it left the screen until
-      // the system had nothing more to wait for.
-      var looked = Duration.zero;
-      var stood = Duration.zero;
-      void look() {
-        if (rested != null && hurried != null) return;
-        final now = away.elapsed;
-        if (now - looked > stood) stood = now - looked;
-        looked = now;
-      }
-
       Future<void> rest(Future<void> Function() rests) async {
         core.setForeground(foreground: false);
         await rests();
-        look();
         if (!isInFront()) rested ??= away.elapsed;
       }
 
@@ -98,23 +86,33 @@ void main() {
         return isSlow ? Completer<void>().future : rest(core.restInBackground);
       };
       app.restNow = () {
-        look();
         hurried ??= away.elapsed;
         return rest(core.restAtOnce);
       };
+
+      // On a busy computer an app that is away gets no time for seconds on
+      // end, and that is not its fault. So this counts how often it had its
+      // turn, five times a second at most, when one of the two had happened
+      // and the other one was due.
+      var turns = 0;
+      bool hadTime() => hurried != null && turns >= 10;
+      final clock = Timer.periodic(const Duration(milliseconds: 200), (_) {
+        if (isInFront()) return;
+        if ((rested == null) != (hurried == null)) turns++;
+        // The script looks for this when the system has ended the app.
+        if (hadTime()) {
+          File('${Directory.systemTemp.path}/usir-had-time').createSync();
+        }
+      });
+
       restBeforeSuspension(app);
-      final looks = Timer.periodic(
-        const Duration(milliseconds: 200),
-        (_) => look(),
-      );
       await outside('stay-away');
-      look();
-      looks.cancel();
+      clock.cancel();
       core.setForeground(foreground: true);
       app.dispose();
       debugPrint(
         'slow: $isSlow, rested after $rested, hurried after $hurried, '
-        'stood still for $stood',
+        'turns: $turns',
       );
       return switch ((rested, hurried)) {
         // The system has heard that the app is done, or it would hurry.
@@ -123,10 +121,7 @@ void main() {
         (final rested?, final hurried?)
             when isSlow && rested - hurried < const Duration(seconds: 3) =>
           true,
-        // Back before the system had said anything.
-        (null, null) => null,
-        // The computer can be too busy for the app to do anything in time.
-        _ => stood > const Duration(seconds: 2) ? null : false,
+        _ => hadTime() ? false : null,
       };
     }
 

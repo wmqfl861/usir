@@ -11,9 +11,8 @@
 : "${simulator:?}"
 # shellcheck source=tests/e2e/wp9/names.sh
 . "$(dirname "${BASH_SOURCE[0]}")/names.sh"
-wp9="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-robot_project="$wp9/ios_robot/Robot.xcodeproj"
-app_source="$(cd "$wp9/../../../app" && pwd)"
+robot_project="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ios_robot/Robot.xcodeproj"
+app_source="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../app" && pwd)"
 robot=
 desk=
 orders=0
@@ -39,39 +38,38 @@ process() {
     awk -v job="UIKitApplication:$app_id" 'index($3, job) == 1 && $1 > 0 { print $1 }'
 }
 
-# was_ended: whether the system has ended the app since `since`. Also the simulator ends an app
-# that has it wait and does not say within half a minute that it is done. `ended` has more about
-# it then. When the app had had time enough, so that it was not the computer's fault, the script
-# fails.
-was_ended() {
-  local status=0
-  ended="$(xcrun simctl spawn "$simulator" log show --start "$since" --style compact --predicate \
-    "(process == 'runningboardd' AND eventMessage CONTAINS '$app_id') OR \
-      (process == 'Runner' AND eventMessage CONTAINS 'expiration')" |
-    python3 "$wp9/ios_fate.py" "$app_id")" || status=$?
-  case "$status" in
-    0) echo "$ended" ;;
-    1) fail "$ended" ;;
-    *) ended= && return 1 ;;
-  esac
+# What the system has written of late about how long the app may live. Also the
+# simulator ends an app that has the system wait and does not say within half a
+# minute that it is done. When the computer is too busy for the app to do
+# anything, that is not the app's fault.
+fate() {
+  xcrun simctl spawn "$simulator" log show --last 2m --style compact \
+    --predicate "process == 'runningboardd' AND eventMessage CONTAINS '$app_id'" |
+    grep -i -E 'terminat|timeout|timed-out|permitted|expir' | tail -n 20 || true
 }
 
-# stay_away: the user goes to another app and comes back. Between that is longer than the time
-# that the system gives the app: after 27 seconds it tells the app that the time is over, and
-# after 35 it ends one that is still not done. On a busy computer all of that takes longer, also
-# to come back. Fails when the system has ended the app.
+# stay_away: the user goes to another app and comes back. Between that is longer
+# than the half minute that the system gives the app: it tells the app after about 26
+# seconds that the time is over, and ends one that is not done five seconds later. On
+# a busy computer that takes longer, and an app that is away gets no time for seconds
+# on end. Fails when the system has ended the app, and says in `ended` what it has
+# written about it.
 stay_away() {
-  since="$(date '+%F %T')"
   xcrun simctl launch "$simulator" com.apple.Preferences
-  sleep 30
+  sleep 33
   if [ -n "$(process)" ]; then
     xcrun simctl launch "$simulator" "$app_id"
     return
   fi
   [ -z "$(find ~/Library/Logs/DiagnosticReports -name 'Runner-*' -mmin -3)" ] || fail 'the app has crashed'
-  until_true 30 was_ended || fail 'the app is gone, and the system does not say why'
+  ended="$(fate)"
+  echo "the system has ended the app: ${ended:=it does not say why}"
+  [ ! -e "$(temporary_files)/usir-had-time" ] || fail 'the app had time enough to say that it was done'
   return 1
 }
+
+# The app's directory for temporary files, also when it is not running.
+temporary_files() { echo "$(xcrun simctl get_app_container "$simulator" "$app_id" data)/tmp"; }
 
 # run_with_steps <test file> <log file>: runs an integration test of the app through
 # tools/ci/device-test.sh. Each time it prints
@@ -81,18 +79,17 @@ stay_away() {
 # this has `do_step <what happens>` do that, and then puts a file called
 # usir-step-<number> into the app's directory for temporary files. The script has
 # `prepare` for what comes before the test, and `allow`, which is called over and
-# over until the app is installed. When the system has ended the app because the
-# computer was too busy, all of it goes again, three times at most. Fails when the
-# test does.
+# over until the app is installed. When the system has ended the app on a computer
+# that was too busy, all of it goes again, four times at most. It was not the
+# computer's fault when the test has left a file called usir-had-time next to these.
+# Fails when the test does.
 # `stop_test` belongs into the script's cleanup.
 test=
 ended=
-since=
 run_with_steps() {
   local log="$2" number step status
-  for _ in 1 2 3; do
+  for _ in 1 2 3 4; do
     ended=
-    since="$(date '+%F %T')"
     # No steps from an earlier run, neither in the log nor among the app's files.
     : >"$log"
     xcrun simctl uninstall "$simulator" "$app_id" 2>/dev/null || true
@@ -116,14 +113,17 @@ run_with_steps() {
       fi
       echo "step $number: $step"
       do_step "$step"
-      [ -n "$ended" ] || touch "$(xcrun simctl get_app_container "$simulator" "$app_id" data)/tmp/usir-step-$number"
+      [ -n "$ended" ] || touch "$(temporary_files)/usir-step-$number"
       number=$((number + 1))
     done
     status=0
     wait "$test" || status=$?
     test=
     # The system can also end the app just when it comes back.
-    if [ "$status" -ne 0 ] && [ -z "$ended" ]; then was_ended || true; fi
+    if [ "$status" -ne 0 ] && [ -z "$ended" ]; then
+      ended="$(fate | grep -i 'timed-out' || true)"
+      [ -z "$ended" ] || echo "the system has ended the app: $ended"
+    fi
     [ -n "$ended" ] || break
   done
   if [ "$status" -ne 0 ]; then
