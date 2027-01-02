@@ -241,12 +241,13 @@ impl DeviceIdentity {
         }
     }
 
-    /// The reset on this device is not why another identity is there than
-    /// before: from now on the user hears that somebody else may have done it
+    /// The server has said that the account has another identity than the new
+    /// one of the reset on this device. So when this device does not hold that,
+    /// now or later, somebody else may have done it, and the user hears so
     /// ([`Concern::IdentityReplaced`](crate::standing::Concern::IdentityReplaced)).
     async fn was_not_taken(&self) -> Result<()> {
         match self.kept_reset().await? {
-            Some(mut reset) if reset.may_be_taken && self.crypto.held_master_key().await?.is_none() => {
+            Some(mut reset) if reset.may_be_taken => {
                 reset.may_be_taken = false;
                 self.keep_reset(&reset).await
             }

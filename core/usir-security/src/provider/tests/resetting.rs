@@ -812,6 +812,36 @@ fn what_somebody_else_did_meanwhile_is_said() {
     });
 }
 
+/// The server refused the new identity or never heard of it, and the user left
+/// it at that. When somebody else gives the account another one later, the user
+/// hears of it at once.
+#[test]
+fn what_the_user_gave_up_hides_nothing_later() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        for (is_key, seed) in [(false, 1685), (true, 1686)] {
+            let what = format!("key identity: {is_key}");
+            let before = with_everything(&setup, is_key, seed).await;
+            let (phone, user) = (&before.phone, before.phone.user_id());
+            let verified = verified(&setup, phone, given(is_key)).await.unwrap();
+            let refused = ReauthCredential::new("not a credential".to_owned());
+            for (credential, is_heard) in [(&refused, true), (&verified.credential, false)] {
+                if !is_heard {
+                    harness.network.break_after(0, false);
+                }
+                let given_up = phone.identity.finish_reset(&verified.pending, credential).await;
+                given_up.unwrap_err();
+                assert!(harness.network.mend(), "{what}");
+                assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+            }
+            setup.server.show_identity(&user, &MasterKey::new("another")).unwrap();
+            let concerns = phone.identity.standing().await.unwrap().concerns;
+            assert_eq!(concerns, [Concern::IdentityReplaced], "{what}");
+        }
+    });
+}
+
 /// A phone that never had the account's identity, and whose user has nothing
 /// that brings it back, starts over all the same.
 #[test]
