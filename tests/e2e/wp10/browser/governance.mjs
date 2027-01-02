@@ -307,6 +307,7 @@ need("join", await call("POST", `/_matrix/client/v3/join/${q(space)}`, { token: 
 await eventually(async () => (await joined(forgetful, channel)) === "joined");
 // It goes by a name there, with a picture.
 const nickname = `小红 ${run}`;
+const portrait = await upload(forgetful, PNG, "image/png");
 need(
   "take a name in the channel",
   await call(
@@ -316,7 +317,7 @@ need(
       body: {
         membership: "join",
         displayname: nickname,
-        avatar_url: await upload(forgetful, PNG, "image/png"),
+        avatar_url: portrait,
       },
       token: forgetful.token,
     },
@@ -952,7 +953,8 @@ try {
   );
 
   await page.locator("main .filters select").selectOption("media");
-  await logEntries.first().getByText("删除文件").waitFor({ timeout: WAIT_MS });
+  // The newest: the picture of who sent the files, which was looked at last.
+  await logEntries.filter({ hasText: portrait }).first().waitFor({ timeout: WAIT_MS });
   const onFiles = await logEntries.allInnerTexts();
   /** Whether what was done to a file is this, the last thing first. */
   const didTo = (uri, ...titles) => {
@@ -968,6 +970,7 @@ try {
     "and of the picture that was kept, the look and the deletion",
     didTo(withdrawn.uri, "删除文件", "查看文件的内容"),
   );
+  check("and the look at the picture of who sent them", didTo(portrait, "查看文件的内容"));
 
   // -- what the page did not do ------------------------------------------------------
   await idle(page);

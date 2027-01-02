@@ -406,18 +406,18 @@ check(
     == ["verified", "unverified", "unverified"],
     got(st, res),
 )
+check(
+    "it goes to carol's server too",
+    res.get("recipients")
+    == [{"kind": "this_server"}, {"kind": "peer_server", "server_name": "hs2.usir.test"}],
+    res.get("recipients"),
+)
 st, res = admin("GET", f"/reports/{dm_report}")
 people = res.get("report", {}).get("people")
 check(
     "the operator sees what carol calls herself in that chat, and nothing of alice",
     people == [{"user_id": carol_id, "name": carol_name}],
     people,
-)
-check(
-    "it goes to carol's server too",
-    res.get("recipients")
-    == [{"kind": "this_server"}, {"kind": "peer_server", "server_name": "hs2.usir.test"}],
-    res.get("recipients"),
 )
 st, res = report({**dm_body, "forward": False, "evidence": []}, alice)
 check(
