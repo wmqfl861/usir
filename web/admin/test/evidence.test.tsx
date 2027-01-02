@@ -6,7 +6,13 @@ import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import { type EvidenceItem, EvidenceList } from "../src/evidence.tsx";
-import { COMMON_TEXT as C, FILE_TEXT as F, formatSize, MEDIA_TEXT as M } from "../src/strings.ts";
+import {
+  COMMON_TEXT as C,
+  EVIDENCE_LABELS,
+  FILE_TEXT as F,
+  formatSize,
+  MEDIA_TEXT as M,
+} from "../src/strings.ts";
 import { called, dom } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
 
@@ -119,6 +125,13 @@ describe("the files in a reported message", () => {
     });
   });
 
+  it("are opened with the key in the message, whose sender vouches for what comes out", async () => {
+    show(PICTURE);
+    server.answer("POST", `${API}/media/hs2.usir.test/Picture/view`, 200, new Uint8Array([1, 2]));
+    page.click(page.button(F.show, files()[0]));
+    await page.shows(F.other);
+  });
+
   it("are not there for a message without any", () => {
     show({ msgtype: "m.text", body: "你好" });
     expect(root.querySelector(".attachments")).toBeNull();
@@ -156,6 +169,23 @@ describe("the files in a reported message", () => {
     });
     expect(stated(files()[0])).toBe(`[U+202E]gpj.${"😀".repeat(75)}… ${"x".repeat(80)}…`);
     expect(root.textContent).not.toContain("\u202E");
+  });
+});
+
+describe("who wrote what was reported from a private chat", () => {
+  const facts = () => root.querySelector(".meta")?.textContent?.split(" · ");
+
+  it.each([
+    ["reported", C.fromReported],
+    ["reporter", C.fromReporter],
+  ] as const)("is said of each message: %s", (from, said) => {
+    show({ body: "加我赚钱" }, { type: "direct", status: "unverified", from });
+    expect(facts()).toEqual([EVIDENCE_LABELS.unverified, said]);
+  });
+
+  it("is not said of one that has its sender", () => {
+    show({ msgtype: "m.text", body: "加我赚钱" }, { sender: "@bob:hs2.usir.test" });
+    expect(facts()).toEqual([EVIDENCE_LABELS.verified, C.checkedHere, "@bob:hs2.usir.test"]);
   });
 });
 

@@ -118,6 +118,9 @@ abstract final class UsirErrorCodes {
   static const String directoryAssertionInvalid =
       'USIR_DIRECTORY_ASSERTION_INVALID';
 
+  /// directory (owner wp10), HTTP 409
+  static const String directoryChanged = 'USIR_DIRECTORY_CHANGED';
+
   /// directory (owner wp10), HTTP 404
   static const String directoryNotListed = 'USIR_DIRECTORY_NOT_LISTED';
 
@@ -249,6 +252,7 @@ abstract final class UsirErrorCodes {
     devBadRequest,
     devInvalidLocalpart,
     directoryAssertionInvalid,
+    directoryChanged,
     directoryNotListed,
     directoryRejected,
     directoryUnavailable,

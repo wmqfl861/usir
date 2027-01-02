@@ -12,7 +12,7 @@ import {
   USIR_GOVERNANCE_NOT_SUSPENDED,
 } from "../../shared/error_codes.ts";
 import { ApiError } from "./api.ts";
-import { DirectoryError, type ListingStatus } from "./directory.ts";
+import { DirectoryError, isOutdated, type ListingStatus } from "./directory.ts";
 import type { Action } from "./governance.ts";
 import { LANGUAGE, type Language } from "./language.ts";
 import type { ReportReason } from "./reports.ts";
@@ -358,6 +358,9 @@ export function directoryNotice(error: unknown): string {
   if (error instanceof DirectoryError) {
     if (error.noDirectory) {
       return DIRECTORY_TEXT.noDirectory;
+    }
+    if (isOutdated(error)) {
+      return DIRECTORY_TEXT.changed;
     }
     switch (error.status) {
       case 0:

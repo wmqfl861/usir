@@ -24,6 +24,7 @@ fn routes(space_id: &str) -> Vec<(&'static str, String, Option<Value>)> {
     vec![
         ("GET", "/admin/v1/session".into(), None),
         ("GET", "/admin/v1/listings".into(), None),
+        ("GET", format!("/admin/v1/listings/{HS2}/{space_id}"), None),
         (
             "PATCH",
             format!("/admin/v1/listings/{HS2}/{space_id}"),
@@ -429,6 +430,7 @@ async fn operators_remove_restore_and_approve_communities() {
         json!({"v": 1, "listed": "no"}),
         json!({"v": 1, "listed": false, "note": "长".repeat(1001)}),
         json!({"v": 1, "listed": false, "note": "冒用\0"}),
+        json!({"v": 1, "listed": false, "revision": 1}),
     ] {
         let (status, _) = dir.admin("PATCH", &path, Some(bad.clone())).await;
         assert_eq!(status, 400, "{bad}");
@@ -673,15 +675,15 @@ async fn refused_servers_keywords_and_categories() {
             Some(json!({"v": 1, "items": [HS2]})),
         )
         .await;
-    assert_eq!((status, list), (200, json!({"v": 1, "items": [HS2]})));
+    assert_eq!((status, &list["items"]), (200, &json!([HS2])));
     assert_eq!(
         dir.status(HS2, &listed.id).await.as_deref(),
         Some("rejected_server")
     );
     assert!(dir.search(&[("q", "夜跑")]).await.is_empty());
     assert_eq!(dir.search(&[("q", "摄影")]).await, vec![other.id.clone()]);
-    let (_, list) = dir.admin("GET", "/admin/v1/rejected_servers", None).await;
-    assert_eq!(list, json!({"v": 1, "items": [HS2]}));
+    let read = dir.admin("GET", "/admin/v1/rejected_servers", None).await;
+    assert_eq!(read, (200, list));
     // Taken off the list, it is pulled again.
     let (status, _) = dir
         .admin(
@@ -701,6 +703,7 @@ async fn refused_servers_keywords_and_categories() {
         json!({"v": 1, "items": [1]}),
         json!({"v": 1, "items": HS2}),
         json!({"v": 1}),
+        json!({"v": 1, "items": [], "revision": 1}),
     ] {
         let (status, _) = dir
             .admin("PUT", "/admin/v1/rejected_servers", Some(bad.clone()))
@@ -710,11 +713,12 @@ async fn refused_servers_keywords_and_categories() {
 
     // Keywords: listed communities that match move to review.
     let (_, list) = dir.admin("GET", "/admin/v1/keywords", None).await;
-    assert_eq!(list, json!({"v": 1, "items": []}));
+    assert_eq!(list["items"], json!([]));
     for bad in [
         json!({"v": 1, "items": [""]}),
         json!({"v": 1, "items": ["长".repeat(256)]}),
         json!({"v": 1, "items": ["扫\0街"]}),
+        json!({"v": 1, "items": ["扫街"], "revision": null}),
     ] {
         let (status, _) = dir
             .admin("PUT", "/admin/v1/keywords", Some(bad.clone()))
@@ -777,7 +781,7 @@ async fn refused_servers_keywords_and_categories() {
         .admin(
             "PUT",
             "/admin/v1/categories",
-            Some(json!({"v": 1, "version": 99, "categories": categories})),
+            Some(json!({"v": 1, "version": before["version"], "categories": categories})),
         )
         .await;
     assert_eq!(status, 200);
@@ -793,18 +797,23 @@ async fn refused_servers_keywords_and_categories() {
         dir.admin("GET", "/admin/v1/categories", None).await,
         (200, set.clone())
     );
-    for bad in [
-        json!([{"key": "x"}]),
-        json!([{"key": "x", "names": {"zh-Hans": "游\0戏", "en": "Games"}}]),
+    for (version, bad) in [
+        (json!(1), json!([{"key": "x"}])),
+        (
+            json!(1),
+            json!([{"key": "x", "names": {"zh-Hans": "游\0戏", "en": "Games"}}]),
+        ),
+        (json!("1"), categories),
     ] {
-        let (status, _) = dir
-            .admin(
-                "PUT",
-                "/admin/v1/categories",
-                Some(json!({"v": 1, "version": 1, "categories": bad})),
-            )
+        let body = json!({"v": 1, "version": version, "categories": bad});
+        let (status, got) = dir
+            .admin("PUT", "/admin/v1/categories", Some(body.clone()))
             .await;
-        assert_eq!(status, 400, "{bad}");
+        assert_eq!(
+            (status, got["errcode"].as_str()),
+            (400, Some("M_INVALID_PARAM")),
+            "{body}"
+        );
     }
 
     assert_eq!(
@@ -1165,8 +1174,8 @@ async fn pages_of_the_log_stay_where_they_are() {
     let set = async |count: usize| {
         let words: Vec<String> = (0..count).map(|i| format!("w{i}")).collect();
         let by = Operator {
-            session_id: ADMIN_SESSION,
             now: dir.clock.now_ms(),
+            ..by_operator()
         };
         dir.store.set_keywords(&words, by).await.expect("keywords");
     };
@@ -1429,6 +1438,7 @@ async fn operators_work_through_the_report_queue() {
         json!({"v": 1}),
         json!({"v": 1, "state": "closed"}),
         json!({"state": "open"}),
+        json!({"v": 1, "state": "open", "revision": {}}),
     ] {
         let (status, _) = dir.admin("PUT", &path, Some(bad.clone())).await;
         assert_eq!(status, 400, "{bad}");
@@ -1680,6 +1690,11 @@ async fn paths_and_queries_that_cannot_be_read_get_a_matrix_error() {
         ("GET", "/admin/v1/reports/%FF".into(), None),
         ("PUT", "/admin/v1/reports/%FF".into(), Some(open)),
         ("GET", "/admin/v1/actions?target=a&target=b".into(), None),
+        (
+            "GET",
+            format!("/admin/v1/listings/%ED%A0%BC/{}", listed.id),
+            None,
+        ),
         (
             "PATCH",
             format!("/admin/v1/listings/%ED%A0%BC/{}", listed.id),

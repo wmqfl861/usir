@@ -197,11 +197,13 @@ check("on: carol starts a private chat with alice", st == 200, (st, res.get("err
 answer = got(join(HS1, alice, res.get("room_id", ""), "hs3.usir.test"))
 check("on: alice accepts it", answer == (200, None), answer)
 answer = got(join(HS3, dave, space, "hs1.usir.test"))
+# hs3 is in the space already, with carol: it joins him itself and then tells hs1.
+seen = membership_becomes(HS1, alice, space, dave_id, "join")
 answer2 = got(join(HS3, dave, chat, "hs1.usir.test"))
 check(
     "on: dave joins alice's community and its chat channel",
     answer == answer2 == (200, None) and membership(HS1, alice, chat, dave_id) == "join",
-    (answer, answer2),
+    (answer, seen, answer2),
 )
 e = send(HS3, dave, chat, "dave in the community")
 check("on: dave's message reaches alice", shown(chat, e, "dave in the community"))

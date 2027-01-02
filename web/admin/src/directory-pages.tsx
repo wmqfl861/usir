@@ -17,6 +17,7 @@ import {
   type DirectoryApi,
   DirectoryError,
   type DirectoryReport,
+  isOutdated,
   LISTING_STATUSES,
   type ListingEntry,
   type ListingStatus,
@@ -43,6 +44,8 @@ import { Failure, NoteForm, ReasonFilter, useFailure as useNotice } from "./ui.t
 
 const MAX_ITEM = 255;
 const MAX_NAME = 64;
+/** How often a change is made to a list that others change at the same time. */
+const MAX_TRIES = 5;
 const CATEGORY_KEY_RE = /^[a-z][a-z0-9_]{0,31}$/;
 
 interface CallProps {
@@ -102,6 +105,28 @@ export function DirectoryPage({ page, api, ...props }: DirectoryPageProps) {
 /** The notice of the last failed call to the directory. */
 function useFailure(onSessionEnded: () => void) {
   return useNotice(onSessionEnded, directoryNotice);
+}
+
+/**
+ * Changes what was read at ``path``. Where that is another by now than ``body`` says with its
+ * revision, the directory does nothing: ``show`` gets what is there now, and the error is
+ * thrown as any other, so that the operator looks at it before deciding again.
+ */
+async function decide<T>(
+  directory: DirectoryApi,
+  method: "PATCH" | "PUT",
+  path: string,
+  body: object,
+  show: (now: T) => void,
+): Promise<T> {
+  try {
+    return await directory.call<T>(method, path, body);
+  } catch (error) {
+    if (isOutdated(error)) {
+      show(await directory.call<T>("GET", path));
+    }
+    throw error;
+  }
 }
 
 // ---- Communities and the review queue -----------------------------------------------
@@ -267,14 +292,25 @@ function Entry({
     action === "note" && entry.status === "removed" ? D.editRemoval : ACTION_LABELS[action];
   /** What is off, or goes off now: its owner may be told why. */
   const removing = acting === "remove" || (acting === "note" && entry.status === "removed");
-  const submit = async (action: Action, note: string) => {
-    const body: { v: 1; listed: true; note?: string } = { v: 1, listed: true };
-    if (note !== "" || action === "note") {
-      body.note = note;
-    }
+  const submit = async (action: Action, written: Written, listed: boolean) => {
+    const body = {
+      ...written,
+      listed,
+      // It goes off whatever it says by now, or could put that off by changing all the time.
+      revision: action === "remove" ? undefined : entry.revision,
+    };
     clear();
     try {
-      onChanged(await directory.call<ListingEntry>("PATCH", listingPath(entry), body));
+      const path = listingPath(entry);
+      onChanged(
+        await decide<ListingEntry>(directory, "PATCH", path, body, (now) => {
+          onChanged(now);
+          // What was written stays, except for an approval: that is for what was read.
+          if (action === "approve" || now.status !== entry.status) {
+            setActing(null);
+          }
+        }),
+      );
       setActing(null);
     } catch (error) {
       fail(error);
@@ -298,20 +334,16 @@ function Entry({
         <RemovalForm
           entry={entry}
           label={labelOf(acting)}
-          directory={directory}
-          onDone={(changed) => {
-            onChanged(changed);
-            setActing(null);
-          }}
-          fail={fail}
-          clear={clear}
+          onSubmit={(written) => submit(acting, written, false)}
           onCancel={() => setActing(null)}
         />
       ) : (
         <NoteForm
           label={ACTION_LABELS[acting]}
           initial={acting === "note" ? (entry.note ?? "") : ""}
-          onSubmit={(note) => submit(acting, note)}
+          onSubmit={(note) =>
+            submit(acting, { v: 1, ...((note !== "" || acting === "note") && { note }) }, true)
+          }
           onCancel={() => setActing(null)}
         />
       )}
@@ -324,37 +356,22 @@ function Entry({
 function RemovalForm({
   entry,
   label,
-  directory,
-  onDone,
-  fail,
-  clear,
+  onSubmit,
   onCancel,
 }: {
   entry: ListingEntry;
   label: string;
-  directory: DirectoryApi;
-  onDone: (entry: ListingEntry) => void;
-  fail: (error: unknown) => void;
-  clear: () => void;
+  onSubmit: (written: Written) => Promise<void>;
   onCancel: () => void;
 }) {
   const isOff = entry.status === "removed";
-  const submit = async (written: Written) => {
-    // What is left out stays as it is, so what was written before and is empty now is sent.
-    const body = { listed: false, ...(isOff && { note: "", told: {} }), ...written };
-    clear();
-    try {
-      onDone(await directory.call<ListingEntry>("PATCH", listingPath(entry), body));
-    } catch (error) {
-      fail(error);
-    }
-  };
   return (
     <ToldForm
       about="listing"
       label={label}
       written={isOff ? entry : {}}
-      onSubmit={submit}
+      // What is left out stays as it is, so what was written before and is empty now is sent.
+      onSubmit={(written) => onSubmit({ ...(isOff && { note: "", told: {} }), ...written })}
       onCancel={onCancel}
     />
   );
@@ -553,21 +570,36 @@ function ReportEntry({
     setActing(null);
   };
   const submit = async (action: Exclude<ReportAction, "remove">, note: string) => {
-    const body: { v: 1; state: "open" | "resolved"; note?: string } = {
+    const body = {
       v: 1,
       state: action === "resolve" ? "resolved" : action === "reopen" ? "open" : report.state,
+      ...((note !== "" || action === "note") && { note }),
+      revision: report.revision,
     };
-    if (note !== "" || action === "note") {
-      body.note = note;
-    }
     clear();
     try {
       const path = `/reports/${segment(report.id)}`;
-      const updated = await directory.call<DirectoryReport>("PUT", path, body);
+      const updated = await decide<DirectoryReport>(directory, "PUT", path, body, (now) => {
+        onChanged(now);
+        // What was written stays, unless the report is where it was to go already.
+        if (action !== "note" && now.state !== report.state) {
+          setActing(null);
+        }
+      });
       // The answer has the entry as the directory has it now; keep the old one otherwise.
       done(
         updated.listing === undefined && listing !== undefined ? { ...updated, listing } : updated,
       );
+    } catch (error) {
+      fail(error);
+    }
+  };
+  const takeDown = async (community: ListingEntry, written: Written) => {
+    clear();
+    try {
+      const body = { ...written, listed: false };
+      const path = listingPath(community);
+      done({ ...report, listing: await directory.call<ListingEntry>("PATCH", path, body) });
     } catch (error) {
       fail(error);
     }
@@ -624,10 +656,7 @@ function ReportEntry({
           <RemovalForm
             entry={listing}
             label={D.removeCommunity}
-            directory={directory}
-            onDone={(entry) => done({ ...report, listing: entry })}
-            fail={fail}
-            clear={clear}
+            onSubmit={(written) => takeDown(listing, written)}
             onCancel={() => setActing(null)}
           />
         )
@@ -671,7 +700,7 @@ function StringListPage({
   /** What stands in the form to begin with. */
   first?: string | undefined;
 }) {
-  const [items, setItems] = useState<string[] | null>(null);
+  const [list, setList] = useState<StringList | null>(null);
   const [draft, setDraft] = useState(first);
   /** What an entry has to be, and the line that is none if there are others. */
   const [problem, setProblem] = useState<{ text: string; line?: string } | null>(null);
@@ -684,12 +713,12 @@ function StringListPage({
 
   useEffect(() => {
     let cancelled = false;
-    setItems(null);
+    setList(null);
     clear();
     directory.call<StringList>("GET", path).then(
       (list) => {
         if (!cancelled) {
-          setItems(list.items);
+          setList(list);
         }
       },
       (error: unknown) => {
@@ -703,15 +732,28 @@ function StringListPage({
     };
   }, [directory, path, round]);
 
-  const store = async (next: string[]) => {
+  /** Makes a ``change`` to the list that was ``read``, or to the one there is now: whatever
+   * others have added or deleted since stays so. */
+  const store = async (read: StringList, change: (items: string[]) => string[]) => {
     setSaved(false);
     setBusy(true);
     clear();
     try {
-      const list = await directory.call<StringList>("PUT", path, { v: 1, items: next });
-      setItems(list.items);
-      setSaved(true);
-      return true;
+      let now = read;
+      for (let tries = MAX_TRIES; ; tries -= 1) {
+        const body = { v: 1, items: change(now.items), revision: now.revision };
+        try {
+          setList(await directory.call<StringList>("PUT", path, body));
+          setSaved(true);
+          return true;
+        } catch (error) {
+          if (tries === 1 || !isOutdated(error)) {
+            throw error;
+          }
+          now = await directory.call<StringList>("GET", path);
+          setList(now);
+        }
+      }
     } catch (error) {
       fail(error);
       return false;
@@ -722,7 +764,7 @@ function StringListPage({
 
   const add = async (event: Event) => {
     event.preventDefault();
-    if (items === null) {
+    if (list === null) {
       return;
     }
     const read = kind === "server" ? blockedServerEntry : asKeyword;
@@ -733,13 +775,13 @@ function StringListPage({
       setProblem(wrong !== undefined && lines.length > 1 ? { text, line: wrong } : { text });
       return;
     }
-    const next = [...new Set([...items, ...lines.flatMap((line) => read(line) ?? [])])];
-    if (next.length === items.length) {
+    const added = lines.flatMap((line) => read(line) ?? []);
+    if (added.every((item) => list.items.includes(item))) {
       setProblem({ text: D.duplicate });
       return;
     }
     setProblem(null);
-    if (await store(next)) {
+    if (await store(list, (items) => [...new Set([...items, ...added])])) {
       // What was typed meanwhile stays.
       setDraft((now) => (now === draft ? "" : now));
     }
@@ -748,8 +790,7 @@ function StringListPage({
   return (
     <Fragment>
       <p class="hint">{kind === "server" ? D.serverHint : D.keywordHint}</p>
-      <p class="hint">{D.listHint}</p>
-      {items === null ? (
+      {list === null ? (
         <NotRead failure={failure} again={() => setRound(round + 1)} />
       ) : (
         <Fragment>
@@ -780,17 +821,17 @@ function StringListPage({
               {problem.text}
             </p>
           )}
-          {items.length === 0 ? (
+          {list.items.length === 0 ? (
             <p>{D.empty}</p>
           ) : (
             <ul class="items">
-              {items.map((item) => (
+              {list.items.map((item) => (
                 <li key={item}>
                   <span>{item}</span>{" "}
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => store(items.filter((i) => i !== item))}
+                    onClick={() => store(list, (items) => items.filter((i) => i !== item))}
                   >
                     {D.delete}
                   </button>
@@ -818,6 +859,8 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
   /** The rows as they were saved last: nothing has been changed since if these are ``rows``. */
   const [saved, setSaved] = useState<Category[] | null>(null);
   const [busy, setBusy] = useState(false);
+  /** They are others by now than those that were read: what is here cannot be saved. */
+  const [outdated, setOutdated] = useState(false);
   const [round, setRound] = useState(0);
   const { failure, fail, clear } = useFailure(onSessionEnded);
 
@@ -829,6 +872,7 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
         if (!cancelled) {
           setCurrent(list);
           setRows(list.categories.map(copyCategory));
+          setOutdated(false);
         }
       },
       (error: unknown) => {
@@ -884,6 +928,7 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
       setRows((now) => (now === rows ? stored : now));
       setSaved(stored);
     } catch (error) {
+      setOutdated(isOutdated(error));
       fail(error);
     } finally {
       setBusy(false);
@@ -898,6 +943,14 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
       <p class="hint">{D.categoriesHint}</p>
       <p class="meta">{D.categoriesVersion(current.version)}</p>
       <Failure text={failure} />
+      {outdated && (
+        <p class="actions">
+          <button type="button" onClick={() => setRound(round + 1)}>
+            {D.reload}
+          </button>
+          <span class="hint">{D.categoriesReload}</span>
+        </p>
+      )}
       <div class="table">
         <table>
           <thead>

@@ -299,6 +299,7 @@ describe("after deleting messages", () => {
     const body = await called(server, "POST", DELETIONS, 2);
     expect(body).toMatchObject({ event_ids: [id(2)] });
     await vi.waitFor(() => expect(root.textContent).not.toContain(D.brokeOff));
+    expect(root.textContent).not.toContain(D.gone(0));
   });
 
   it("says why the server deletes nothing", async () => {
