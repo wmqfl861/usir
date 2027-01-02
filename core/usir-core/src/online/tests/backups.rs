@@ -16,6 +16,7 @@ use usir_types::secret_store::codes::LOCKED;
 use usir_types::{Archive, ConversationId, MessageId, Timestamp};
 
 use super::*;
+use crate::SystemClock;
 use crate::backup_files::BackupFile;
 use crate::backup_files::tests::put_file;
 use crate::test_phone::{BOB, KEY, KEY_NAME, SEED_NAME, code_for, from_words, keys_phone, list};
@@ -326,7 +327,15 @@ async fn a_backup_needs_the_account_at_hand() {
     assert_eq!(write(backup, &path).await.unwrap_err().code, codes::CLOSED);
     world.log_in(&app.account, ALICE).await.unwrap();
     let backup = app.online.for_backup().await.unwrap();
+    let account = app.account.states();
     drop(app);
+    // What was under way can hold the account for another moment.
+    for _ in 0..2000 {
+        if account.has_changed().is_err() {
+            break;
+        }
+        SystemClock.sleep(Duration::from_millis(5)).await;
+    }
     assert_eq!(write(backup, &path).await.unwrap_err().code, codes::CLOSED);
     assert!(!path.exists());
 }
