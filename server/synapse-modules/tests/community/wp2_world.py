@@ -111,7 +111,8 @@ class Server:
 
 class Phone:
     """An app that makes its rooms only from what its syncs say. Like ours it keeps what it knew
-    of a room when its user leaves, and goes on from there when they come back."""
+    of a room when its user leaves, with what changed until then, and goes on from there when they
+    come back."""
 
     def __init__(self, user: User) -> None:
         self._user = user
@@ -138,18 +139,23 @@ class Phone:
         self._since = body["next_batch"]
         rooms = body.get("rooms", {})
         for part in ("leave", "invite", "knock"):
-            for room_id in rooms.get(part, {}):
+            for room_id, news in rooms.get(part, {}).items():
                 if room_id in self.rooms:
                     self._left[room_id] = self.rooms.pop(room_id)
                 self.waits.pop(room_id, None)
-                if part != "leave":
+                if part == "leave":
+                    self._learn(self._left.setdefault(room_id, {}), news)
+                else:
                     self.waits[room_id] = part
         for room_id, news in rooms.get("join", {}).items():
             self.waits.pop(room_id, None)
-            known = self.rooms.setdefault(room_id, self._left.pop(room_id, {}))
-            for event in news["state_after"]["events"]:
-                known[(event["type"], event["state_key"])] = event["event_id"]
+            self._learn(self.rooms.setdefault(room_id, self._left.pop(room_id, {})), news)
         return self._since != since
+
+    @staticmethod
+    def _learn(known: dict[tuple[str, str], str], news: dict[str, Any]) -> None:
+        for event in news["state_after"]["events"]:
+            known[(event["type"], event["state_key"])] = event["event_id"]
 
     def differences(self, server: Server) -> list[str]:
         ours = "SELECT room_id, membership FROM current_state_events WHERE type = ?"
