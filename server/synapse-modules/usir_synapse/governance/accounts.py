@@ -18,6 +18,10 @@ wins, as soon as this API looks at the account:
 - a suspended row whose account Synapse shows deactivated (a deactivation interrupted
   after Synapse's call, or the owner deleting the account) becomes deactivated.
 
+What is done about one account is done one after the other (``Turns``), and who asks about
+it in between waits: each of these takes more than one step, and a deactivation long
+enough for another operator to restore the account meanwhile, and to be told that it is.
+
 Only accounts of this server (``USIR_GOVERNANCE_NOT_LOCAL``), never the service
 account; a deactivated account is only shown (404 for the actions). A suspension takes
 effect at once: Synapse refuses what the account would send or change, the usage check
@@ -63,6 +67,7 @@ from usir_synapse.governance.admin import (
     note_in,
 )
 from usir_synapse.governance.told import NOTHING, Told, note_and_told
+from usir_synapse.governance.turns import Turns
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -272,6 +277,7 @@ class Accounts:
         self._log = log
         self._clock_ms = clock_ms
         self._service_user_id = service_user_id
+        self._turns = Turns()
 
     def check_local(self, user_id: str) -> None:
         if len(user_id) > 255 or USER_ID_RE.fullmatch(user_id) is None:
@@ -280,8 +286,8 @@ class Accounts:
             raise UsirError(USIR_GOVERNANCE_NOT_LOCAL)
 
     async def _look(self, user_id: str) -> tuple[Any, Sanction | None]:
-        """Synapse's user info and the row, made to agree (see the module docstring)."""
-        self.check_local(user_id)
+        """Synapse's user info and the row, made to agree (see the module docstring), in
+        the account's turn."""
         info = await self._api.get_userinfo_by_id(user_id)
         if info is None:
             raise SynapseError(404, "no such account", Codes.NOT_FOUND)
@@ -298,7 +304,7 @@ class Accounts:
             row = replace(row, state=DEACTIVATED, since_ts=now, deactivated_ts=now)
         elif state == SUSPENDED:
             new = self._suspension(user_id, now, None, NOTHING)
-            if row is None:  # also between the two steps of suspend, when the app asks then
+            if row is None:  # or another process is between the two steps of suspend
                 logger.info("a suspension without a row: its appeal period starts now")
                 return await self._sanctions.add(new)
             row = new
@@ -343,7 +349,9 @@ class Accounts:
         return self._body(user_id, info, row)
 
     async def get(self, user_id: str) -> dict[str, Any]:
-        info, row = await self._look(user_id)
+        self.check_local(user_id)
+        async with self._turns.of(user_id):
+            info, row = await self._look(user_id)
         return self._body(user_id, info, row)
 
     async def page(self, state: str, cursor: str | None) -> dict[str, Any]:
@@ -356,7 +364,10 @@ class Accounts:
             info = await self._api.get_userinfo_by_id(row.user_id)
             if info is None:  # Synapse never forgets accounts; a row of another database
                 continue
-            current = await self._reconcile(row.user_id, info, row)
+            current: Sanction | None = row
+            if state_of(info) != row.state:
+                async with self._turns.of(row.user_id):
+                    info, current = await self._look(row.user_id)
             if current is not None and current.state == state:
                 items.append(self._body(row.user_id, info, current))
         answer: dict[str, Any] = {"v": 1, "items": items}
@@ -369,7 +380,8 @@ class Accounts:
         info = await self._api.get_userinfo_by_id(user_id)
         if info is None or state_of(info) != SUSPENDED:
             return {}
-        _info, row = await self._look(user_id)
+        async with self._turns.of(user_id):
+            _info, row = await self._look(user_id)
         if row is None or row.state != SUSPENDED:  # lifted meanwhile
             return {}
         times = {"since_ts": row.suspended_ts, "appeal_until_ts": row.appeal_until_ts}
@@ -379,6 +391,12 @@ class Accounts:
         self.check_local(user_id)
         if user_id == self._service_user_id:
             raise SynapseError(400, "the service account cannot be suspended", Codes.INVALID_PARAM)
+        async with self._turns.of(user_id):
+            return await self._suspend(who, user_id, note, told)
+
+    async def _suspend(
+        self, who: str, user_id: str, note: str | None, told: Told
+    ) -> dict[str, Any]:
         info, row = await self._look(user_id)
         if info.is_deactivated:
             raise SynapseError(404, "the account is deactivated", Codes.NOT_FOUND)
@@ -405,6 +423,11 @@ class Accounts:
         await self._sanctions.put(row, along=self._log.along(who, lambda _: entries))
 
     async def unsuspend(self, who: str, user_id: str) -> dict[str, Any]:
+        self.check_local(user_id)
+        async with self._turns.of(user_id):
+            return await self._unsuspend(who, user_id)
+
+    async def _unsuspend(self, who: str, user_id: str) -> dict[str, Any]:
         info, _row = await self._look(user_id)
         if info.is_deactivated:
             raise SynapseError(404, "the account is deactivated", Codes.NOT_FOUND)
@@ -416,6 +439,11 @@ class Accounts:
         return await self._fresh_body(user_id, None)
 
     async def deactivate(self, who: str, user_id: str, note: str | None) -> dict[str, Any]:
+        self.check_local(user_id)
+        async with self._turns.of(user_id):
+            return await self._deactivate(who, user_id, note)
+
+    async def _deactivate(self, who: str, user_id: str, note: str | None) -> dict[str, Any]:
         info, row = await self._look(user_id)
         if info.is_deactivated:
             if row is not None:  # done already, by this API or after a suspension

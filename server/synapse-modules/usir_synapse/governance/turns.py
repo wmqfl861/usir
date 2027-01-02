@@ -26,6 +26,24 @@ async def turn(lock: DeferredLock) -> AsyncIterator[None]:
             lock.release()
 
 
+class Turns:
+    """A ``turn`` for each name: who comes in the same one waits, the others do not."""
+
+    def __init__(self) -> None:
+        #: Those in use; nothing stays of a name once nobody is at it.
+        self._locks: dict[str, DeferredLock] = {}
+
+    @asynccontextmanager
+    async def of(self, name: str) -> AsyncIterator[None]:
+        lock = self._locks.setdefault(name, DeferredLock())
+        try:
+            async with turn(lock):
+                yield
+        finally:
+            if not lock.locked and self._locks.get(name) is lock:
+                del self._locks[name]
+
+
 class FirstRead:
     """A list by which nothing is decided before it has been read.
 

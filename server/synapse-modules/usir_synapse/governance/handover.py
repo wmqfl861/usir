@@ -12,14 +12,16 @@ The task ``governance_handover`` announces the report (``receiveReport``: the ot
 server's ``/_usir/public/v1/reports/inbound`` through Synapse's federation client, or
 the directory's ``/v1/reports`` at its configured URL), again with backoff while the
 token is valid (1 hour); a recipient that answers another 4xx than 429 is not asked
-again. Several recipients are told at once, each of them of one report after the other,
-so that a slow one holds up only its own. The recipient fetches the details back with
-the token (``fetchReport``, the token in the body): once only. The copy never names the
-reporter; it carries the content when the evidence key sealed it, and the message keys
-only for the server holding the room, while this server has them: they go after that
-server's pickup or when the hour is over, and a restart loses them, so the recipient then
-keeps this server's results. After a restart the announcements that did not get through
-get new tokens, with the same end.
+again. One that took the announcement and has not come for the report some minutes later
+is told again, too: it drops an announcement when its fetch fails, and forgets it when it
+is restarted before that. Several recipients are told at once, each of them of one report
+after the other, so that a slow one holds up only its own. The recipient fetches the
+details back with the token (``fetchReport``, the token in the body): once only. The copy
+never names the reporter; it carries the content when the evidence key sealed it, and the
+message keys only for the server holding the room, while this server has them: they go
+after that server's pickup or when the hour is over, and a restart loses them, so the
+recipient then keeps this server's results. After a restart the reports that were not
+picked up yet get new tokens, with the same end.
 
 Inbound (``Inbound``). ``receiveReport`` answers at once and queues the fetch; the task
 ``governance_inbound_reports`` fetches from the named server through Synapse's
@@ -121,6 +123,9 @@ TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 TTL_MS = 60 * 60 * 1000
 FIRST_RETRY_MS = 30_000
 MAX_RETRY_MS = 10 * 60 * 1000
+#: How long a recipient that took the announcement has to pick the report up, until it is
+#: told again.
+PICKUP_WAIT_MS = 10 * 60 * 1000
 TASK = "governance_handover"
 TASK_INTERVAL_MS = 30_000
 #: Recipients told at once.
@@ -348,11 +353,14 @@ class HandoverStore:
             "usir_governance_handovers_due", _next_due_txn, now_ms, tuple(without)
         )
 
-    async def announced(self, report_id: str, kind: str, now_ms: int) -> None:
+    async def announced(self, report_id: str, kind: str, now_ms: int, again_ts: int) -> None:
+        """The recipient took the announcement. It is told again at ``again_ts``, unless it
+        has picked the report up by then, or even before it answered."""
         await self._update(
-            "UPDATE usir_governance_handovers SET announced_ts = ?, next_try_ts = NULL"
+            "UPDATE usir_governance_handovers SET announced_ts = ?,"
+            " next_try_ts = CASE WHEN picked_up_ts IS NULL THEN ? END"
             " WHERE report_id = ? AND kind = ?",
-            (now_ms, report_id, kind),
+            (now_ms, again_ts, report_id, kind),
         )
 
     async def failed(
@@ -456,7 +464,7 @@ class _Pending:
     """What the database never holds of a report's hand-overs."""
 
     expires_ms: int
-    #: Pickup tokens by kind of recipient, until it took the announcement.
+    #: Pickup tokens by kind of recipient, until it picked the report up.
     tokens: dict[str, str] = field(default_factory=dict)
     #: The message key behind each result, for the copy of the server holding the room.
     keys: list[MessageKey | None] = field(default_factory=list)
@@ -578,8 +586,8 @@ class Handovers:
             return
         token = pending.tokens.get(h.kind)
         if token is None:
-            # After a restart: the announcement never got through, so nobody has the old
-            # token. A new one, with the same end.
+            # After a restart. The recipient may have the old token, and goes by the one of
+            # the last announcement. A new one, with the same end.
             token = new_token()
             await self.store.retoken(h.report_id, h.kind, token_hash(token))
             pending.tokens[h.kind] = token
@@ -606,8 +614,7 @@ class Handovers:
                 "" if retry is not None else ", not asking again",
             )
             return
-        await self.store.announced(h.report_id, h.kind, now)
-        pending.tokens.pop(h.kind, None)
+        await self.store.announced(h.report_id, h.kind, now, now + PICKUP_WAIT_MS)
         logger.info("report %s announced to the %s", h.report_id, h.kind)
 
     def _sender(self, h: Handover) -> Callable[[dict[str, Any]], Awaitable[Any]] | None:
@@ -644,8 +651,10 @@ class Handovers:
             raise token_invalid()
         copy = self.copy(report, kind)
         pending = self._pending.get(report_id)
-        if pending is not None and kind in HOLDERS:
-            pending.keys = []  # the server holding the room has them now
+        if pending is not None:
+            pending.tokens.pop(kind, None)
+            if kind in HOLDERS:
+                pending.keys = []  # the server holding the room has them now
         logger.info("report %s picked up by the %s", report_id, kind)
         return 200, {"v": 1, "report": copy}
 
