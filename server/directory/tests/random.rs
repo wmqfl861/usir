@@ -25,7 +25,7 @@ const STEPS: usize = 200;
 const SERVERS: [&str; 2] = ["hs1.example", "hs2.example"];
 /// Submissions that are pulled at once at the same time; further ones wait for the worker.
 const PLACES: usize = 3;
-/// What the operators sometimes look for, and names with and without it.
+/// What the operators sometimes look for.
 const KEYWORD: &str = "赌";
 const NAMES: [&str; 6] = [
     "围棋社",
@@ -33,8 +33,10 @@ const NAMES: [&str; 6] = [
     "登山队",
     "摄影协会",
     "赌石交流",
-    "赌马消息",
+    "賭馬消息",
 ];
+/// The names that have the keyword, one of them in traditional characters.
+const MATCHING: std::ops::RangeInclusive<usize> = 4..=5;
 
 const MINUTE_MS: i64 = 60 * 1000;
 /// `recheck.lease_ms`: as long as this a pull that nobody finishes keeps the next one.
@@ -122,7 +124,7 @@ impl Community {
     }
 
     fn filter(&mut self, filtered: bool) {
-        let matches = filtered && NAMES[self.name].contains(KEYWORD);
+        let matches = filtered && MATCHING.contains(&self.name);
         if self.shown == Shown::Listed && matches && self.approved != Some(self.name) {
             self.shown = Shown::Held;
         }

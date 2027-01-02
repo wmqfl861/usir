@@ -24,6 +24,7 @@ pub mod admin;
 pub mod api;
 pub mod canonical;
 pub mod card;
+pub mod chinese;
 pub mod clock;
 pub mod config;
 pub mod discovery;
