@@ -223,6 +223,8 @@ pub(super) struct Core {
     pub strangers: BTreeMap<UserId, Vec<Stranger>>,
     /// How many syncs are over since the engine started.
     pub syncs: u64,
+    /// How long the phone had been running when the last one was.
+    pub heard: Option<Duration>,
     /// Those who wait until the archive has everything that the syncs which
     /// are over brought.
     pub synced: Vec<oneshot::Sender<()>>,
@@ -323,6 +325,7 @@ impl Core {
             later: BTreeMap::new(),
             strangers: BTreeMap::new(),
             syncs: 0,
+            heard: None,
             synced: Vec::new(),
             brought: BTreeSet::new(),
             recorded: BTreeSet::new(),

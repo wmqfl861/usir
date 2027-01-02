@@ -25,8 +25,8 @@ use usir_types::matrix::DeviceTarget;
 use usir_types::signaling::{ByeReason, IncomingSignal, SessionId, SignalBody};
 use usir_types::transport::{ConnectAttempt, ConnectRequest, codes};
 use usir_types::{
-    Clock, ConnectionKind, ConversationId, DeviceKey, MasterKey, MessageId, NetworkState, Result, Timestamp, Transport,
-    UsirError,
+    Clock, ConnectionKind, ConversationId, DeviceKey, ErrorKind, MasterKey, MessageId, NetworkState, Result, Timestamp,
+    Transport, UsirError,
 };
 
 use super::clock::moved;
@@ -454,6 +454,7 @@ impl Core {
         };
         match what {
             What::Begun(Ok(attempt)) => self.begun(&chat, number, attempt),
+            What::Begun(Err(error)) if never_left(&error) => self.close(&chat, Link::unsent),
             What::Begun(Err(error)) => {
                 self.lost(&chat);
                 self.on_no_way(&chat, &error);
@@ -867,6 +868,13 @@ impl Core {
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
     }
+}
+
+/// Whether an offer did not even get to the server of this account, for
+/// which the peer and the ways to it are not to blame.
+fn never_left(error: &UsirError) -> bool {
+    let is_about_peer = [codes::CONNECT_FAILED, codes::UNREACHABLE].contains(&error.code.as_str());
+    matches!(error.kind, ErrorKind::Network | ErrorKind::Unavailable) && !is_about_peer
 }
 
 /// Ends an attempt that nobody waits for any more. Its channel can be up

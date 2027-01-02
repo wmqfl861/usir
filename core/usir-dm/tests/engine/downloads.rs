@@ -454,10 +454,7 @@ fn a_copy_from_while_the_peer_was_blocked_confirms_the_message() {
     world.pass(MINUTE);
     world.sync_all(&[&alice, &bob]);
     let both_ways = |state| status_of(state, [Path::Direct, Path::Server].into());
-    assert_eq!(
-        world.outgoing(&alice, &chat, &message),
-        both_ways(OutgoingState::Sent)
-    );
+    assert_eq!(world.outgoing(&alice, &chat, &message), both_ways(OutgoingState::Sent));
     gate.open();
     world.sync_all(&[&bob, &alice]);
     assert_eq!(

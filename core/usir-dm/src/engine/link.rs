@@ -217,6 +217,13 @@ impl Link {
         }
     }
 
+    /// The offer did not leave this phone: its server is away. That says
+    /// nothing about the peer.
+    pub fn unsent(&mut self) {
+        self.way = Way::Nothing;
+        self.away = true;
+    }
+
     /// The attempt or the channel is over.
     pub fn over(&mut self, now: Timestamp) {
         match std::mem::replace(&mut self.way, Way::Nothing) {
@@ -349,6 +356,23 @@ mod tests {
     }
 
     /// By a hundred seconds here, back and ahead again.
+    #[test]
+    fn an_offer_that_never_left_says_nothing_about_the_peer() {
+        for misses in [0, 3] {
+            let mut link = link(true);
+            link.misses = misses;
+            let pause = if misses == 0 { 30 } else { 120 };
+            for n in 0..20 {
+                let now = at(n * pause);
+                assert!(link.may_offer(now));
+                link.offers(n, now);
+                link.unsent();
+                assert_eq!(link.patience(), None, "messages do not wait for the server");
+                assert_eq!(link.next_offer(), Some(at((n + 1) * pause)));
+            }
+        }
+    }
+
     #[test]
     fn nothing_takes_longer_when_the_clock_is_set() {
         let mut link = link(true);
