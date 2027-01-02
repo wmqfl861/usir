@@ -715,6 +715,17 @@ impl Inner {
             // Whoever it went out to while they were an admin can confirm it.
             out.to
                 .retain(|user, delivery| delivery.went.is_some() || to.contains(user));
+            // It went out to somebody who is no longer one of those it is for:
+            // this device does not send it to them again, so it no longer waits
+            // to, which would leave something due for good. The record stays
+            // only so that they can still confirm it.
+            for (user, delivery) in &mut out.to {
+                if !to.contains(user) && delivery.held_back.is_some() {
+                    delivery.held_back = None;
+                    delivery.next = None;
+                    delivery.failed = 0;
+                }
+            }
             for user in to {
                 let delivery = match everyone {
                     true => out.to.entry(user.clone()).or_default(),
