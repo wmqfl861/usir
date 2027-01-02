@@ -236,6 +236,71 @@ def test_listing_an_invite_only_community_is_refused(community: tuple[Server, st
     assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
 
 
+def test_an_invite_only_community_is_not_listed(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    write(server, OWNER, space_id, ev.SETTINGS, settings(server, space_id, join_mode="invite"))
+    listing = {"v": 1, "listed": True, "category": "books", "tags": ["读书"], "lang": "zh"}
+    error = refused(server, OWNER, space_id, ev.LISTING, listing)
+    assert (error.code, error.errcode) == (403, "USIR_COMMUNITY_UNSUPPORTED_CHANGE")
+    write(server, OWNER, space_id, ev.LISTING, {**listing, "listed": False})
+
+
+def test_who_cannot_be_an_admin_or_the_owner(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    service, guest = server.module.ctx.service.user_id, "@guest:hs2.usir.test"
+    resolve(server.api.update_room_membership(OWNER, guest, space_id, "invite"))
+    for nobody in (OWNER, service, guest, "@stranger:hs1.usir.test"):
+        error = refused(server, OWNER, space_id, ev.ROLES, {"v": 1, "admins": [nobody]})
+        assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+    to_service = settings(server, space_id, owner=service)
+    error = refused(server, OWNER, space_id, ev.SETTINGS, to_service)
+    assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+
+
+def test_two_channels_never_have_the_same_key(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    current = server.api.room(space_id).content(ev.CHANNELS)["channels"]
+    books = {"key": "books", "name": "书", "kind": "chat", "order": 10}
+    twice = [*current, books, {**books, "name": "又是书", "order": 11}]
+    error = refused(server, OWNER, space_id, ev.CHANNELS, {"v": 1, "channels": twice})
+    assert error.errcode == "USIR_COMMUNITY_INVALID_STATE"
+
+
+def test_a_dissolved_community_takes_no_change(community: tuple[Server, str]) -> None:
+    server, space_id = community
+    now = server.api.clock.now_ms
+    write(server, OWNER, space_id, ev.DISSOLVED, {"v": 1, "dissolved_ts": now})
+    # Before the reconciler has taken anybody's rights: the space says so already.
+    for event_type, content in (
+        (ev.SETTINGS, settings(server, space_id, retention_days=30)),
+        (ev.ROLES, {"v": 1, "admins": []}),
+        (ev.MUTE_ALL, {"v": 1, "enabled": True}),
+        (ev.DISSOLVED, {"v": 1, "dissolved_ts": now + 1}),
+    ):
+        error = refused(server, OWNER, space_id, event_type, content)
+        assert error.errcode == "USIR_COMMUNITY_UNSUPPORTED_CHANGE"
+
+
+def test_what_was_said_before_somebody_came_is_hidden_from_them_only_in_the_chats(
+    community: tuple[Server, str],
+) -> None:
+    server, space_id = community
+
+    def who_sees() -> dict[str, str]:
+        return {
+            key: server.api.room(room_id).content(plan.HISTORY)["history_visibility"]
+            for key, room_id in channels(server, space_id).items()
+        }
+
+    shared = dict.fromkeys(("announcements", "files", "general"), "shared")
+    assert who_sees() == shared
+    for visible, chat in ((False, "joined"), (True, "shared")):
+        changed = settings(server, space_id, history_visible=visible)
+        write(server, OWNER, space_id, ev.SETTINGS, changed)
+        server.settle()
+        assert who_sees() == {**shared, "general": chat}
+
+
 def test_a_listing_takes_only_a_category_key_of_the_directory(
     community: tuple[Server, str],
 ) -> None:
