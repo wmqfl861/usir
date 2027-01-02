@@ -75,3 +75,35 @@ async fn refused_servers_lose_their_ports() {
     store.pool().close().await;
     db.drop_database().await;
 }
+
+/// Whoever goes back to an earlier version of the directory is told so, before it
+/// writes into tables it does not know. Starting the same version again changes nothing.
+#[tokio::test]
+async fn a_database_of_a_later_version_is_refused() {
+    let db = TestDb::new().await;
+    let store = Store::connect(&db.url, 2).await.expect("connect");
+    let applied = async || -> Vec<(i32, i64)> {
+        sqlx::query_as("SELECT version, applied_ts FROM schema_migrations ORDER BY version")
+            .fetch_all(store.pool())
+            .await
+            .expect("versions")
+    };
+    store.migrate(START_MS).await.expect("migrate");
+    let mut versions = applied().await;
+    store.migrate(START_MS + 1).await.expect("migrate again");
+    assert_eq!(applied().await, versions);
+
+    let later = (versions.len() as i32 + 1, START_MS + 2);
+    sqlx::query("INSERT INTO schema_migrations (version, applied_ts) VALUES ($1, $2)")
+        .bind(later.0)
+        .bind(later.1)
+        .execute(store.pool())
+        .await
+        .expect("a later version");
+    versions.push(later);
+    let refused = store.migrate(START_MS + 3).await.expect_err("refused");
+    assert!(refused.to_string().contains("newer version"), "{refused}");
+    assert_eq!(applied().await, versions);
+    store.pool().close().await;
+    db.drop_database().await;
+}

@@ -4,7 +4,7 @@
 // Publish, change and take down; a changed announcement is shown again as new. Titles and
 // bodies are plain text, rendered as text with their line breaks.
 
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import {
   type Announcement,
   type AnnouncementFields,
@@ -16,6 +16,7 @@ import {
   sizeOf,
 } from "./announcements.ts";
 import { type AdminApi, segment } from "./api.ts";
+import { Entries, Reload, useLongList } from "./long-list.tsx";
 import {
   ANNOUNCEMENT_TEXT as A,
   announcementNotice,
@@ -39,39 +40,23 @@ interface Answer {
 const kib = (bytes: number): string => (bytes / 1024).toFixed(1);
 
 export function AnnouncementsPage({ api, onSessionEnded }: AnnouncementsPageProps) {
-  const [items, setItems] = useState<Announcement[] | null>(null);
-  const [round, setRound] = useState(0);
-  const listing = useFailure(onSessionEnded, announcementNotice);
-
-  useEffect(() => {
-    let cancelled = false;
-    setItems(null);
-    listing.clear();
-    api.call<{ v: 1; items: Announcement[] }>("GET", "/announcements").then(
-      (answer) => {
-        if (!cancelled) {
-          setItems(newestFirst(answer.items));
-        }
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          setItems([]);
-          listing.fail(error);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api, round]);
+  const list = useLongList({
+    read: async () => {
+      const answer = await api.call<{ v: 1; items: Announcement[] }>("GET", "/announcements");
+      return { items: newestFirst(answer.items) };
+    },
+    of: [api],
+    keyOf: (announcement) => announcement.id,
+    onSessionEnded,
+    noticeOf: announcementNotice,
+  });
 
   /** A published or changed announcement goes where its new ts puts it. */
   const put = (announcement: Announcement) =>
-    setItems((current) =>
-      newestFirst([...(current ?? []).filter((a) => a.id !== announcement.id), announcement]),
+    list.change((items) =>
+      newestFirst([...items.filter((item) => item.id !== announcement.id), announcement]),
     );
-  const removed = (id: string) =>
-    setItems((current) => (current ?? []).filter((item) => item.id !== id));
+  const removed = (id: string) => list.change((items) => items.filter((item) => item.id !== id));
 
   const publish = async (fields: AnnouncementFields) => {
     put((await api.call<Answer>("POST", "/announcements", fields)).announcement);
@@ -92,31 +77,22 @@ export function AnnouncementsPage({ api, onSessionEnded }: AnnouncementsPageProp
       <section>
         <h3>{A.list}</h3>
         <p class="filters">
-          <button type="button" onClick={() => setRound(round + 1)}>
-            {C.reload}
-          </button>
+          <Reload list={list} />
         </p>
-        <Failure text={listing.failure} />
-        {items === null && <p class="state">{C.loading}</p>}
-        {items !== null && listing.failure === null && (
-          <p class="meta usage">{A.usage(items.length, kib(sizeOf(items)))}</p>
+        {list.items !== null && list.failure === null && (
+          <p class="meta usage">{A.usage(list.items.length, kib(sizeOf(list.items)))}</p>
         )}
-        {items !== null && items.length === 0 && listing.failure === null && <p>{C.empty}</p>}
-        {items !== null && items.length > 0 && (
-          <ul class="entries">
-            {items.map((item) => (
-              <li key={item.id}>
-                <AnnouncementEntry
-                  announcement={item}
-                  api={api}
-                  onSessionEnded={onSessionEnded}
-                  onChanged={put}
-                  onRemoved={removed}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
+        <Entries list={list}>
+          {(item) => (
+            <AnnouncementEntry
+              announcement={item}
+              api={api}
+              onSessionEnded={onSessionEnded}
+              onChanged={put}
+              onRemoved={removed}
+            />
+          )}
+        </Entries>
       </section>
     </>
   );

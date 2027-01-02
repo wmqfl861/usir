@@ -1090,21 +1090,6 @@ impl Store {
             .fetch_one(&mut *change.tx)
             .await?;
         let entry = entry_from_row(&row)?;
-        if entry.status == Status::Listed
-            && let Some(card) = &entry.card
-        {
-            // An approved listing gets its tokens back from the stored card.
-            let (tokens, name_tokens) = card_tokens(card);
-            sqlx::query(
-                "UPDATE entries SET tokens = $3, name_tokens = $4 WHERE server_name = $1 AND space_id = $2",
-            )
-            .bind(server_name)
-            .bind(space_id)
-            .bind(&tokens)
-            .bind(&name_tokens)
-            .execute(&mut *change.tx)
-            .await?;
-        }
         let target = format!("{server_name} {space_id}");
         if action != NOTE || entry.admin_note != before.admin_note {
             change.record(action, &[&target]).await?;

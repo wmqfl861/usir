@@ -10,6 +10,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { type Account, type AccountAnswer, type Listed, validUserId } from "./governance.ts";
+import { Entries, Reload, useLongList } from "./long-list.tsx";
 import type { Go } from "./places.ts";
 import {
   ACCOUNT_TEXT as A,
@@ -22,7 +23,7 @@ import {
 } from "./strings.ts";
 import { Before, Owned } from "./subject.tsx";
 import { ToldForm, ToldNote, type Written } from "./told.tsx";
-import { ConfirmForm, Failure, NoteForm, useFailure } from "./ui.tsx";
+import { ActionButton, ConfirmForm, Failure, NoteForm, useFailure } from "./ui.tsx";
 
 export interface AccountsPageProps {
   api: AdminApi;
@@ -46,57 +47,23 @@ export function AccountsPage({
   const [draft, setDraft] = useState(about ?? "");
   const [problem, setProblem] = useState<string | null>(null);
   const [found, setFound] = useState<Account | null>(null);
+  const [busy, setBusy] = useState(false);
   const lookup = useFailure(onSessionEnded, accountNotice);
 
   const [state, setState] = useState<ListState>("suspended");
-  const [items, setItems] = useState<Account[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
-  const listing = useFailure(onSessionEnded, accountNotice);
-
-  const read = (from: string | null) => {
-    const query = new URLSearchParams({ state });
-    if (from !== null) {
-      query.set("cursor", from);
-    }
-    return api.call<Listed<Account>>("GET", `/accounts?${query.toString()}`);
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    setItems(null);
-    listing.clear();
-    read(null).then(
-      (page) => {
-        if (!cancelled) {
-          setItems(page.items);
-          setCursor(page.next_cursor ?? null);
-        }
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          setItems([]);
-          listing.fail(error);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api, state, round]);
-
-  const more = async () => {
-    if (cursor === null) {
-      return;
-    }
-    try {
-      const page = await read(cursor);
-      setItems((current) => [...(current ?? []), ...page.items]);
-      setCursor(page.next_cursor ?? null);
-    } catch (error) {
-      listing.fail(error);
-    }
-  };
+  const list = useLongList({
+    read: (from) => {
+      const query = new URLSearchParams({ state });
+      if (from !== null) {
+        query.set("cursor", from);
+      }
+      return api.call<Listed<Account>>("GET", `/accounts?${query.toString()}`);
+    },
+    of: [api, state],
+    keyOf: (account) => account.user_id,
+    onSessionEnded,
+    noticeOf: accountNotice,
+  });
 
   const find = async () => {
     const userId = draft.trim();
@@ -107,10 +74,13 @@ export function AccountsPage({
       return;
     }
     setProblem(null);
+    setBusy(true);
     try {
       setFound((await api.call<AccountAnswer>("GET", `/accounts/${segment(userId)}`)).account);
     } catch (error) {
       lookup.fail(error);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -122,8 +92,8 @@ export function AccountsPage({
 
   const changed = (account: Account) => {
     setFound((current) => (current?.user_id === account.user_id ? account : current));
-    setItems((current) =>
-      (current ?? []).map((item) => (item.user_id === account.user_id ? account : item)),
+    list.change((items) =>
+      items.map((item) => (item.user_id === account.user_id ? account : item)),
     );
   };
 
@@ -161,7 +131,9 @@ export function AccountsPage({
               onInput={(event) => setDraft((event.currentTarget as HTMLInputElement).value)}
             />
           </label>{" "}
-          <button type="submit">{A.find}</button>
+          <button type="submit" disabled={busy}>
+            {A.find}
+          </button>
         </form>
         {problem !== null && (
           <p class="notice" role="alert">
@@ -183,25 +155,9 @@ export function AccountsPage({
               <option value="deactivated">{A.deactivatedList}</option>
             </select>
           </label>{" "}
-          <button type="button" onClick={() => setRound(round + 1)}>
-            {C.reload}
-          </button>
+          <Reload list={list} />
         </p>
-        <Failure text={listing.failure} />
-        {items === null && <p class="state">{C.loading}</p>}
-        {items !== null && items.length === 0 && listing.failure === null && <p>{C.empty}</p>}
-        {items !== null && items.length > 0 && (
-          <ul class="entries">
-            {items.map((item) => (
-              <li key={item.user_id}>{entry(item)}</li>
-            ))}
-          </ul>
-        )}
-        {cursor !== null && (
-          <button type="button" onClick={more}>
-            {C.more}
-          </button>
-        )}
+        <Entries list={list}>{(item) => entry(item)}</Entries>
       </section>
     </>
   );
@@ -386,9 +342,7 @@ function AccountEntry({
       {action === null && account.state === "suspended" && (
         <>
           <p class="actions">
-            <button type="button" onClick={() => run("DELETE", `${path}/suspension`)}>
-              {A.unsuspend}
-            </button>
+            <ActionButton label={A.unsuspend} onPress={() => run("DELETE", `${path}/suspension`)} />
             <button type="button" onClick={() => open("note")}>
               {A.editNote}
             </button>

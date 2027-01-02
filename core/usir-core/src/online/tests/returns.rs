@@ -4,9 +4,14 @@
 //! day. iOS suspends the app in between, and everything that works for the
 //! account is made anew.
 
+use std::future::poll_fn;
+use std::pin::pin;
+use std::task::Poll;
+
 use usir_security::provider::Recovery;
 use usir_testkit::clock::PhoneClock;
 use usir_types::crypto::RECOVERY_NOTE_EVENT_TYPE;
+use usir_types::error::codes;
 
 use super::modules::{PASSWORD, SECOND, TENTH, in_time, time_goes_by};
 use super::security::Heard;
@@ -40,30 +45,32 @@ impl App {
         &self,
         world: &World,
         see: impl Fn() -> S,
-        call: impl AsyncFn() -> usir_types::Result<T>,
+        call: impl Future<Output = usir_types::Result<T>>,
     ) {
-        loop {
-            let before = see();
-            let goes_on = async {
-                let done = call().await;
-                assert!(see() != before, "it has changed nothing");
-                done
-            };
-            let stops = async {
-                while see() == before {
-                    tokio::task::yield_now().await;
-                }
-                self.host.set_lifecycle(LifecycleState::Background);
-                takes(world, TENTH, self.online.rest_at_once()).await;
-            };
-            let (done, ()) = futures::join!(goes_on, stops);
-            self.host.set_lifecycle(LifecycleState::Foreground);
-            self.shows(Connection::Connected).await;
-            // On a slow machine it may have been done by then.
-            if done.is_err() {
-                return;
+        let matrix = world.server.matrix();
+        // So it comes back to here before each thing that it does.
+        matrix.have_stores_take_turns();
+        let (before, mut call) = (see(), pin!(call));
+        poll_fn(|cx| {
+            assert!(call.as_mut().poll(cx).is_pending(), "it is done already");
+            match see() == before {
+                true => Poll::Pending,
+                false => Poll::Ready(()),
             }
-        }
+        })
+        .await;
+        // It gets no further, however long the app takes to stop.
+        matrix.stand_still(true);
+        self.host.set_lifecycle(LifecycleState::Background);
+        let ends = async {
+            let cut = call.await;
+            matrix.stand_still(false);
+            cut
+        };
+        let (cut, _) = futures::join!(ends, takes(world, TENTH, self.online.rest_at_once()));
+        assert_eq!(cut.err().map(|error| error.code), Some(codes::TIMEOUT.to_owned()));
+        self.host.set_lifecycle(LifecycleState::Foreground);
+        self.shows(Connection::Connected).await;
     }
 
     /// Whether it has done everything for the identity of the account, if that
@@ -211,12 +218,11 @@ async fn what_was_cut_off_goes_on() {
     app.settles(&world).await;
 
     let noted = || matrix.account_data(&user, RECOVERY_NOTE_EVENT_TYPE);
-    app.is_cut_off(&world, noted, async || app.online.set_recovery(PASSWORD).await)
-        .await;
+    app.is_cut_off(&world, noted, app.online.set_recovery(PASSWORD)).await;
     heard.is(|now| now.recovery == Some(Recovery::Missing)).await;
 
     let shown = || matrix.shown_identity(&user);
-    let starts_over = async || {
+    let starts_over = async {
         let key = app.login().device.crypto.generate_recovery_key().unwrap();
         let reauth = app.starts_over(key.expose()).await;
         let code = code_for(&world, &reauth).await;

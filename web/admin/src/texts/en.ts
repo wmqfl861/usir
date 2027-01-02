@@ -20,6 +20,8 @@ export const TEXT = {
   signedInAs: (actor: string, until: string) => `Signed in as ${actor} until ${until}`,
   logOut: "Sign out",
   loggedOut: "You are signed out.",
+  stillSignedIn: (until: string) =>
+    `Signing out did not work: this browser is still signed in. Check your connection and press “Sign out” again. Otherwise it stays signed in until ${until}.`,
   notFound: "There is no such page.",
 } as const;
 

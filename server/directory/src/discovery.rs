@@ -279,6 +279,16 @@ mod tests {
         }
     }
 
+    /// The `.well-known` files of a server that moves: a new one each time it is asked for.
+    struct Moving(Mutex<Vec<Option<&'static str>>>);
+
+    impl WellKnown for Moving {
+        fn fetch<'a>(&'a self, _: &'a str) -> crate::net::BoxFuture<'a, Option<String>> {
+            let next = self.0.lock().expect("files").pop().expect("another file");
+            Box::pin(async move { next.map(str::to_owned) })
+        }
+    }
+
     fn discovery(dns: StaticDns, well_known: &[(&str, &str)]) -> Discovery {
         let fetcher = HttpFetcher::new(&FetchConfig::default(), Arc::new(dns)).expect("fetcher");
         let wk = FixedWellKnown(
@@ -413,6 +423,66 @@ mod tests {
             "https://bad.example.com:8448/"
         );
         assert!(d.resolve("not a name").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn srv_records_that_lead_nowhere_do_not_count() {
+        let mut dns = StaticDns::default();
+        for (host, record) in [
+            // What a server without this service says.
+            ("none.example.com", srv(".", 443, 0, 0)),
+            ("empty.example.com", srv("", 443, 0, 0)),
+            ("port.example.com", srv("fed.example.com", 0, 0, 0)),
+        ] {
+            dns.srv
+                .insert(format!("_matrix-fed._tcp.{host}"), vec![record]);
+        }
+        let d = discovery(dns, &[]);
+        for host in ["none", "empty", "port"] {
+            let e = d
+                .resolve(&format!("{host}.example.com"))
+                .await
+                .expect("the default port");
+            assert_eq!(e.base.as_str(), format!("https://{host}.example.com:8448/"));
+            assert_eq!(e.connect_to, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_moves_is_found_again() {
+        // Taken from the end.
+        let files = vec![
+            Some("c.example:8003"),
+            None,
+            Some("b.example"),
+            Some("a.example:8001"),
+        ];
+        let fetcher = HttpFetcher::new(&FetchConfig::default(), Arc::new(StaticDns::default()))
+            .expect("fetcher");
+        let clock = ManualClock::new(0);
+        let d = Discovery::new(
+            fetcher,
+            Arc::new(Moving(Mutex::new(files))),
+            BTreeMap::new(),
+            Arc::new(clock.clone()),
+        );
+        let place = async || {
+            let e = d.resolve("example.org").await.expect("found");
+            let (host, port) = (e.base.host_str().map(str::to_owned), e.base.port());
+            format!("{}:{}", host.expect("host"), port.expect("port"))
+        };
+        // Asked for once a day; where there was no file, after an hour.
+        for (kept_for, found) in [
+            (CACHE_MS, "a.example:8001"),
+            (CACHE_MS, "b.example:8448"),
+            (ERROR_CACHE_MS, "example.org:8448"),
+            (CACHE_MS, "c.example:8003"),
+        ] {
+            assert_eq!(place().await, found);
+            clock.advance(kept_for - 1);
+            assert_eq!(place().await, found);
+            clock.advance(1);
+        }
     }
 
     #[tokio::test]

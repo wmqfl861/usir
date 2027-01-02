@@ -171,6 +171,17 @@ async fn a_submission_that_waits_for_the_worker_is_not_forgotten() {
     assert_eq!(dir.status(HS1, &a.id).await.as_deref(), Some("listed"));
     dir.advance(0).await;
     assert_eq!(dir.status(HS1, &a.id).await.as_deref(), Some("delisted"));
+
+    // Nor is one of a community that the directory did not know, which was hidden when the
+    // first pull asked.
+    let b = space(HS1, 2);
+    let late = Late::start(&dir, &hs1, &b, Answer::Status(404)).await;
+    hs1.list(&b, named(&b, "象棋社"));
+    assert_eq!(dir.submit(HS1, &b.id).await, (202, json!({"v": 1})));
+    late.arrives().await;
+    assert_eq!(dir.status(HS1, &b.id).await.as_deref(), Some("pending"));
+    dir.advance(0).await;
+    assert_eq!(dir.search(&[]).await, [b.id.as_str()]);
     dir.finish().await;
 }
 

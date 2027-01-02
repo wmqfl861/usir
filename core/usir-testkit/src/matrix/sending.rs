@@ -23,7 +23,8 @@ use super::{
 /// minutes more to forget it.
 pub const MESSAGE_IDS_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Test control: what becomes of messages and deletions on their way.
+/// Test control: what becomes of messages and deletions on their way, and of
+/// everything when nothing goes on.
 #[derive(Default)]
 pub(super) struct Mishaps {
     /// See [`FakeMatrix::refuse_messages`].
@@ -34,6 +35,8 @@ pub(super) struct Mishaps {
     answers_wait: bool,
     /// See [`FakeMatrix::name_in_answers`].
     named: Option<EventId>,
+    /// See [`FakeMatrix::stand_still`].
+    stands_still: bool,
 }
 
 impl FakeMatrix {
@@ -63,11 +66,27 @@ impl FakeMatrix {
         self.lock().mishaps.named = event;
     }
 
+    /// Test control: from now on nothing that a device asks for begins until
+    /// this is over, as on a connection that has gone without a word. What it
+    /// has asked for before is done, and it still hears the news.
+    pub fn stand_still(&self, still: bool) {
+        self.lock().mishaps.stands_still = still;
+    }
+
     async fn lets_answers_go(&self) {
+        self.is_over(|mishaps| mishaps.answers_wait).await;
+    }
+
+    pub(super) async fn goes_on(&self) {
+        self.is_over(|mishaps| mishaps.stands_still).await;
+    }
+
+    /// Waits as long as what a test wants `holds` something up.
+    async fn is_over(&self, holds: impl Fn(&Mishaps) -> bool) {
         loop {
             // Counts from before the look at the server.
             let changed = self.changed.notified();
-            if !self.lock().mishaps.answers_wait {
+            if !holds(&self.lock().mishaps) {
                 return;
             }
             changed.await;

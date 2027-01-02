@@ -469,6 +469,8 @@ py-spy 对 hs1 采样（社群约 2600 人、事件缓存 `100K`，成员陆续�
 
     测试里的两台服务器和开发环境，间隔是 2 秒起、最长 30 秒，所以以前看不出来。要照正式环境量，再加上 `server/deploy/dev/synapse/baseline.yaml`：没有它，Synapse 更新用户目录时会去问对方，等于替它打了招呼。
 
+    回归测试：`tests/common/test_reconnect.py`；`tests/community/test_synapse_two_servers.py::test_a_server_that_was_away_gets_what_was_written_as_soon_as_it_is_back`，两边先后停下，都等到对方不再试了才开机，在原来的代码上等不到；`tests/deploy/test_deploy_files.py::test_a_server_that_was_away_is_tried_again_soon`。
+
 36. **一台服务器关着的时候发生的，它回来以后有的再也不知道。** 2027-01-02 在两台真的服务器上查到四处：
 
     - **头一次发给它的丢了。** Synapse 记着每台服务器收到了哪里，它回来以后补那以后的。头一次发的时候还没有这个记录；这时对方过了一小时以上才回来，或者这边重启过，Synapse 就当作什么也不欠它。私聊的第一句、“他退出了社群”，要等同一个房间里再写了什么，才跟着一起到。现在没有记录的，从头一条开始补（`usir_synapse/common/reconnect.py`）。
@@ -478,11 +480,25 @@ py-spy 对 hs1 采样（社群约 2600 人、事件缓存 `100K`，成员陆续�
 
     还有一处不丢东西，但是进不去：一台服务器刚才没有答，Synapse 隔一会儿才再理它，这期间加入和申请都不去问，直接说连不上，它回来了也一样。有共同房间的，它一打招呼就好了；头一次去的没有共同的房间。现在照样去问，先问答得上的，再问刚才没有答的，最多三台，每台最多等 20 秒。
 
-    还差的一处：社群的服务器关着的时候，别处的人谢绝了它的邀请、撤回了给它的申请。他自己那边算数，社群的服务器回来以后不知道，照样显示“已邀请”“申请中”。
+    还有一处在发现 37：社群的服务器关着的时候，别处的人谢绝了它的邀请、撤回了给它的申请。
 
     回归测试：`tests/common/test_reconnect.py`，`tests/community/test_removals.py` 里 “AllHaveLeft” 那几条；两台、三台真的服务器上的 `tests/community/test_synapse_two_servers.py::test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back` 和 `test_a_server_that_was_away_gets_what_was_written_as_soon_as_it_is_back`，在原来的代码上失败。
 
-    回归测试：`tests/common/test_reconnect.py`；`tests/community/test_synapse_two_servers.py::test_a_server_that_was_away_gets_what_was_written_as_soon_as_it_is_back`，两边先后停下，都等到对方不再试了才开机，在原来的代码上等不到；`tests/deploy/test_deploy_files.py::test_a_server_that_was_away_is_tried_again_soon`。
+37. **对方的服务器关着的时候谢绝、撤回，它回来以后一直不知道。** 2027-01-02 在两台真的服务器上查到。谢绝邀请、撤回申请的人，他的服务器在那个房间里没有人，离开不会自己传过去，要向房间里的一台服务器要一个离开事件的模板，签好交回去。这件事只做一次：那台服务器没有答，就在自己这里记一条离开，以后再也不提。它回来以后照样显示“已邀请”“申请中”，要管理员自己撤回、谢绝；私聊请求也一样，发请求的人看不到被拒绝了。
+
+    现在没有告诉成的记在库里，那台服务器回来打了招呼（发现 35），10 秒以内补上（`usir_synapse/common/withdrawals.py`）。为此打招呼的对象又多了一种：被请到本服务器的人在的房间、或者向它申请的人，他们的服务器。补之前先看他的身份是不是还停在那条离开上，后来又被邀请、又申请、已经在里面的不补；对方说没有什么可以谢绝的，也不再问。
+
+    库里只记离开事件的 ID 和要告诉的服务器。要告诉谁得另外记着：申请一结束，申请人自己的服务器就把他写的回答抹掉，申请时附带的“社群是谁建的”也跟着没了，重启以后就查不出来。
+
+    还有一种，本服务器有别人在那个社群里也会这样：一个人以前在里面待过，又被邀请，社群的服务器刚把邀请交给他的服务器就关了，还没有写进房间。这时候谢绝，Synapse 看他在房间里已经是离开的，当成是同一次离开，答 200，什么也不做，邀请一直在。现在也先在自己这里记下离开，过后补上。对方会把补上的这条传给社群里别的服务器，不会传回来，所以自己也把它收进房间，不然本服务器上别的成员一直看到他“已邀请”。
+
+    撤回申请也有一种：申请以后社群改成了不收申请，申请人的服务器的头一个人又刚进去，里面有谁还没有问全。这时候撤回，原来会被拒绝（403），平常过一会儿再试就行，社群的服务器要是正好关了，就得等它回来。现在同样处理。
+
+    回归测试：`tests/common/test_withdrawals.py`；`tests/community/test_synapse_two_servers.py::test_who_declined_while_the_other_server_was_away_is_not_waited_for_once_it_is_back`，谢绝的人自己的服务器中间也重启一次，在原来的代码上等不到。
+
+38. **社群解散的时候另一台服务器关着，那边的人一直还在里面。** 2027-01-02 在两台真的服务器上查到。解散时服务账号把每个人移出空间，另一台服务器回来以后，Synapse 只把给它的最后一条（它的最后一个人被移出）发过去，它来问前面的。发现 19 起这些是答的，可是认的只是还在的社群，解散了的不认，答 403；它接不上，就不收，那边的人一直还在里面，也不知道已经解散了。
+
+    现在空间还留着的时候（`community.dissolved_days`，默认 7 天）都认。回归测试：`tests/community/test_reconciler.py::test_dissolving_removes_everyone_and_keeps_the_empty_space_for_days`；`test_synapse_two_servers.py::test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back` 里加了一个关着时解散的社群，在原来的代码上等不到。
 
 ## 结论
 

@@ -23,6 +23,7 @@ export class FakeServer {
   readonly calls: Recorded[] = [];
   readonly #answers = new Map<string, Answer>();
   readonly #queued = new Map<string, Answer[]>();
+  readonly #held = new Map<string, Promise<void>>();
 
   answer(
     method: string,
@@ -53,10 +54,21 @@ export class FakeServer {
     });
   }
 
+  /** Keeps the answers to these calls back until the function that it gives is called. */
+  hold(method: string, path: string): () => void {
+    let letGo = () => {};
+    const held = new Promise<void>((done) => {
+      letGo = done;
+    });
+    this.#held.set(`${method} ${path}`, held);
+    return letGo;
+  }
+
   readonly fetch: Fetch = async (url, init) => {
     const method = init.method ?? "GET";
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     this.calls.push({ method, url, init, body });
+    await this.#held.get(`${method} ${url}`);
     const answer =
       this.#queued.get(`${method} ${url}`)?.shift() ?? this.#answers.get(`${method} ${url}`);
     if (answer === undefined) {

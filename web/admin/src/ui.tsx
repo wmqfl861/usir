@@ -77,7 +77,7 @@ export function useFailure(onSessionEnded: () => void, noticeOf: (error: unknown
 
 export function Failure({ text }: { text: string | null }) {
   return text === null ? null : (
-    <p class="notice" role="alert">
+    <p class="notice failure" role="alert">
       {text}
     </p>
   );
@@ -268,5 +268,27 @@ export function Confirm({
         </button>
       </p>
     </div>
+  );
+}
+
+/** The button for a step that is taken at once, and can be taken back: it does not work again
+ * before the answer is there. */
+export function ActionButton({ label, onPress }: { label: string; onPress: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await onPress();
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {label}
+    </button>
   );
 }

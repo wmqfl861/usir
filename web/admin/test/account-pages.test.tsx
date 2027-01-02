@@ -14,6 +14,7 @@ import {
   ACCOUNT_TIERS,
   COMMON_TEXT as C,
   formatTime,
+  NOTICES,
   reasonLabel,
   SUBJECT_TEXT as S,
   TOLD_TEXT,
@@ -334,6 +335,82 @@ describe("suspending", () => {
 
     expect(await called(server, "PUT", `${ALICE_PATH}/suspension`)).toEqual({ v: 1 });
     await vi.waitFor(() => expect(found().textContent).not.toContain(C.note("群发广告")));
+  });
+
+  it("is restored once, however often the button is pressed, and says when that failed", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    const path = `${ALICE_PATH}/suspension`;
+    server.answer("DELETE", path, 500, { errcode: "M_UNKNOWN" });
+    show(server);
+    await lookUp(server, suspended());
+    const restore = () => page.button(A.unsuspend, found());
+    const failure = () => found().querySelector("[role=alert]")?.textContent;
+    page.click(restore());
+    page.click(restore());
+    await vi.waitFor(() => expect(failure()).toBe(NOTICES.unknown));
+    expect(server.callsTo("DELETE", path)).toHaveLength(1);
+
+    server.answer("DELETE", path, 200, { v: 1, account: account() });
+    page.click(restore());
+    await becomes("active");
+    expect(failure()).toBeUndefined();
+    expect(server.callsTo("DELETE", path)).toHaveLength(2);
+  });
+
+  it("is looked up once the one before has been", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/accounts?state=suspended`, 200, { v: 1, items: [] });
+    server.answer("GET", ALICE_PATH, 200, { v: 1, account: account() });
+    const answer = server.hold("GET", ALICE_PATH);
+    show(server);
+    await page.shows(C.empty);
+    page.type(root.querySelector("form.add input"), ALICE);
+    page.click(page.button(A.find));
+    expect(page.button(A.find).disabled).toBe(true);
+    answer();
+    await becomes("active");
+    expect(page.button(A.find).disabled).toBe(false);
+
+    server.answer("GET", ALICE_PATH, 500);
+    page.click(page.button(A.find));
+    await page.shows(NOTICES.unknown);
+    expect(page.button(A.find).disabled).toBe(false);
+  });
+
+  it("changes the account it is about, not the one looked up or the others listed", async () => {
+    const server = new FakeServer();
+    const carol = "@carol:hs1.usir.test";
+    const items = [suspended({ user_id: BOB }), suspended({ user_id: carol, note: "骗钱" })];
+    server.answer("GET", `${API}/accounts?state=suspended`, 200, { v: 1, items });
+    server.answer("GET", ALICE_PATH, 200, { v: 1, account: account() });
+    const path = `${API}/accounts/%40bob%3Ahs1.usir.test/suspension`;
+    const changed = suspended({ user_id: BOB, note: "还在发" });
+    server.answer("PUT", path, 200, { v: 1, account: changed });
+    show(server);
+    await page.shows(carol);
+    page.type(root.querySelector("form.add input"), ALICE);
+    page.submit(root.querySelector("form.add"));
+    await becomes("active");
+
+    const shown = () =>
+      page
+        .entries()
+        .map((entry) => [
+          entry.querySelector("h3")?.textContent,
+          [...entry.querySelectorAll(".note")].at(-1)?.textContent,
+        ]);
+    const [, bob] = page.entries();
+    page.click(page.button(A.editNote, bob));
+    page.type(bob?.querySelector("textarea[name=note]"), "还在发");
+    page.submit(bob?.querySelector("form"));
+    await called(server, "PUT", path);
+    await page.shows(C.note("还在发"));
+    expect(shown()).toEqual([
+      [ALICE, undefined],
+      [BOB, C.note("还在发")],
+      [carol, C.note("骗钱")],
+    ]);
   });
 
   it("tells the owner which rule it was and what the operator writes, not the note", async () => {

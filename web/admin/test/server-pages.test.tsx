@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import type { BlockedServer } from "../src/governance.ts";
 import { ServersPage } from "../src/server-pages.tsx";
-import { COMMON_TEXT as C, formatTime, SERVER_TEXT as S } from "../src/strings.ts";
+import { COMMON_TEXT as C, formatTime, NOTICES, SERVER_TEXT as S } from "../src/strings.ts";
 import { called, dom } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
 
@@ -179,6 +179,10 @@ describe("the blocked servers", () => {
 
   it("change their note, and lose their block after a confirmation", async () => {
     const server = new FakeServer();
+    server.queue("PUT", `${LIST}/spam.example`, {
+      status: 500,
+      body: { errcode: "M_UNKNOWN" },
+    });
     server.answer("PUT", `${LIST}/spam.example`, 200, {
       v: 1,
       server: { ...SPAM, note: "群发广告，屡教不改" },
@@ -188,19 +192,26 @@ describe("the blocked servers", () => {
       body: { errcode: "M_NOT_FOUND" },
     });
     server.answer("DELETE", `${LIST}/spam.example`, 200, { v: 1 });
-    show(server, [SPAM]);
-    await vi.waitFor(() => expect(names()).toEqual(["spam.example"]));
+    show(server, [SPAM, { entry: "scam.example", note: "诈骗", blocked_ts: NOW }]);
+    await vi.waitFor(() => expect(names()).toEqual(["spam.example", "scam.example"]));
 
     page.click(page.button(S.editNote, page.entries()[0]));
     const note = page.entries()[0]?.querySelector("textarea") as HTMLTextAreaElement;
     expect(note.value).toBe("群发广告");
     page.type(note, "群发广告，屡教不改");
     page.submit(page.entries()[0]?.querySelector("form"));
-    expect(await called(server, "PUT", `${LIST}/spam.example`)).toEqual({
+    const failure = () => page.entries()[0]?.querySelector("[role=alert]")?.textContent;
+    await vi.waitFor(() => expect(failure()).toBe(NOTICES.unknown));
+    expect(note.value).toBe("群发广告，屡教不改");
+    page.submit(page.entries()[0]?.querySelector("form"));
+    expect(await called(server, "PUT", `${LIST}/spam.example`, 2)).toEqual({
       v: 1,
       note: "群发广告，屡教不改",
     });
     await page.shows(C.note("群发广告，屡教不改"));
+    expect(failure()).toBeUndefined();
+    expect(names()).toEqual(["spam.example", "scam.example"]);
+    expect(page.entries()[1]?.textContent).toContain(C.note("诈骗"));
 
     page.click(page.button(S.unblock, page.entries()[0]));
     expect(page.entries()[0]?.querySelector(".confirm")?.textContent).toBe(S.unblockHint);
@@ -208,7 +219,7 @@ describe("the blocked servers", () => {
     page.click(page.button(S.unblock, page.entries()[0]));
     await page.shows(S.notFound);
     page.click(page.button(S.unblock, page.entries()[0]));
-    await vi.waitFor(() => expect(names()).toEqual([]));
+    await vi.waitFor(() => expect(names()).toEqual(["scam.example"]));
     expect(server.callsTo("DELETE", `${LIST}/spam.example`)[1]?.init.body).toBeUndefined();
   });
 

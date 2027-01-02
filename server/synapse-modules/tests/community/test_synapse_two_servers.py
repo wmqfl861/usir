@@ -8,6 +8,7 @@ community at the same moment, or are taken out of it again at once
 
 from __future__ import annotations
 
+import signal
 import sqlite3
 import time
 from collections.abc import Callable, Iterator
@@ -344,9 +345,9 @@ def test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back(
     tmp_path: Path,
 ) -> None:
     """What ann's server had for the two others when it was started again itself it sends them all
-    the same: bob's the first message, cat's what became of her application. cat is in no room
-    that ann is in, and still her server says hello to ann's. Where nobody has said hello yet, a
-    join is tried all the same."""
+    the same: bob's the first message and that a community of ann's is closed, cat's what became
+    of her application. cat is in no room that ann is in, and still her server says hello to
+    ann's. Where nobody has said hello yet, a join is tried all the same."""
     with servers(tmp_path, HS1, HS2, HS3) as (one, bobs, cats):
         for server in (one, bobs, cats):
             server.federation = {"max_long_retries": 1, "max_long_retry_delay": "1s"}
@@ -354,6 +355,8 @@ def test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back(
             server.start()
         ann, bob, cat = login(one.api, "ann"), login(bobs.api, "bob"), login(cats.api, "cat")
         chat, (space_id, _) = asks_to_chat(ann, bob), create(ann, join_mode="approval")
+        closed, _ = create(ann)
+        comes_in(bob, closed)
         club = {"v": 1, "name": "读书会", "join_mode": "open"}
         status, bobs_club = bob.call("POST", "/_usir/client/v1/communities", club)
         assert status == 200, bobs_club
@@ -363,6 +366,9 @@ def test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back(
         cats.stop()
         first, refused = writes(ann, chat), {"user_id": cat.user_id}
         assert ann.call("POST", f"{V3}/rooms/{q(space_id)}/kick", refused)[0] == 200
+        now = {"v": 1, "dissolved_ts": time.time_ns() // 1_000_000}
+        assert ann.put_state(closed, "org.usir.community.dissolved", "", now)[0] == 200
+        wait_for("everybody to be out of there", partial(is_closed, one, closed))
         for server in (bobs, cats):
             wait_for("ann's server to give up", partial(waits_for, one, server))
         one.stop()
@@ -370,8 +376,72 @@ def test_what_goes_to_a_server_for_the_first_time_is_there_once_it_is_back(
         bobs.start()
         comes_in(ann, bobs_club["space_id"], HS2)
         is_sent(bob, chat, first)
+        wait_for("bob to be out of it", lambda: closed not in bob.joined_rooms() or None)
         cats.start()
         is_told(cat, "org.usir.community.application_closed")
+
+
+def is_closed(server: Server, space_id: str) -> bool | None:
+    """Whether this server has taken everybody out of a community of its own."""
+    with sqlite3.connect(f"file:{server.api.database}?mode=ro", uri=True) as db:
+        query = "SELECT state FROM usir_community_spaces WHERE space_id = ?"
+        return db.execute(query, (space_id,)).fetchall() == [("dissolved",)] or None
+
+
+def test_who_declined_while_the_other_server_was_away_is_not_waited_for_once_it_is_back(
+    tmp_path: Path,
+) -> None:
+    """Their own server lets them go at once, and tells the other one when it says hello
+    (``common.withdrawals``), also if it was started again itself meanwhile. dan was in the
+    community before, and eve still is. The last that ann's server does is to invite him again:
+    his hears of it, but the room there does not."""
+    with servers(tmp_path, HS1, HS2) as (one, other):
+        ann = login(one.api, "ann")
+        bob, ben, cat = (login(other.api, name) for name in ("bob", "ben", "cat"))
+        dan, eve = login(other.api, "dan"), login(other.api, "eve")
+        again, _ = create(ann)
+        for user in (dan, eve):
+            comes_in(user, again)
+        assert dan.call("POST", f"{V3}/rooms/{q(again)}/leave", {})[0] == 200
+        wait_for("dan to be out", partial(has_left, ann, again, dan))
+        chat = asks_to_chat(ann, bob)
+        club, by_application = (create(ann, join_mode=mode)[0] for mode in ("invite", "approval"))
+        path, whom = f"{V3}/rooms/{q(club)}/invite", {"user_id": ben.user_id}
+        assert ann.call("POST", path, whom)[0] == 200
+        knock = f"{V3}/knock/{q(by_application)}?server_name={HS1}"
+        assert cat.call("POST", knock, {"reason": "喜欢读书"})[0] == 200
+        path, whom = f"{V3}/rooms/{q(again)}/invite", {"user_id": dan.user_id}
+        assert ann.call("POST", path, whom)[0] == 200
+        one.stop(how=signal.SIGKILL)
+        for user, room_id in ((cat, by_application), (ben, club), (dan, again)):
+            assert user.call("POST", f"{V3}/rooms/{q(room_id)}/leave", {})[0] == 200
+        other.stop()
+        other.start()
+        assert bob.call("POST", f"{V3}/rooms/{q(chat)}/leave", {})[0] == 200
+        one.start()
+        for user, room_id in ((cat, by_application), (ben, club), (bob, chat), (dan, again)):
+            wait_for("the answer", partial(has_left, ann, room_id, user))
+        dans, left = (MEMBER, dan.user_id), ann.state(again)[MEMBER, dan.user_id]["event_id"]
+        wait_for("eve", lambda: eve.state(again)[dans]["event_id"] == left or None)
+        # cat applies once more, and after that nobody can. ben is the first of their server who
+        # comes in, and before that one hears who else is in there, the other one goes away again.
+        assert cat.call("POST", knock, {"reason": "还是想来"})[0] == 200
+        before = ann.state(by_application)["org.usir.community", ""]["content"]
+        now = {**before, "join_mode": "invite"}
+        assert ann.put_state(by_application, "org.usir.community", "", now)[0] == 200
+        wait_for("the rule", partial(only_who_is_invited, ann, by_application))
+        path, whom = f"{V3}/rooms/{q(by_application)}/invite", {"user_id": ben.user_id}
+        assert ann.call("POST", path, whom)[0] == 200
+        wait_for("ben", partial(joins, ben, by_application))
+        one.stop(how=signal.SIGKILL)
+        assert cat.call("POST", f"{V3}/rooms/{q(by_application)}/leave", {})[0] == 200
+        one.start()
+        wait_for("the answer", partial(has_left, ann, by_application, cat))
+
+
+def only_who_is_invited(owner: User, room_id: str) -> bool | None:
+    rule = owner.state(room_id)["m.room.join_rules", ""]["content"]["join_rule"]
+    return rule == "invite" or None
 
 
 def joins(user: User, room_id: str) -> bool | None:

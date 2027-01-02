@@ -18,6 +18,7 @@ import { type AdminApi, segment } from "./api.ts";
 import { type EvidenceItem, EvidenceList } from "./evidence.tsx";
 import { Foreign } from "./foreign.tsx";
 import type { KnownCommunityAnswer } from "./governance.ts";
+import { Entries, Reload, useLongList } from "./long-list.tsx";
 import { MessageDeletion } from "./message-deletion.tsx";
 import type { Go } from "./places.ts";
 import {
@@ -51,7 +52,16 @@ import {
   SUBJECT_TEXT as S,
 } from "./strings.ts";
 import { Before, CommunityFacts, CommunityName } from "./subject.tsx";
-import { Failure, GuideLink, NoteForm, ReasonFilter, useFailure, useRead } from "./ui.tsx";
+import {
+  ActionButton,
+  Confirm,
+  Failure,
+  GuideLink,
+  NoteForm,
+  ReasonFilter,
+  useFailure,
+  useRead,
+} from "./ui.tsx";
 
 interface ReportProps {
   api: AdminApi;
@@ -210,71 +220,36 @@ function ReportList({
 }: ReportProps & { filters: Filters; onFilters: (filters: Filters) => void }) {
   const { api, onSessionEnded } = props;
   const { state, origin, reason, about } = filters;
-  const [items, setItems] = useState<ReportSummary[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [round, setRound] = useState(0);
-  const { failure, fail, clear } = useFailure(onSessionEnded, adminNotice);
-
-  const read = (from: string | null) => {
-    const query = new URLSearchParams();
-    if (state !== "") {
-      query.set("state", state);
-    }
-    if (origin !== "") {
-      query.set("origin", origin);
-    }
-    if (reason !== "") {
-      query.set("reason", reason);
-    }
-    if (about !== null) {
-      query.set("about", about);
-    }
-    if (from !== null) {
-      query.set("cursor", from);
-    }
-    const search = query.toString();
-    return api.call<ReportPage>("GET", search === "" ? "/reports" : `/reports?${search}`);
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    setItems(null);
-    clear();
-    read(null).then(
-      (page) => {
-        if (!cancelled) {
-          setItems(page.items);
-          setCursor(page.next_cursor ?? null);
-        }
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          setItems([]);
-          fail(error);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api, state, origin, reason, about, round]);
-
-  const more = async () => {
-    if (cursor === null) {
-      return;
-    }
-    try {
-      const page = await read(cursor);
-      setItems((current) => [...(current ?? []), ...page.items]);
-      setCursor(page.next_cursor ?? null);
-    } catch (error) {
-      fail(error);
-    }
-  };
+  const list = useLongList({
+    read: (from) => {
+      const query = new URLSearchParams();
+      if (state !== "") {
+        query.set("state", state);
+      }
+      if (origin !== "") {
+        query.set("origin", origin);
+      }
+      if (reason !== "") {
+        query.set("reason", reason);
+      }
+      if (about !== null) {
+        query.set("about", about);
+      }
+      if (from !== null) {
+        query.set("cursor", from);
+      }
+      const search = query.toString();
+      return api.call<ReportPage>("GET", search === "" ? "/reports" : `/reports?${search}`);
+    },
+    of: [api, state, origin, reason, about],
+    keyOf: (report) => report.report_id,
+    onSessionEnded,
+    noticeOf: adminNotice,
+  });
 
   const changed = (report: Report) =>
-    setItems((current) =>
-      (current ?? []).map((item) => (item.report_id === report.report_id ? report : item)),
+    list.change((items) =>
+      items.map((item) => (item.report_id === report.report_id ? report : item)),
     );
 
   return (
@@ -318,27 +293,11 @@ function ReportList({
           value={reason}
           onChange={(chosen) => onFilters({ ...filters, reason: chosen })}
         />{" "}
-        <button type="button" onClick={() => setRound(round + 1)}>
-          {C.reload}
-        </button>
+        <Reload list={list} />
       </p>
-      <Failure text={failure} />
-      {items === null && <p class="state">{C.loading}</p>}
-      {items !== null && items.length === 0 && failure === null && <p>{C.empty}</p>}
-      {items !== null && items.length > 0 && (
-        <ul class="entries">
-          {items.map((item) => (
-            <li key={item.report_id}>
-              <ReportEntry summary={item} {...props} onChanged={changed} />
-            </li>
-          ))}
-        </ul>
-      )}
-      {cursor !== null && (
-        <button type="button" onClick={more}>
-          {C.more}
-        </button>
-      )}
+      <Entries list={list}>
+        {(item) => <ReportEntry summary={item} {...props} onChanged={changed} />}
+      </Entries>
     </>
   );
 }
@@ -584,17 +543,12 @@ function ReportDetails({
         </p>
       )}
       {asking && (
-        <div class="confirm">
-          <p>{R.contentHint}</p>
-          <p class="actions">
-            <button type="button" onClick={showContent}>
-              {R.showNow}
-            </button>
-            <button type="button" onClick={() => setAsking(false)}>
-              {C.cancel}
-            </button>
-          </p>
-        </div>
+        <Confirm
+          warning={R.contentHint}
+          label={R.showNow}
+          onConfirm={showContent}
+          onCancel={() => setAsking(false)}
+        />
       )}
       <MessageDeletion
         report={report}
@@ -646,11 +600,7 @@ function ReportDetails({
           >
             {report.state === "open" ? C.resolve : R.changeResolution}
           </button>
-          {report.state === "resolved" && (
-            <button type="button" onClick={reopen}>
-              {C.reopen}
-            </button>
-          )}
+          {report.state === "resolved" && <ActionButton label={C.reopen} onPress={reopen} />}
         </p>
       )}
     </div>

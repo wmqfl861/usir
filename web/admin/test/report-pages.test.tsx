@@ -619,6 +619,48 @@ describe("a report's details", () => {
     expect(buttons()).not.toContain(R.showContent);
   });
 
+  it("say what failed, and work the next time", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    const fails = { errcode: "M_UNKNOWN" };
+    const failures = () =>
+      [...root.querySelectorAll("article.entry [role=alert]")].map((notice) => notice.textContent);
+    const failed = () => vi.waitFor(() => expect(failures()).toEqual([NOTICES.unknown]));
+    show(server);
+    await vi.waitFor(() => expect(buttons()).toContain(R.details));
+
+    server.answer("GET", REPORT, 500, fails);
+    click(button(R.details));
+    await failed();
+    expect(root.textContent).not.toContain(C.loading);
+    click(button(R.hideDetails));
+    expect(failures()).toEqual([]);
+    const resolution = { outcome: "no_action", ts: 1_765_000_900_000 } as const;
+    await details(server, report({ state: "resolved", resolution }));
+    expect(failures()).toEqual([]);
+
+    server.answer("POST", `${REPORT}/decrypt`, 500, fails);
+    click(button(R.showContent));
+    click(button(R.showNow));
+    await failed();
+    // The content comes, and only the report with the time of this look at it does not.
+    const evidence = [{ ...report().evidence[0], content: { body: "新来的都滚出去" } }];
+    server.answer("POST", `${REPORT}/decrypt`, 200, { v: 1, evidence });
+    server.answer("GET", REPORT, 500, fails);
+    click(button(R.showNow));
+    await shows("新来的都滚出去");
+    await failed();
+
+    server.answer("DELETE", `${REPORT}/resolution`, 500, fails);
+    click(button(C.reopen));
+    expect(failures()).toEqual([]);
+    await failed();
+    server.answer("DELETE", `${REPORT}/resolution`, 200, { v: 1, report: report() });
+    click(button(C.reopen));
+    await vi.waitFor(() => expect(buttons()).toContain(C.resolve));
+    expect(failures()).toEqual([]);
+  });
+
   it("let the operator look at a file in the message, on a request of its own", async () => {
     const server = new FakeServer();
     server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
@@ -892,7 +934,9 @@ describe("what a report is about", () => {
 describe("resolving a report", () => {
   it("records the outcome and the note, and reopens", async () => {
     const server = new FakeServer();
-    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    const next = summary({ report_id: OTHER_ID, reason: "spam" });
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary(), next]));
+    const second = () => root.querySelectorAll("article")[1]?.textContent;
     const resolved = report({
       state: "resolved",
       resolution: { outcome: "action_taken", note: "已暂停 mallory", ts: 1_765_000_900_000 },
@@ -901,6 +945,8 @@ describe("resolving a report", () => {
     server.answer("DELETE", `${REPORT}/resolution`, 200, { v: 1, report: report() });
     show(server);
     await details(server);
+    const untouched = second();
+    expect(untouched).toContain(reasonLabel("spam"));
     click(button(C.resolve));
     await shows(R.resolveHint);
     const radios = root.querySelectorAll<HTMLInputElement>("input[type=radio]");
@@ -917,6 +963,7 @@ describe("resolving a report", () => {
     expect(root.querySelector("form.note-form")).toBeNull();
     expect(root.querySelector(".resolution strong")?.textContent).toBe(OUTCOME_LABELS.action_taken);
     expect(root.querySelector("article .meta")?.textContent).toContain(C.resolved);
+    expect(second()).toBe(untouched);
     click(button(C.reopen));
     await called(server, "DELETE", `${REPORT}/resolution`);
     await vi.waitFor(() => expect(buttons()).toContain(C.resolve));

@@ -4,9 +4,10 @@
 // after a confirmation, because lifting it does not bring back who left or was removed;
 // what it cannot stop is in the guide (docs/adr/0004-server-blocking.md says why).
 
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { type BlockedServer, blockedServerEntry } from "./governance.ts";
+import { Entries, Reload, useLongList } from "./long-list.tsx";
 import { COMMON_TEXT as C, formatTime, SERVER_TEXT as S, serverNotice } from "./strings.ts";
 import { Confirm, Failure, GuideLink, MAX_NOTE, NoteForm, useFailure } from "./ui.tsx";
 
@@ -26,44 +27,25 @@ const withNote = (note: string): { v: 1; note?: string } =>
   note === "" ? { v: 1 } : { v: 1, note };
 
 export function ServersPage({ api, onSessionEnded, about }: ServersPageProps) {
-  const [items, setItems] = useState<BlockedServer[] | null>(null);
-  const [round, setRound] = useState(0);
-  const listing = useFailure(onSessionEnded, serverNotice);
-
-  useEffect(() => {
-    let cancelled = false;
-    setItems(null);
-    listing.clear();
-    api.call<{ v: 1; items: BlockedServer[] }>("GET", "/blocked_servers").then(
-      (answer) => {
-        if (!cancelled) {
-          setItems(answer.items);
-        }
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          setItems([]);
-          listing.fail(error);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api, round]);
+  const list = useLongList({
+    read: () => api.call<{ v: 1; items: BlockedServer[] }>("GET", "/blocked_servers"),
+    of: [api],
+    keyOf: (server) => server.entry,
+    onSessionEnded,
+    noticeOf: serverNotice,
+  });
 
   /** A known entry keeps its place; a new one goes where the sorted list has room for it. */
   const put = (server: BlockedServer) =>
-    setItems((current) => {
-      const list = current ?? [];
-      if (list.some((item) => item.entry === server.entry)) {
-        return list.map((item) => (item.entry === server.entry ? server : item));
+    list.change((items) => {
+      if (items.some((item) => item.entry === server.entry)) {
+        return items.map((item) => (item.entry === server.entry ? server : item));
       }
-      const at = list.findIndex((item) => item.entry > server.entry);
-      return at === -1 ? [...list, server] : [...list.slice(0, at), server, ...list.slice(at)];
+      const at = items.findIndex((item) => item.entry > server.entry);
+      return at === -1 ? [...items, server] : [...items.slice(0, at), server, ...items.slice(at)];
     });
   const removed = (entry: string) =>
-    setItems((current) => (current ?? []).filter((item) => item.entry !== entry));
+    list.change((items) => items.filter((item) => item.entry !== entry));
 
   return (
     <>
@@ -76,34 +58,25 @@ export function ServersPage({ api, onSessionEnded, about }: ServersPageProps) {
         about={about}
         api={api}
         onSessionEnded={onSessionEnded}
-        isBlocked={(entry) => (items ?? []).some((item) => item.entry === entry)}
+        isBlocked={(entry) => (list.items ?? []).some((item) => item.entry === entry)}
         onBlocked={put}
       />
       <section>
         <h3>{S.list}</h3>
         <p class="filters">
-          <button type="button" onClick={() => setRound(round + 1)}>
-            {C.reload}
-          </button>
+          <Reload list={list} />
         </p>
-        <Failure text={listing.failure} />
-        {items === null && <p class="state">{C.loading}</p>}
-        {items !== null && items.length === 0 && listing.failure === null && <p>{C.empty}</p>}
-        {items !== null && items.length > 0 && (
-          <ul class="entries">
-            {items.map((item) => (
-              <li key={item.entry}>
-                <ServerEntry
-                  server={item}
-                  api={api}
-                  onSessionEnded={onSessionEnded}
-                  onChanged={put}
-                  onRemoved={removed}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
+        <Entries list={list}>
+          {(item) => (
+            <ServerEntry
+              server={item}
+              api={api}
+              onSessionEnded={onSessionEnded}
+              onChanged={put}
+              onRemoved={removed}
+            />
+          )}
+        </Entries>
       </section>
     </>
   );

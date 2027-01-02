@@ -69,6 +69,15 @@ class _PageRoute<T> extends MaterialPageRoute<T> {
 
   @override
   T? get currentResult => result;
+
+  /// What is below it, as the navigator says each time that it changes.
+  Route<dynamic>? below;
+
+  @override
+  void didChangePrevious(Route<dynamic>? previousRoute) {
+    super.didChangePrevious(previousRoute);
+    below = previousRoute;
+  }
 }
 
 /// Settles what the page around it closes with, whichever way the user leaves
@@ -154,6 +163,53 @@ void closePageOf<T>(BuildContext context, [T? result]) {
   }
 }
 
+/// [replacePage] for a page that waited for the core library: the app may
+/// have gone on meanwhile. What came on top of the page around [context]
+/// stays there, and [page] is below it. Does nothing when the page is closed
+/// already.
+///
+/// [overFirst] closes the pages between that one and the first as well, as
+/// [openOverFirstPage] does.
+void replacePageOf(
+  BuildContext context,
+  Widget page, {
+  bool overFirst = false,
+}) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  if (route.isCurrent) {
+    final next = overFirst ? openOverFirstPage<void> : replacePage<void>;
+    next(context, page).ignore();
+    return;
+  }
+  final navigator = Navigator.of(context);
+  final instead = _routeOf<void>(page);
+  navigator.replace<void>(oldRoute: route, newRoute: instead);
+  if (overFirst) _closeBelow(instead, downTo: (route) => route.isFirst);
+}
+
+/// [backToTabs] for a page that waited for the core library: what came on top
+/// of the one around [context] meanwhile stays there.
+void backToTabsFrom(BuildContext context) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  if (route.isCurrent) return backToTabs(context);
+  if (route is _PageRoute<dynamic>) _closeBelow(route, downTo: _staysOverTabs);
+  Navigator.of(context).removeRoute(route);
+}
+
+/// Closes the pages below [route], but for the first that is meant by
+/// [downTo] and what is below that.
+void _closeBelow(_PageRoute<dynamic> route, {required RoutePredicate downTo}) {
+  for (
+    var below = route.below;
+    below != null && !downTo(below);
+    below = route.below
+  ) {
+    route.navigator!.removeRoute(below);
+  }
+}
+
 /// Closes every page above the one around [context], for a page whose own
 /// next step comes after what the user has done on them. Does nothing when
 /// that page is closed already.
@@ -165,9 +221,11 @@ void backToPage(BuildContext context) {
 
 /// Closes every page above the tabs, but for one that stays
 /// ([openOverFirstPage]).
-void backToTabs(BuildContext context) => Navigator.of(context).popUntil(
-  (route) => switch (route.settings.arguments) {
-    _Opened(stays: true) => true,
-    _ => route.isFirst,
-  },
-);
+void backToTabs(BuildContext context) =>
+    Navigator.of(context).popUntil(_staysOverTabs);
+
+/// Whether [route] is still there once the app is back at the tabs.
+bool _staysOverTabs(Route<dynamic> route) => switch (route.settings.arguments) {
+  _Opened(stays: true) => true,
+  _ => route.isFirst,
+};

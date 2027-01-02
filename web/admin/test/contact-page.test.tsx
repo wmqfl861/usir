@@ -136,6 +136,15 @@ describe("the page on how users reach the operator", () => {
     await page.shows(NOTICES.network);
     expect(field("email")?.value).toBe("help@example.org");
     expect(root.textContent).not.toContain(T.saved);
+
+    server.answer("PUT", PATH, 200, { v: 1, email: "help@example.org" });
+    const answer = server.hold("PUT", PATH);
+    expect(page.button(T.save).disabled).toBe(false);
+    save();
+    expect(page.button(T.save).disabled).toBe(true);
+    expect(root.textContent).not.toContain(NOTICES.network);
+    answer();
+    await page.shows(T.saved);
     expect(page.button(T.save).disabled).toBe(false);
   });
 
@@ -175,27 +184,27 @@ describe("the contact on the overview", () => {
   }
 
   it("names what is there now, as text", () => {
-    section({ value: BOTH });
-    expect(root.textContent).toContain(T.atEmail("help@example.org"));
-    expect(root.textContent).toContain(T.atPage("https://example.org/help"));
-    expect(root.textContent).toContain(T.change);
-    // The link to the page of the console is the only one.
-    expect(root.querySelectorAll("a")).toHaveLength(1);
-
-    section({ value: { v: 1, page: "https://example.org/help" } });
-    expect(root.textContent).toContain(T.atPage("https://example.org/help"));
-    expect(root.textContent).not.toContain(T.atEmail(""));
+    const { email, page } = BOTH as Required<Contact>;
+    for (const [contact, lines] of [
+      [BOTH, [T.atEmail(email), T.atPage(page)]],
+      [{ v: 1, email }, [T.atEmail(email)]],
+      [{ v: 1, page }, [T.atPage(page)]],
+    ] as const) {
+      section({ value: contact });
+      // The link to the page of the console is the only one.
+      expect([...root.querySelectorAll("a")].map((a) => a.textContent)).toEqual([T.change]);
+      const paragraphs = [...root.querySelectorAll("p")].map((p) => p.textContent);
+      expect(paragraphs).toEqual([...lines, T.change]);
+    }
   });
 
   it("says when nothing is, and when that cannot be told", () => {
     section({ value: { v: 1 } });
-    expect(root.textContent).toContain(T.none);
-    expect(root.textContent).toContain(T.write);
+    expect(root.textContent).toBe(T.title + T.none + T.write);
 
     section(null);
-    expect(root.textContent).toContain(C.loading);
+    expect(root.textContent).toBe(T.title + C.loading + T.change);
     section({ failed: true });
-    expect(root.textContent).toContain(O.unavailable);
-    expect(root.textContent).not.toContain(T.none);
+    expect(root.textContent).toBe(T.title + O.unavailable + T.change);
   });
 });
