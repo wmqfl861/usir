@@ -30,7 +30,7 @@ use super::recovering::{Message, Real};
 use super::replacing::{QUIET, World, concerns};
 use super::resetting::{on_the_same_phone, opened_again};
 use super::setting_up::{DAY, reads_message, registered, try_to_write};
-use super::walking::{Around, Breaks, Ended, Story, how_far};
+use super::walking::{Around, Breaks, Ended, Story, all_happened, how_far};
 use super::*;
 use crate::backup::body::BackupWriter;
 use crate::backup::origin::Origin;
@@ -41,6 +41,9 @@ struct Version {
     name: String,
     /// The key that the account had when it was made, by its number.
     key: usize,
+    /// That key has opened it at some time. Until then it is good for nothing
+    /// without the phone that has made it.
+    opens: bool,
 }
 
 /// A backup that the user has made.
@@ -159,7 +162,12 @@ impl<'a> Walk<'a> {
             self.versions.push(Version {
                 name: backup.version,
                 key: self.present(),
+                opens: false,
             });
+        }
+        for version in self.versions.iter_mut().filter(|version| !version.opens) {
+            let recovery = self.keys[version.key].0.recovery().unwrap();
+            version.opens = server.opens_key_backup(&self.user, &version.name, &recovery).unwrap();
         }
     }
 
@@ -216,8 +224,8 @@ impl<'a> Walk<'a> {
         assert_eq!(held.as_ref(), self.identities.last(), "{what}");
         for message in &self.messages {
             assert!(reads_message(&self.phone, message).await, "{what}: {message:?} is lost");
-            let mut backed_up = self.backed_up(message);
-            let is_there = backed_up.any(|version| Some(&version.name) == self.versions.last().map(|last| &last.name));
+            let last = self.versions.last().filter(|last| last.opens).expect(&what);
+            let is_there = self.backed_up(message).any(|version| version.name == last.name);
             assert!(is_there, "{what}: {message:?} is in no key backup that counts");
         }
         for concern in concerns(&self.phone).await {
@@ -491,7 +499,7 @@ impl<'a> Walk<'a> {
         self.earlier.push(old);
         let messages = std::mem::take(&mut self.messages);
         for message in messages {
-            if brings.contains(&message) || self.backed_up(&message).next().is_some() {
+            if brings.contains(&message) || self.backed_up(&message).any(|version| version.opens) {
                 self.messages.push(message);
             } else {
                 assert!(!self.is_done, "{}: {message:?} is lost", self.story.what);
@@ -800,8 +808,7 @@ fn whatever_happens_the_words_bring_the_account_back() {
         }
     }
     println!("{seeds:?}, {steps} steps each: {did:#?}");
-    // Every kind of thing happened, or the walks look at nothing.
-    for what in [
+    let kinds = [
         "replaced",
         "broke off after the server had the key",
         "reads that the key is replaced",
@@ -813,7 +820,6 @@ fn whatever_happens_the_words_bring_the_account_back() {
         "took a backup along",
         "imported a backup",
         "Bob confirms",
-    ] {
-        assert!(did.contains_key(what), "{what} never happened");
-    }
+    ];
+    all_happened(&kinds, &did, &seeds);
 }

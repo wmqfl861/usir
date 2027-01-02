@@ -975,11 +975,12 @@ fn it_does_not_begin_without_the_messages() {
 /// The phone is lost while it starts over, at whatever it was changing on the
 /// server. The words bring the account to the next one with every message:
 /// that does what is left, or the user starts over once more when nobody has
-/// the private keys of the new identity.
+/// the private keys of the new identity. It puts all room keys into another
+/// key backup for that, and does so once.
 #[test]
 fn a_phone_that_is_lost_meanwhile_takes_no_messages_along() {
     block_on(async {
-        let mut lost = 0;
+        let (mut lost, mut made) = (0, 0);
         for changes in 0.. {
             let what = format!("after {changes} changes");
             let harness = RealIdentityHarness::new();
@@ -997,6 +998,8 @@ fn a_phone_that_is_lost_meanwhile_takes_no_messages_along() {
             }
             assert_eq!(finished.unwrap_err().kind, ErrorKind::Network, "{what}");
 
+            let number = |phone: &Real<'_>| backup(&setup, phone).parse::<u64>().unwrap();
+            let last = number(old);
             let next = with_the_words_of(&setup, old, 1707).await;
             next.client.sync_once(Duration::ZERO).await.unwrap();
             if next.identity.set_up().await.expect(&what) == SetUp::NotHeld {
@@ -1004,10 +1007,13 @@ fn a_phone_that_is_lost_meanwhile_takes_no_messages_along() {
                 start_over(&setup, &next, None).await.expect(&what);
                 assert_eq!(next.identity.set_up().await.expect(&what), SetUp::Ready, "{what}");
             }
+            assert!(number(&next) <= last + 1, "{what}: {last}, {}", number(&next));
+            made += number(&next) - last;
             assert!(reads_message(&next, &before.messages[0]).await, "{what}");
             has_started_over(&setup, &next, &before, &what).await;
         }
         assert!(lost > 0, "the private keys were always there");
+        assert!(made > lost, "the key backup was always there");
     });
 }
 

@@ -880,16 +880,14 @@ fn what_the_user_confirms_counts_as_later_than_the_record() {
 
 /// The app was closed before it had checked the peer.
 #[test]
-fn the_peer_of_a_found_chat_is_checked_at_the_latest_when_the_user_opens_it() {
+fn the_peer_of_a_found_chat_is_checked_once_the_app_is_open_again() {
     let (mut world, alice, bob, chat) = talking();
     world.server.replace_identity(&bob.user).unwrap();
     let mut alice = world.blank_phone(alice, &[]);
-    let gate = alice.network.hold(Call::CheckContact);
+    let _held = alice.network.hold(Call::CheckContact);
     world.sync(&alice);
-    world.restart(&mut alice);
-    drop(gate);
     assert_eq!(alerts(&alice, &chat), []);
-    world.check_peer(&alice, &chat).unwrap();
+    world.restart(&mut alice);
     assert_eq!(alerts(&alice, &chat), [ChatAlert::IdentityChanged]);
 }
 
@@ -1536,6 +1534,38 @@ fn what_one_record_says_counts_for_every_chat_with_the_peer() {
         let record = world.peer_record(&alice, chat).unwrap();
         assert_eq!(record["peer_master_key"], written(&confirmed));
     }
+}
+
+/// The app was asking for Bob's new identity when the backup was written, and
+/// the user confirmed it since. On the new phone the app is closed as soon as
+/// it has read that, before it could compare what Bob's account shows now.
+#[test]
+fn what_the_user_confirmed_since_the_backup_is_asked_no_more_although_the_app_was_closed() {
+    let (mut world, alice, bob, over) = talking();
+    world.delete(&bob, &over).unwrap();
+    world.sync(&alice);
+    let chat = world.chat(&bob, &alice);
+    world.reset_identity(&bob.client());
+    world.sync(&alice);
+    world.check_peer(&alice, &chat).unwrap();
+    let rows = world.backup(&alice);
+    world.confirm(&alice, &bob.user);
+    let confirmed = world.master_key(&bob.user);
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    world.import(&mut alice, &rows, ImportSource::File);
+    let _held = alice.network.hold(Call::CheckContact);
+    world.sync(&alice);
+    for chat in [&chat, &over] {
+        assert_eq!(alerts(&alice, chat), [ChatAlert::IdentityChanged]);
+        assert_eq!(world.registered(&alice, chat), Some(confirmed.clone()));
+    }
+    world.restart(&mut alice);
+    for chat in [&chat, &over] {
+        assert_eq!(alerts(&alice, chat), []);
+    }
+    world.send(&alice, &chat, "Here I am").unwrap();
+    world.sync(&bob);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Here I am")]));
 }
 
 /// The record of one chat with Bob names the identity from before, and the

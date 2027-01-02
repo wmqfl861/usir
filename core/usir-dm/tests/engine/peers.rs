@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use usir_dm::codes;
 use usir_dm::engine::{ChatAlert, ChatState, OtherAccount, Registered};
 use usir_testkit::identity::FakeDeclaration;
+use usir_types::archive::ImportSource;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{KeyRule, MatrixGateway};
 use usir_types::{Clock, ConversationId, ErrorKind, MasterKey, UserId, UsirError};
@@ -212,6 +213,12 @@ fn a_change_that_another_module_found_counts() {
     world.check_elsewhere(&alice, &bob.user);
     world.open(&mut alice);
     assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::IdentityChanged]);
+    assert!(!has_checked(&alice));
+
+    // What the user confirmed was looked at just then.
+    world.confirm(&alice, &bob.user);
+    world.restart(&mut alice);
+    world.check_peer(&alice, &chat).unwrap();
     assert!(!has_checked(&alice));
 }
 
@@ -708,6 +715,26 @@ fn an_app_that_was_closed_looks_for_the_declaration_before_it_warns() {
     assert_eq!(alerts(&alice), [ChatAlert::IdentityUpdating]);
     check.open();
     world.run();
+    assert_eq!(alerts(&alice), [ChatAlert::IdentityChanged]);
+}
+
+/// Alice's old phone wrote the backup while Bob changed his identity. What it
+/// checked did not come with the chat.
+#[test]
+fn a_chat_from_a_backup_looks_for_the_declaration_that_it_waited_for() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), key_phone(&mut world));
+    let chat = world.chat(&alice, &bob);
+    let alerts = |phone: &Phone| phone.view(&chat).unwrap().alerts;
+    reset(&mut world, &bob);
+    alice.identity.devices_changed(&bob.user);
+    world.run();
+    assert_eq!(alerts(&alice), [ChatAlert::IdentityUpdating]);
+    let rows = world.backup(&alice);
+    declare(&mut world, &bob);
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    world.import(&mut alice, &rows, ImportSource::File);
+    world.sync(&alice);
     assert_eq!(alerts(&alice), [ChatAlert::IdentityChanged]);
 }
 

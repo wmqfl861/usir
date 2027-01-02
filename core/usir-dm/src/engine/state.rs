@@ -425,9 +425,11 @@ impl Core {
             self.request_from_here(&id);
             self.resume(&id);
         }
-        // The app may have ended before the engine heard of a check.
+        // The app may have ended before the engine heard of a check, or before
+        // there was one.
         for peer in self.peers() {
             self.recall(&peer).await;
+            self.go_on_checking(&peer);
         }
         for room in self.invites.keys().cloned().collect::<Vec<_>>() {
             self.look_for(&room).await;
