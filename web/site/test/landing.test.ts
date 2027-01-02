@@ -13,6 +13,7 @@ import { DEFAULT_CONFIG } from "../tools/config.ts";
 import { readText, sitePages } from "../tools/pages.ts";
 import { CHROME, QQ, SAFARI, WECHAT, WEIBO, WINDOWS } from "./agents.ts";
 import { type Watch, watch } from "./guard.ts";
+import { readCode, squaresOf } from "./qr-reader.ts";
 
 const USER = "@k7i74pbfe7w2cfamlxltam6cp77nysjkf:hs1.usir.test";
 const KEY = "yoiJflzW2eVz8uMK4Bkpaqqq5utoWxHd-68UGU8sKkY";
@@ -38,6 +39,20 @@ const on = (device: Device, ...languages: string[]): Browser => ({ ...device, la
 
 const byId = (id: string) => document.getElementById(id) as HTMLElement;
 const link = (id: string) => document.getElementById(id) as HTMLAnchorElement;
+
+/** What a phone reads from the page's QR code, or null when none shows. */
+function scan(): string | null {
+  const [drawing, path] = [
+    document.querySelector("#code svg"),
+    document.querySelector("#code path"),
+  ];
+  const [squares, box] = [path?.getAttribute("d") ?? "", drawing?.getAttribute("viewBox") ?? ""];
+  if (byId("code").hidden) {
+    expect(squares).toBe("");
+    return null;
+  }
+  return readCode(squaresOf(squares, box));
+}
 
 let seen: Watch;
 beforeEach(() => {
@@ -227,12 +242,43 @@ describe.each(["zh", "en"] as const)("where the page is (%s)", (language) => {
     },
   );
 
-  it("a computer: that the app is for phones, and no button for it", () => {
+  it("a computer: the link as a code for the phone, and no button for the app", () => {
     at(WINDOWS);
     expect(byId("first").hidden).toBe(false);
-    expect(byId("first").textContent).toBe(words.first.computer);
+    expect(byId("first").textContent).toBe(words.scan);
+    expect(scan()).toBe(`https://${WEBSITE_DOMAIN}/c${hash}`);
+    expect(document.querySelector("#code svg")?.getAttribute("aria-label")).toBe(words.code);
     expect(buttons()).toEqual(["download", "copy"]);
     expect(byId("note").textContent).toBe(words.noApp);
+  });
+
+  it("a link too long for a code, on a computer: to send it to the phone", () => {
+    // Every character of the server's name as %XX, which is the same link.
+    const server = `${`${"a".repeat(60)}.`.repeat(3)}test`;
+    const long = `#${server.replace(/./g, (c) => `%${c.charCodeAt(0).toString(16)}`)}/${SPACE}`;
+    at(WINDOWS, long);
+    expect(document.body.dataset.result).toBe("valid");
+    expect(scan()).toBeNull();
+    expect(byId("first").textContent).toBe(words.first.computer);
+  });
+
+  it("the link of an account has no code: scanned in person it would pass for the account's own", () => {
+    show("u");
+    const account = `#${USER}/${KEY}/${CURRENT}`;
+    renderLanding(document, { search: "", hash: account }, on(WINDOWS, language));
+    expect(document.body.dataset.result).toBe("valid");
+    expect(scan()).toBeNull();
+    expect(byId("first").textContent).toBe(words.first.computer);
+  });
+
+  it.each([
+    ["Safari", SAFARI],
+    ["WeChat", WECHAT],
+    ["QQ", QQ],
+    ["Weibo", WEIBO],
+  ])("a phone needs no code (%s)", (_name, device) => {
+    at(device);
+    expect(scan()).toBeNull();
   });
 
   it.each([
@@ -244,6 +290,7 @@ describe.each(["zh", "en"] as const)("where the page is (%s)", (language) => {
     expect(byId("text").textContent).toBe(words.invalidText);
     expect(byId("first").hidden).toBe(true);
     expect(buttons()).toEqual(["download"]);
+    expect(scan()).toBeNull();
     expect(byId("note").textContent).toBe("");
     expect(byId("link").textContent).toBe("");
   });
@@ -258,6 +305,15 @@ it.each(["zh", "en"] as const)(
     expect(readText(language, "help").body.text).toContain(`“${invalidTitle}”`);
   },
 );
+
+it("another link in the same page gets another code, and one that does not read gets none", () => {
+  const [one, two] = [`#hs1.usir.test/${SPACE}`, `#hs2.usir.test/${SPACE}`];
+  show("c");
+  for (const hash of [one, two, "#nothing", one]) {
+    renderLanding(document, { search: "", hash }, on(WINDOWS, "zh-CN"));
+    expect(scan()).toBe(hash === "#nothing" ? null : `https://${WEBSITE_DOMAIN}/c${hash}`);
+  }
+});
 
 /** Opens a page in this browser and starts its script, as the page itself does. */
 async function start(kind: "u" | "c", address: string, device: Device): Promise<void> {

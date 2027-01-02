@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What stands on the download page, /download and /en/download: where to get the app, as
 // far as it can be had (tools/config.ts). The page has no script, and its links to the
-// stores load nothing until someone follows them.
+// stores load nothing until someone follows them. On a computer, where the app does not
+// run, the page shows its own address as a QR code for the phone.
 
+import { WEBSITE_DOMAIN } from "../../shared/constants.ts";
+import { qrCode } from "../src/qr.ts";
+import { DOWNLOAD_PATH } from "../src/strings.ts";
 import type { Downloads } from "./config.ts";
+import { codeDrawing } from "./drawings.ts";
 import { type Html, html } from "./html.ts";
 import type { AndroidRelease } from "./release.ts";
 import { LIST_FILE } from "./rules.ts";
@@ -13,6 +18,9 @@ interface Words {
   /** What the page is, for whoever sees a link to it. */
   summary: string;
   notReleased: string;
+  /** On a computer, above the code, and what the code is for whoever does not see it. */
+  scan: string;
+  code: string;
   appStore: string;
   /** Beside the App Store: where the app is not. */
   appStoreNote: string;
@@ -40,6 +48,8 @@ const WORDS: Readonly<Record<"zh" | "en", Words>> = {
     summary: "在哪里下载 U社 的 App：App Store、Google Play 和 Android 安装包。",
     notReleased:
       "U社 还没有正式发布。发布以后，这里会有 Android 安装包、带签名的版本清单和应用商店的链接。",
+    scan: "U社 是手机上的 App。用手机的相机扫下面的二维码，在手机上打开这一页。",
+    code: "这一页的二维码",
     appStore: "在 App Store 里打开",
     appStoreNote: "中国大陆的 App Store 里没有 U社，下载要用其他国家或地区的 Apple 账号。",
     noIphone: "iPhone 版还没有发布。",
@@ -67,6 +77,8 @@ const WORDS: Readonly<Record<"zh" | "en", Words>> = {
     summary: "Where to get the U社 app: the App Store, Google Play and a package for Android.",
     notReleased:
       "U社 has not been released yet. Once it is, this page will have the Android package, the signed list of versions and links to the app stores.",
+    scan: "U社 is an app for phones. Scan the code below with your phone's camera to open this page there.",
+    code: "The QR code of this page",
     appStore: "Open in the App Store",
     appStoreNote:
       "U社 is not in the App Store of mainland China; downloading it takes an Apple account of another country or region.",
@@ -189,6 +201,16 @@ function android(language: "zh" | "en", { googlePlay, android }: Downloads): Htm
 ${androidPackage(language, release, googlePlay !== undefined)}`;
 }
 
+/** For whoever reads this on a computer; the style sheet hides it on phones. */
+function forComputers(language: "zh" | "en"): Html {
+  const words = WORDS[language];
+  const squares = qrCode(`https://${WEBSITE_DOMAIN}${DOWNLOAD_PATH[language]}`) ?? [];
+  return html`<div class="on-computer">
+<p class="first">${words.scan}</p>
+<p class="code">${codeDrawing(words.code, squares)}</p>
+</div>`;
+}
+
 export function downloadContent(language: "zh" | "en", downloads: Downloads): Html {
   const words = WORDS[language];
   const title = html`<h1>${words.title}</h1>`;
@@ -197,6 +219,7 @@ export function downloadContent(language: "zh" | "en", downloads: Downloads): Ht
 <p>${words.notReleased}</p>`;
   }
   return html`${title}
+${forComputers(language)}
 <p>${words.back}</p>
 <h2 id="iphone">iPhone</h2>
 ${iphone(words, downloads)}

@@ -488,6 +488,8 @@ fn who_is_blocked_on_either_phone_stays_blocked() {
     let names = ["alice", "bob", "carol"];
     let [alice, bob, carol] = names.map(|name| world.phone(name));
     let [with_bob, with_carol] = [&bob, &carol].map(|peer| world.chat(&alice, peer));
+    // Her server does not hear of it.
+    world.set_online(&alice, false);
     world.block(&alice, &bob.user).unwrap();
     let rows = world.backup(&alice);
     let mut alice = world.blank_phone(alice, &[&bob, &carol]);
@@ -1399,7 +1401,8 @@ fn a_phone_looks_back_once_after_an_import() {
         (false, Some(true), [0, 1, 0, 0]),
         (true, Some(true), [0, 0, 1, 0]),
         (false, Some(false), [2, 1, 0, 0]),
-        (true, Some(false), [2, 0, 1, 0]),
+        // The server says from the first sync on whom the user blocked.
+        (true, Some(false), [0, 0, 1, 0]),
         (false, None, [0, 1, 0, 0]),
     ];
     for (blocked, locked, expected) in all {
@@ -1424,6 +1427,7 @@ fn a_phone_looks_back_once_after_an_import() {
         world.sync(&alice);
         counts.push(asked(&alice));
         world.unblock(&alice, &bob.user).unwrap();
+        world.sync(&alice);
         counts.push(asked(&alice));
         world.restart(&mut alice);
         world.sync(&alice);

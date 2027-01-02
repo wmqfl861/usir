@@ -86,6 +86,7 @@ mod community;
 mod deletion;
 mod device_removal;
 mod gaps;
+mod ignoring;
 mod members;
 mod nudges;
 mod push;
@@ -101,6 +102,7 @@ pub use community::*;
 pub use deletion::*;
 pub use device_removal::*;
 pub use gaps::*;
+pub use ignoring::*;
 pub use members::*;
 pub use nudges::*;
 pub use push::*;
@@ -175,6 +177,11 @@ pub trait MatrixHarness: Send + Sync {
         taken.expect("the syncs are taken");
         self.reopen(account).await
     }
+
+    /// The app of `account` ends as in [`Self::reopen`], and its stores are
+    /// mended before it starts again
+    /// ([`Devices::mend`](usir_types::matrix::Devices::mend)).
+    async fn mend(&self, account: TestAccount) -> TestAccount;
 
     /// The global account data `event_type` of `account` as the server
     /// keeps it; `None` when there is none.
@@ -347,6 +354,7 @@ macro_rules! matrix_conformance_tests {
             what_was_not_stored_comes_again,
             unstored_changes_of_the_rooms_come_again,
             an_unstored_first_sync_comes_again,
+            a_mended_device_goes_on,
             the_state_of_rooms_outlives_an_unstored_sync,
             syncs_can_be_given_out_once_more,
             cross_signing_is_set_up_once,
@@ -512,6 +520,9 @@ macro_rules! matrix_conformance_tests {
             nudges_go_in_the_clear_into_direct_chats,
             nudges_go_nowhere_else,
             nudges_have_a_limit,
+            ignore_lists_come_with_the_syncs,
+            ignored_accounts_are_not_heard,
+            invitations_of_ignored_accounts_do_not_show,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {

@@ -287,6 +287,7 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         Call::SendMessage,
         Call::SendToDevice,
         Call::UploadFile,
+        Call::WriteIgnoreList,
         Call::WritePushRule,
         Call::WriteRecord,
     ]);
@@ -672,6 +673,9 @@ struct Run {
     accepted: BTreeSet<ConversationId>,
     /// Who blocked whom at any time.
     blocked: BTreeSet<(usize, usize)>,
+    /// Whom the server kept away from each user when they came to the phone
+    /// that they have, but for those whom they have unblocked there.
+    still_blocked: [BTreeSet<UserId>; 3],
     /// The incoming requests that each phone has shown.
     incoming: [BTreeSet<ConversationId>; 3],
     /// The chats that each phone found on the server: it has only that of what
@@ -791,6 +795,7 @@ impl Run {
             lost_there: Default::default(),
             accepted: BTreeSet::new(),
             blocked: BTreeSet::new(),
+            still_blocked: Default::default(),
             incoming: Default::default(),
             found: Default::default(),
             moved_on: [None; 3],
@@ -1018,6 +1023,7 @@ impl Run {
             }
             Op::Unblock(i, j) => {
                 let user = self.user(j);
+                self.still_blocked[i].remove(&user);
                 self.call(i, async move |engine| engine.unblock(user).await);
             }
             Op::ReplaceKey(i) => self.phones[i].network.replace_key(),
@@ -1367,6 +1373,7 @@ impl Run {
             _ => self.world.blank_phone(old, &others),
         };
         self.world.show_app(&new, self.shown[i]);
+        self.still_blocked[i] = self.world.ignore_list(&new).unwrap_or_default();
         self.phones.insert(i, new);
         self.moved_on[i] = Some(self.world.clock.now());
         let own = self.sent.values().filter(|sent| sent.by == i);
@@ -1549,7 +1556,7 @@ impl Run {
         let rows = &backup.rows;
         if synced {
             self.world.sync(&self.phones[i]);
-            // Until the backup is in, the phone does not know whom the user
+            // Until the backup is in, the phone may not know whom the user
             // blocked, nor that they want no requests through communities.
             self.were_wanted[i].extend(wanted_peers(&self.phones[i]));
             self.incoming[i].extend(self.phones[i].chats().into_iter().map(|chat| chat.id));
@@ -1955,6 +1962,21 @@ impl Run {
             let others = (0..PEOPLE.len()).filter(|i| *i != writer);
             let known = others.into_iter().any(|i| self.had[i].contains(id));
             assert!(!copied && !known, "{id} left the phone of its writer");
+        }
+    }
+
+    /// The server keeps away from each user whom the phone blocks, and nobody
+    /// else. Whom they blocked on the phone before, this one blocks as well if
+    /// the server knew.
+    fn check_blocks(&mut self) {
+        for i in 0..PEOPLE.len() {
+            let blocked = self.world.blocked(&self.phones[i]);
+            let kept_away = self.world.ignore_list(&self.phones[i]).unwrap_or_default();
+            assert_eq!(kept_away, blocked, "{}", self.phones[i].user);
+            let before = &self.still_blocked[i];
+            assert!(before.is_subset(&blocked), "{before:?} are not all in {blocked:?}");
+            let known = blocked.iter().all(|user| self.blocked.contains(&(i, self.place(user))));
+            assert!(known, "{} did not block all of {blocked:?}", self.phones[i].user);
         }
     }
 
@@ -2404,14 +2426,17 @@ impl Run {
         }
         self.look_back();
         self.rest();
+        self.check_blocks();
         for i in 0..PEOPLE.len() {
             for user in self.phones.iter().map(|phone| phone.user.clone()).collect::<Vec<_>>() {
+                self.still_blocked[i].remove(&user);
                 self.world.unblock(&self.phones[i], &user).unwrap();
             }
         }
         // They hear of a new key now, also when the chat turns out to be over.
         self.check();
         self.rest();
+        self.check_blocks();
         // A phone finds nothing out about an account that is blocked.
         for i in 0..PEOPLE.len() {
             for chat in self.phones[i].chats() {
@@ -2521,9 +2546,7 @@ impl Run {
                 let peer = self.place(peer_of(&chat));
                 let has_begun = matches!(chat.state, ChatState::Active | ChatState::PeerLeft);
                 let is_known = self.world.registered(&self.phones[i], &chat.id).is_some();
-                // It does not hear a blocked account, and cannot make up for
-                // that.
-                if !has_begun || !is_known || self.blocked.contains(&(i, peer)) {
+                if !has_begun || !is_known {
                     continue;
                 }
                 let shown = self.kept_messages(i, std::slice::from_ref(&chat.id));

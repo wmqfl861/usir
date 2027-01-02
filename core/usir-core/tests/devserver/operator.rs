@@ -99,7 +99,7 @@ impl App {
 
 /// The app on a new phone of `person`, who has typed there what they had set
 /// on the old one. That is gone.
-async fn comes_back(phone: &Phone, server: &Arc<SynapseHarness>, person: &str) -> App {
+pub(super) async fn comes_back(phone: &Phone, server: &Arc<SynapseHarness>, person: &str) -> App {
     let app = app_of(phone, server, person).await;
     let room_keys = app.online.restore_from_server(Some(PASSWORD)).await.unwrap();
     room_keys.await.unwrap();
@@ -238,7 +238,12 @@ async fn waiting_from(sender: &UserId, server: &SynapseHarness, token: &str) -> 
 }
 
 /// The messages of `sender` in `room`, as the server gives them.
-async fn messages_of(server: &SynapseHarness, token: &str, room: &RoomId, sender: &UserId) -> BTreeSet<EventId> {
+pub(super) async fn messages_of(
+    server: &SynapseHarness,
+    token: &str,
+    room: &RoomId,
+    sender: &UserId,
+) -> BTreeSet<EventId> {
     let path = format!("/_matrix/client/v3/rooms/{room}/messages?dir=b&limit=100");
     let page = server.dev.get_json(&path, token).await.unwrap();
     let events = page["chunk"].as_array().unwrap().iter();

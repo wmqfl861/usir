@@ -49,7 +49,7 @@ use tokio::sync::watch;
 use usir_types::clock::timeout;
 use usir_types::{Clock, Result, Timestamp, UsirError};
 
-use crate::error::sdk;
+use crate::error::{sdk, stores_error};
 use crate::key_rules::active_members;
 
 /// How long somebody who reads a list waits for the server.
@@ -345,7 +345,7 @@ async fn ask(room: Room, told: Arc<Told>) -> Result<()> {
 }
 
 fn unreadable(e: StoreError) -> UsirError {
-    UsirError::internal(format!("read members: {e}"))
+    stores_error("read members", &e)
 }
 
 /// Whether one of the `updates` until now was the whole list. The SDK keeps

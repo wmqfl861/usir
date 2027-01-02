@@ -5,6 +5,12 @@
 
 ## 做到哪一步
 
+手机上 SDK 的数据库坏了，App 自己换一份新的接着用（PR #1663，[ADR 0026](../adr/0026-account-on-the-phone.md) 第 13 条）。以前坏了一页，要么打开 App 就请用户重新登录，要么每次同步都失败，一直写着“正在连接”，再也收不到消息。四个数据库里有三个只装着同步带来的东西：App 删掉它们，从头同步，设备和密钥还是原来的，用户什么也不用做。只有加密库坏了，才请用户重新登录。
+
+- 把数据库的每一页各写成零一次（状态库隔一页试一页），看 App 用不用得下去：那三个试了 547 页，342 页用不下去，现在都自己换好，从头同步；加密库 45 页里有 24 页，照旧要重新登录。
+- 换的是 `core/usir-matrix/src/mend.rs`，什么时候换在 `core/usir-core/src/account/mending.rs` 和 `account/device.rs`。测试：真的 SDK 数据库坏了一页（`core/usir-matrix/tests/requests.rs` 的 `a_device_goes_on_without_its_damaged_stores`），整个 App 正聊着天时坏了（`core/usir-core/src/online/tests/mending.rs`），换过以后认得对方的新手机，假的和真的服务器上跑同一条（`a_mended_device_goes_on`）。
+- 还差什么写在 ADR 0026 的“剩下的缺口”。
+
 存档坏了几页，用户可以修复了（PR #1633，[ADR 0014](../adr/0014-local-archive.md) 第 10 条）。手机的存储会坏，以前坏了一页，轻的是一个会话读不出来，重的是整个存档打不开，只能从头再来。现在 App 读到坏的地方就说，用户点“修复聊天记录”：读得出的抄进一份新文件，抄完整了才换上，说清楚丢了几条消息、设置要不要看一眼。登录照旧；模块自己记的东西丢了时，才要重新登录一次。
 
 - 存档：`core/usir-store/src/archive/repair.rs`，不经过 SQLite，一页一页自己读。测试把每一页各弄坏一次，也随机弄坏，丢的只是坏页上的：`core/usir-store/tests/repair.rs` 的 `each_damaged_page_loses_only_what_stood_on_it`、`whatever_is_lost_the_rest_is_as_it_was`；中途 App 没了的 `the_app_may_end_at_any_moment`。
@@ -296,9 +302,9 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 整理存档以后要重新登录的，把原来加密库里的密钥交给新的登录，就不用恢复密钥了。
+1. 整理存档以后要重新登录的，把原来加密库里的密钥交给新的登录，就不用恢复密钥了。WP4 来做（#1633 上说好的），WP3 看 `account/enter.rs`。
 2. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
-3. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
+3. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）。
 4. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
 
 2026-12-24 商定由 WP7 写、WP3 审的：二次验证、登录口令、注销账号、Google 和 Apple 登录，`SettingsApi` 的其余部分。

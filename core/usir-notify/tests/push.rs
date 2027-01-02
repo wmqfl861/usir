@@ -222,6 +222,10 @@ impl Devices for Behind<FakeDevices> {
             ..device
         })
     }
+
+    async fn mend(&self, store_dir: &Path) -> Result<()> {
+        self.real.mend(store_dir).await
+    }
 }
 
 #[async_trait]

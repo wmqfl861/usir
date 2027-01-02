@@ -347,16 +347,20 @@ fn nobody_is_nudged_in_a_chat_that_has_just_ended() {
 
 #[test]
 fn a_blocked_account_nudges_in_vain() {
-    let mut world = World::new();
-    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
-    let chat = world.chat(&alice, &bob);
-    world.block(&bob, &alice.user).unwrap();
-    world.sync_all(&[&alice, &bob]);
-    bob.network.take_calls();
-    assert_eq!(world.nudge(&alice, &chat), Ok(()), "she is not told");
-    assert_eq!(nudges_to(&mut world, &bob), 1);
-    world.pass(HOUR);
-    assert_eq!(bob.network.take_calls(), []);
+    // Once the server knows, it does not even pass that on.
+    for knows in [true, false] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = world.chat(&alice, &bob);
+        let _write = (!knows).then(|| bob.network.hold(Call::WriteIgnoreList));
+        world.block(&bob, &alice.user).unwrap();
+        world.sync_all(&[&alice, &bob]);
+        bob.network.take_calls();
+        assert_eq!(world.nudge(&alice, &chat), Ok(()), "she is not told");
+        assert_eq!(nudges_to(&mut world, &bob), usize::from(!knows));
+        world.pass(HOUR);
+        assert_eq!(bob.network.take_calls(), []);
+    }
 }
 
 #[test]

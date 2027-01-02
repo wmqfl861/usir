@@ -324,7 +324,7 @@ impl Core {
 
     // --- Blocking ----------------------------------------------------------
 
-    fn block(&mut self, user: UserId, name: Option<String>, shown: bool) -> Result<()> {
+    pub fn block(&mut self, user: UserId, name: Option<String>, shown: bool) -> Result<()> {
         self.is_another_account(&user)?;
         if self.blocks.contains_key(&user) {
             return Ok(());
@@ -338,7 +338,7 @@ impl Core {
             since: now,
         };
         self.blocks.insert(user.clone(), block);
-        self.unsaved.insert(Kept::Block(user.clone()));
+        self.block_changed(&user);
         for id in self.with_peer(&user) {
             self.part(&id);
         }
@@ -360,14 +360,13 @@ impl Core {
         if self.blocks.remove(&user).is_none() {
             return;
         }
-        self.unsaved.insert(Kept::Block(user.clone()));
+        // What the peer wrote meanwhile comes once the server knows.
+        self.block_changed(&user);
         // A request of this account waited meanwhile, and what the peer said
         // was not heard, nor what its server said about it.
         for id in self.with_peer(&user) {
-            self.go_over_again(&id);
             self.resume(&id);
             self.tell_settings(&id);
-            self.take_up_later(&id);
             self.deliver(&id, |line, _| line.take_up_recalls());
             self.ask_server_again(&id).await;
         }
