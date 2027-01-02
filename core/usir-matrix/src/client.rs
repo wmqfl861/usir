@@ -715,6 +715,9 @@ impl MatrixClient {
         let Some(master_key) = identity.as_ref().and_then(master_key_of).filter(|_| may_read) else {
             return Ok(());
         };
+        let current = store.get_outbound_group_session(room).await;
+        let current = current.map_err(|e| stores_error("read the current room key", &e))?;
+        let current = current.filter(|current| !current.invalidated());
         for session in sessions {
             if !self.key_requests.may_give(request, session) {
                 continue;
@@ -723,6 +726,13 @@ impl MatrixClient {
             let Some(key) = key.map_err(|e| stores_error("read who got a room key", &e))? else {
                 continue;
             };
+            // Nothing new is written with it: the SDK does not know that the
+            // device has it, and would go on with it once that is gone.
+            let is_current = current.as_ref().is_some_and(|current| current.session_id() == session);
+            if let Some(channel) = self.client.get_room(room).filter(|_| is_current) {
+                let ended = channel.discard_room_key().await;
+                ended.map_err(|e| sdk("end the use of a room key", e))?;
+            }
             let target = DeviceTarget {
                 user_id: UserId::new(user.as_str()),
                 device_id: device.clone(),

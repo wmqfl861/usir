@@ -123,6 +123,7 @@
 //! [`FakeDevices`] makes the devices for whoever opens them by the address of
 //! their server and a directory.
 
+mod asked_keys;
 mod communities;
 pub mod conformance;
 mod cuts;
@@ -505,6 +506,8 @@ struct Device {
     lists: BTreeMap<RoomId, lists::MemberList>,
     /// What it knows of the devices of the peers of its direct chats.
     peers: peers::Peers,
+    /// The room keys that it lacks for what it got.
+    missing_keys: Vec<asked_keys::Missing>,
     /// The other accounts whose identity the device knows, as the real
     /// client does: those it asked for or sent something to, and the members
     /// of the encrypted rooms that it has heard of.
@@ -629,6 +632,9 @@ struct FakeSession {
     next_index: u32,
     /// The devices the key went to.
     keyed: BTreeSet<(UserId, DeviceId)>,
+    /// The accounts it went to while it was in use, each with its identity then
+    /// and the first message.
+    given: BTreeMap<(UserId, MasterKey), u32>,
     /// The devices that have the key, with the first message index each
     /// one can decrypt.
     holders: BTreeMap<(UserId, DeviceId), u32>,
@@ -719,6 +725,7 @@ impl Room {
                 made_by: Some(device.clone()),
                 next_index: 0,
                 keyed: BTreeSet::new(),
+                given: BTreeMap::new(),
                 holders: BTreeMap::from([(device.clone(), 0)]),
                 seen: BTreeMap::new(),
                 shared_history: self.shares_history(),
@@ -1631,7 +1638,15 @@ impl Server {
                     .needs_new_session(&me, &keyed_now)
                     .then(|| fake_public_key(self.next()));
                 let master_key = self.master_key(sender).filter(|_| self.cross_signed(sender, device));
+                let keyed_accounts: BTreeSet<(UserId, MasterKey)> = keyed_now
+                    .iter()
+                    .filter_map(|(user, _)| Some((user.clone(), self.master_key(user)?)))
+                    .collect();
                 let (megolm, new_holders) = self.room_mut(room_id)?.encrypt(&me, master_key, &devices, fresh);
+                let session = &mut self.room_mut(room_id)?.sessions[megolm.session];
+                for account in keyed_accounts {
+                    session.given.entry(account).or_insert(megolm.index);
+                }
                 for holder in &new_holders {
                     self.tell_of_keys(holder, room_id, [megolm.session]);
                 }
@@ -1746,6 +1761,42 @@ impl Server {
         if let Some(device) = self.accounts.get_mut(user).and_then(|a| a.devices.get_mut(device)) {
             device.inbox.push(item);
         }
+    }
+
+    /// `me` sends a message to those of the devices `targets` that the identity
+    /// with the master key `signed_by` vouches for.
+    fn send_to_devices(
+        &mut self,
+        me: &(UserId, DeviceId),
+        event_type: &str,
+        targets: &[DeviceTarget],
+        signed_by: &MasterKey,
+        content: &Value,
+    ) -> ToDeviceReport {
+        let sender_key = self.device_mut(me).map(|device| device.key());
+        let mut report = ToDeviceReport::default();
+        for target in targets {
+            self.acquaint(me, &target.user_id);
+            if self.signed_by(&target.user_id, &target.device_id) == Some(signed_by) {
+                // The receiving client takes these types only unencrypted.
+                if is_plain_to_device_type(event_type) {
+                    continue;
+                }
+                let item = SyncItem::ToDevice(ToDeviceEvent {
+                    sender: me.0.clone(),
+                    sender_device: Some(me.1.clone()),
+                    sender_key: sender_key.clone(),
+                    // Known only when the receiving device syncs.
+                    sender_master_key: None,
+                    event_type: event_type.to_owned(),
+                    content: content.clone(),
+                });
+                self.push(&target.user_id, &target.device_id, item);
+            } else {
+                report.failed.push(target.clone());
+            }
+        }
+        report
     }
 
     fn push_to_account(&mut self, user: &UserId, item: &SyncItem) {
@@ -2885,6 +2936,7 @@ impl FakeMatrix {
                 changed: peers::Changed::default(),
                 alerted: HashSet::new(),
                 outsiders: Outsiders::default(),
+                exchange: asked_keys::Exchange::default(),
                 replaced: BTreeSet::new(),
                 pending_reset: None,
                 room_list: RoomListCheck::default(),
@@ -3488,6 +3540,7 @@ impl FakeMatrix {
             made_by: None,
             next_index: 1,
             keyed: devices.iter().cloned().collect(),
+            given: BTreeMap::new(),
             holders: devices.iter().map(|device| (device.clone(), 0)).collect(),
             seen: BTreeMap::new(),
             shared_history: forged_in.shares_history(),
@@ -3557,6 +3610,7 @@ struct ClientState {
     /// The key rule alerts reported so far, each reported once.
     alerted: HashSet<KeyRuleAlert>,
     outsiders: Outsiders,
+    exchange: asked_keys::Exchange,
     /// The rooms whose member lists the device took whole since the last sync.
     replaced: BTreeSet<RoomId>,
     /// The new cross-signing keys that the server has not taken yet.
@@ -3630,6 +3684,15 @@ impl FakeMatrixClient {
             master_key,
             device_signed: server.cross_signed(&me, &device),
         })
+    }
+
+    /// Beside a sync the device gives others the room keys that they ask for,
+    /// and asks for those that it lacks.
+    fn exchange_room_keys(&self) {
+        let mut server = self.server.lock();
+        if let Ok(me) = self.me(&server) {
+            server.exchange_room_keys(&me, &mut self.lock());
+        }
     }
 
     /// The device asks for the whole member lists of `rooms`, but not where
@@ -3802,6 +3865,7 @@ impl MatrixGateway for FakeMatrixClient {
         if let Some(error) = self.server.lock().syncs_fail.get(&session.device_id) {
             return Err(error.clone());
         }
+        self.exchange_room_keys();
         self.wait_for_news(timeout, given_up.as_mut()).await?;
         self.take_turn().await;
         if given_up.enable() {
@@ -3863,6 +3927,12 @@ impl MatrixGateway for FakeMatrixClient {
             items.extend(server.gone_rooms(&me));
         }
         state.room_list.synced(now, compared);
+        let events = items.iter().filter_map(|item| match item {
+            SyncItem::Timeline(event) => Some(event),
+            _ => None,
+        });
+        server.note_missing_keys(&me, events);
+        state.exchange.synced(&mut items);
         // In a direct chat only the events of both sides reach the caller.
         items.retain(|item| match item {
             SyncItem::Timeline(event) | SyncItem::State(event) => match state.key_rules.get(&event.room_id) {
@@ -4250,6 +4320,7 @@ impl MatrixGateway for FakeMatrixClient {
             events.retain(|event| event.sender == me.0 || event.sender == peer);
         }
         server.note_strangers(&me, &events);
+        server.note_missing_keys(&me, &events);
         // As Synapse, which says that there is no more only once nothing
         // comes. Before the creation of the room there is nothing.
         let first = first.filter(|_| seen.first() != Some(&0));
@@ -4603,31 +4674,7 @@ impl MatrixGateway for FakeMatrixClient {
         if let Some(user) = target_account(targets)? {
             server.has_keys_of(&me.0, user)?;
         }
-        let sender_key = server.device_mut(&me).map(|device| device.key());
-        let (sender, sender_device) = me.clone();
-        let mut report = ToDeviceReport::default();
-        for target in targets {
-            server.acquaint(&me, &target.user_id);
-            if server.signed_by(&target.user_id, &target.device_id) == Some(signed_by) {
-                // The receiving client takes these types only unencrypted.
-                if is_plain_to_device_type(event_type) {
-                    continue;
-                }
-                let item = SyncItem::ToDevice(ToDeviceEvent {
-                    sender: sender.clone(),
-                    sender_device: Some(sender_device.clone()),
-                    sender_key: sender_key.clone(),
-                    // Known only when the receiving device syncs.
-                    sender_master_key: None,
-                    event_type: event_type.to_owned(),
-                    content: content.clone(),
-                });
-                server.push(&target.user_id, &target.device_id, item);
-            } else {
-                report.failed.push(target.clone());
-            }
-        }
-        Ok(report)
+        Ok(server.send_to_devices(&me, event_type, targets, signed_by, &content))
     }
 
     async fn room_account_data(&self, room: &RoomId, event_type: &str) -> Result<Option<Value>> {
