@@ -1045,6 +1045,13 @@ fn a_memory_that_cannot_be_one_is_left_out() {
         change(&mut memory);
         memory.taken_over(&root(), CREATED)
     };
+    let longest = MAX_ROTATIONS as usize + 1;
+    for chain in [
+        KnownChain::Keys(vec![key(1); longest]),
+        KnownChain::End(chain_end(&vec![key(1); longest])),
+    ] {
+        assert!(changed(&|memory| memory.chain = chain.clone()).is_some());
+    }
     let not_a_key = IdentityPublicKey::new("a");
     let too_long = MAX_ROTATIONS + 1;
     for (what, taken) in [
@@ -1119,6 +1126,29 @@ fn a_memory_that_cannot_be_one_is_left_out() {
         ("not scanned", regular(), None, Source::Confirmed),
     ] {
         assert_eq!(scanned(key, from).taken_over(&user, CREATED), None, "{what}");
+    }
+}
+
+/// How accepted chains compare when only the end of one is known, as a peer
+/// record has it. A longer end than what is known of the other one may belong
+/// to it or not: nothing tells.
+#[test]
+fn the_end_of_a_chain_compares_as_far_as_it_can_tell() {
+    use ChainComparison::{Extended, Forked, Same, Shorter};
+    for (known, other, whole, only_ends) in [
+        (&[1, 2][..], &[1, 2][..], Same, Same),
+        (&[1, 2], &[1], Shorter, Shorter),
+        (&[1, 2], &[1, 2, 3], Extended, Extended),
+        (&[1, 2], &[1, 3], Forked, Forked),
+        (&[1, 2, 3], &[1, 4], Forked, Shorter),
+        (&[1, 2], &[1, 3, 4], Extended, Extended),
+        (&[1], &[2], Forked, Forked),
+    ] {
+        let end = KnownChain::End(chain_end(&chain(other)));
+        let compared = KnownChain::Keys(chain(known)).compare_known(&end);
+        assert_eq!(compared, whole, "the end of {other:?} with {known:?}");
+        let compared = KnownChain::End(chain_end(&chain(known))).compare_known(&end);
+        assert_eq!(compared, only_ends, "the end of {other:?} with that of {known:?}");
     }
 }
 

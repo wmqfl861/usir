@@ -21,6 +21,9 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.usir.core.Signal
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Tells Dart what the system says about pushes, and asks the system for what Dart wants; the
@@ -56,6 +59,7 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
 
     fun onPause() {
         inFront = false
+        ConnectionService.left()
     }
 
     /** [intent] opens the app: if it comes from a notification, Dart goes to its conversation. */
@@ -67,6 +71,13 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
         if (requestCode != ALLOW) return
         allowing?.success(allowed())
         allowing = null
+    }
+
+    /** Whether it is the end of a [visit]. */
+    fun onActivityResult(requestCode: Int): Boolean {
+        if (requestCode != VISIT) return false
+        visit?.complete(true)
+        return true
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -202,10 +213,15 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
         )
 
     companion object {
-        /** Any number below 65536 that no other dialog has. */
+        /** Any numbers below 65536 that no other dialog or page has. */
         private const val ALLOW = 4300
+        private const val VISIT = 4301
+        private const val VISIT_S = 10L
 
         private val main = Handler(Looper.getMainLooper())
+
+        /** Whether the page of another app has been there, once that is known. */
+        @Volatile private var visit: CompletableFuture<Boolean>? = null
 
         /** That of the app's window as long as it has one. */
         @SuppressLint("StaticFieldLeak")
@@ -214,6 +230,31 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
 
         /** Whether the user has the app in front of them, and Dart hears what is told. */
         val isInFront: Boolean get() = current?.let { it.inFront && it.events != null } ?: false
+
+        /**
+         * Opens [page] over the app, if the user has the app in front of them: a page of another
+         * app, which goes away by itself. Whether it has been there. Blocks until it has gone, but
+         * for ten seconds at most, and is not for the main thread.
+         */
+        fun visit(page: Intent): Boolean {
+            val visit = CompletableFuture<Boolean>()
+            main.post {
+                this.visit = visit
+                try {
+                    val app = current?.takeIf { it.inFront }
+                    if (app == null) visit.complete(false) else app.activity.startActivityForResult(page, VISIT)
+                } catch (_: ActivityNotFoundException) {
+                    visit.complete(false)
+                } catch (_: SecurityException) {
+                    visit.complete(false)
+                }
+            }
+            return try {
+                visit.get(VISIT_S, TimeUnit.SECONDS)
+            } catch (_: TimeoutException) {
+                true
+            }
+        }
 
         /** Tells Dart if the app has a window. */
         fun tellApp(

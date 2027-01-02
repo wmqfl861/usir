@@ -13,11 +13,12 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from two_synapses import HS1, HS2, HS3, servers
+from two_synapses import HS1, HS2, HS3, Server, servers
 from wp2_synapse import User, create, login, module_errors, q, status_of, wait_for
 
 pytestmark = pytest.mark.integration
@@ -280,6 +281,46 @@ def test_who_declines_as_soon_as_they_are_invited_is_not_invited_any_more(
             assert invited.result()[0] == 200
             now = ann.state(space_id)[MEMBER, guest.user_id]
             assert (now["sender"], now["content"]["membership"]) == (guest.user_id, "leave")
+
+
+def test_a_server_that_was_away_gets_what_was_written_as_soon_as_it_is_back(
+    tmp_path: Path,
+) -> None:
+    """The others wait ten minutes before they try it again, and then longer and longer. It says
+    hello to them (``common.reconnect``), and with that it does not wait for them either."""
+    with servers(tmp_path, HS1, HS2) as (one, other):
+        for server in (one, other):  # as Synapse does it by itself, but for the first minutes
+            server.federation = {"max_long_retries": 1, "max_long_retry_delay": "1s"}
+            server.stop()
+            server.start()
+        ann, bob = login(one.api, "ann"), login(other.api, "bob")
+        chat = asks_to_chat(ann, bob)
+        wait_for("the invitation", lambda: joins(bob, chat))
+        is_sent(bob, chat, writes(ann, chat))
+        is_sent(ann, chat, writes(bob, chat))
+        one.stop()
+        from_bob = writes(bob, chat)
+        wait_for("bob's server to give up", lambda: waits_for(other, one))
+        other.stop()
+        one.start()
+        from_ann = writes(ann, chat)
+        wait_for("ann's server to give up", lambda: waits_for(one, other))
+        other.start()
+        is_sent(bob, chat, from_ann)
+        is_sent(ann, chat, from_bob)
+
+
+def joins(user: User, room_id: str) -> bool | None:
+    return user.call("POST", f"{V3}/join/{q(room_id)}", {})[0] == 200 or None
+
+
+def waits_for(server: Server, other: Server) -> bool | None:
+    """Whether it leaves the other one alone for ten minutes."""
+    with sqlite3.connect(f"file:{server.api.database}?mode=ro", uri=True) as db:
+        rows = db.execute(
+            "SELECT retry_interval FROM destinations WHERE destination = ?", (other.name,)
+        ).fetchall()
+    return rows == [(600_000,)] or None
 
 
 def declines(user: User, room_id: str) -> None:

@@ -83,13 +83,13 @@ class _MeasurePageState extends State<MeasurePage> {
               subtitle: texts.measureArchiveAbout,
               onTap: () => _open(ArchivePage(kit: kit)),
             ),
-            if (kit.push case final push?)
+            if (kit.startPush != null)
               SectionRow(
                 key: const Key('measure.notices'),
                 leading: const Icon(Icons.notifications_outlined),
                 title: texts.measureNotices,
                 subtitle: texts.measureNoticesAbout,
-                onTap: () => _open(NoticesPage(kit: kit, push: push)),
+                onTap: () => _open(NoticesPage(kit: kit, push: kit.push)),
               ),
             SectionRow(
               key: const Key('measure.scrolling'),

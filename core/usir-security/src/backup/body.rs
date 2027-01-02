@@ -70,9 +70,9 @@ pub struct BackupIdentity {
     pub seed: IdentitySeed,
     /// The chain from the root key to that key.
     pub chain: OwnChain,
-    /// The declaration that the phone signed last, as it was. Not checked:
-    /// only its `ts` counts, and only if the declaration is one that this
-    /// seed's key signed for this chain.
+    /// The latest declaration of this chain that the phone has had, as it was.
+    /// Not checked: only its `ts` counts, and only if the declaration is one
+    /// that this seed's key signed for this chain.
     pub declaration: Option<Value>,
 }
 

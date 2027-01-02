@@ -215,9 +215,10 @@ impl IdentityHarness for RealIdentityHarness {
     async fn copy_key_identity(&self, from: &DeviceIdentity, to: &DeviceIdentity) {
         let key = from.own_key().await.unwrap();
         to.keep_own_key(&mut *to.own.lock().await, &key).await.unwrap();
-        let declaration = from.archive.record(MODULE, DECLARATION_RECORD).await.unwrap();
-        let kept = to.write_record(DECLARATION_RECORD.to_owned(), declaration);
-        kept.await.unwrap();
+        for record in [DECLARATION_RECORD, DECLARED_TS_RECORD] {
+            let declaration = from.archive.record(MODULE, record).await.unwrap();
+            to.write_record(record.to_owned(), declaration).await.unwrap();
+        }
     }
 
     async fn make_key_identity_unreadable(&self, provider: &DeviceIdentity, newer: bool) {
@@ -978,6 +979,27 @@ fn a_key_identitys_phone_looks_again_when_it_is_told() {
     });
 }
 
+/// The app starts with what the phone keeps: nobody waits for a server then,
+/// nor for somebody else who does.
+#[test]
+fn the_number_of_the_record_key_needs_no_server() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(463).await;
+        alice.identity.set_up_record_key(None).await.unwrap();
+        let kid = sealed_with(&alice.identity).await;
+        let again = restarted(&alice.identity);
+        harness.network.requests();
+        let _reads_the_secret_storage = again.record_key.lock().await;
+        #[expect(clippy::disallowed_methods, reason = "a wrong one would wait for ever")]
+        let number = tokio::time::timeout(Duration::from_secs(10), again.record_key_id());
+        let number = number.await.expect("an answer while the other one waits");
+        assert_eq!(number.unwrap().map(Json::from), Some(kid));
+        assert_eq!(harness.network.requests(), [""; 0]);
+    });
+}
+
 /// Whoever keeps something for the phones of an account hears that they
 /// changed: those of a contact, and those of the account itself.
 #[test]
@@ -1487,6 +1509,40 @@ fn checks_at_once_forget_nothing() {
                 rechecked: true,
             }
         );
+    });
+}
+
+/// A contact that makes a new encryption identity has a minute to declare it.
+/// From then on it is overdue, until the declaration is there. Only a check
+/// finds that out.
+#[test]
+fn a_contact_has_a_minute_to_declare_a_new_identity() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let bob = setup.key_account(532).await;
+        let carol = setup.regular_account("carol", 533).await;
+        let user = bob.user_id();
+        bob.identity.publish_declaration().await.unwrap();
+        let declared = setup.server.shown_identity(&user).unwrap();
+        let is_overdue = async || carol.identity.is_overdue(&user).await.unwrap();
+        assert!(!is_overdue().await, "nobody has looked yet");
+        carol.check(&user).await;
+        assert!(!is_overdue().await);
+
+        setup.server.replace_identity(&user).unwrap();
+        for (later, expected) in [(0, false), (59, false), (1, true)] {
+            harness.clock.advance(Duration::from_secs(later));
+            assert!(!is_overdue().await);
+            carol.check(&user).await;
+            assert_eq!(is_overdue().await, expected, "{later} s later");
+        }
+        assert!(restarted(&carol.identity).is_overdue(&user).await.unwrap());
+
+        setup.server.show_identity(&user, &declared).unwrap();
+        assert!(is_overdue().await);
+        carol.check(&user).await;
+        assert!(!is_overdue().await);
     });
 }
 

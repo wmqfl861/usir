@@ -105,7 +105,7 @@ class MainActivity : FlutterActivity() {
         resultCode: Int,
         data: Intent?,
     ) {
-        if (!system.onActivityResult(requestCode, resultCode, data)) {
+        if (!system.onActivityResult(requestCode, resultCode, data) && !push.onActivityResult(requestCode)) {
             super.onActivityResult(requestCode, resultCode, data)
         }
     }

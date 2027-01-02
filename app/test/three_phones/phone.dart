@@ -287,6 +287,14 @@ class _Phone {
       case 'log in':
         final outcome = await app.auth().logInWithCode(code: text('code'));
         return outcome.name;
+      case 'take the name':
+        await app.settings().setName(name: text('name'));
+      case 'link':
+        // There is none until the account has its keys.
+        final own = await app.security().ownLink().firstWhere(
+          (it) => it.link != null,
+        );
+        return own.link;
 
       // The phone and the app.
       case 'network':

@@ -168,7 +168,7 @@
   "@measureDeleteText": {
     "description": "What deleting a file with results means."
   },
-  "measureArchiveHow": "先写入编造的消息，再像平常那样打开和翻看。中间要把 App 关掉、再打开一次。不会读到也不会改动你自己的聊天记录。",
+  "measureArchiveHow": "先写入编造的消息，再像平常那样打开和翻看。中间要重启一次手机。不会读到也不会改动你自己的聊天记录。",
   "@measureArchiveHow": {
     "description": "How to measure the archive."
   },

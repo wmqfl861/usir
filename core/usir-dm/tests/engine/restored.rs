@@ -1338,7 +1338,8 @@ fn a_chat_without_its_record_asks_although_another_one_knows_the_account() {
     }
 }
 
-/// The provider says it once, when nobody may be listening.
+/// The provider says it once, when nobody may be listening: the next start
+/// finds out.
 #[test]
 fn records_follow_a_record_key_that_changed_while_the_app_was_closed() {
     let mut world = World::new();
@@ -1349,7 +1350,7 @@ fn records_follow_a_record_key_that_changed_while_the_app_was_closed() {
         .map(|(chat, _)| world.server_record(&alice, chat).unwrap());
     world.close(&mut alice);
     world.start_over(&alice);
-    world.pass(DAY);
+    world.pass(MINUTE);
     world.open(&mut alice);
     let after = chats
         .each_ref()

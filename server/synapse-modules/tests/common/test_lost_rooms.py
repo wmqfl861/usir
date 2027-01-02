@@ -89,6 +89,7 @@ SYNAPSES_TABLES = [
     "CREATE TABLE events (event_id TEXT, sender TEXT)",
     "CREATE TABLE current_state_events"
     " (event_id TEXT, room_id TEXT, type TEXT, state_key TEXT, membership TEXT)",
+    "CREATE TABLE local_current_membership (room_id TEXT, user_id TEXT, membership TEXT)",
 ]
 
 

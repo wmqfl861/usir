@@ -353,6 +353,26 @@ fn an_unreadable_key_is_said() {
     });
 }
 
+/// Before the phone is unlocked for the first time nobody can tell whether the
+/// key is there: then nothing is said about it, and nothing deleted.
+#[test]
+fn a_key_that_cannot_be_read_yet_is_not_a_lost_one() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(1463).await;
+        let mut started = restarted(&alice.identity);
+        started.secrets = Arc::new(Locked);
+        for answer in [
+            started.standing().await.map(drop),
+            started.replacement().await.map(drop),
+            crate::stored_key::delete(&Locked, Some(&alice.user_id())).await,
+        ] {
+            assert_eq!(answer.unwrap_err().code, "LOCKED");
+        }
+    });
+}
+
 /// Only the seed is gone: nobody can log in with this phone's key any more,
 /// and the user hears of it as soon as the phone can tell, which it cannot
 /// while it is locked. The rest of the identity stands, so the QR code is

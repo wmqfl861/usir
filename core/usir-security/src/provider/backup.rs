@@ -19,8 +19,8 @@ use zeroize::Zeroizing;
 use super::standing::STANDING_RECORD;
 use super::storage_keys::STORAGE_KEYS_RECORD;
 use super::{
-    DECLARED_TS_RECORD, DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, last_signed,
-    master_key_bytes, mismatch_record, no_key_identity, put_changed, read_stored, root_record, scan_record,
+    DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, latest_declaration, master_key_bytes,
+    mismatch_record, no_key_identity, put_changed, read_stored, root_record, scan_record,
 };
 use crate::backup::body::{BackupIdentity, BackupSecrets, Front};
 use crate::backup::origin::{LoggedIn, Origin, origin};
@@ -94,9 +94,10 @@ impl DeviceIdentity {
         let user = self.session_user()?;
         let key = self.read_own_key().await?.filter(|key| key.own.user_id == user);
         let key = key.ok_or_else(no_key_identity)?;
+        let latest = latest_declaration(&*self.archive, &key.own).await?;
         let mut front = StoredKey(key).key_file(self.clock.now());
         if let Some(identity) = &mut front.identity {
-            identity.declaration = self.last_signed().await?;
+            identity.declaration = latest.map(|(_, declaration)| declaration);
         }
         Ok(front)
     }
@@ -218,8 +219,14 @@ impl DeviceIdentity {
             None => self.keep_own_key(&mut known, &key).await?,
         }
         drop(known);
-        if let Some(identity) = &front.identity {
-            self.keep_declared_ts(&key.own, identity).await?;
+        if let Some(declaration) = front
+            .identity
+            .as_ref()
+            .and_then(|identity| identity.declaration.as_ref())
+        {
+            // This identity may have signed it on another phone after the last
+            // one that the server shows here.
+            self.be_later_than(&key.own, declaration).await?;
         }
         Ok(key.own.identity())
     }
@@ -305,9 +312,12 @@ impl DeviceIdentity {
             }
         }
         if let Some(own) = self.own().await?.filter(|own| own.user_id == front.user_id)
-            && let Some(identity) = &front.identity
+            && let Some(declaration) = front
+                .identity
+                .as_ref()
+                .and_then(|identity| identity.declaration.as_ref())
         {
-            self.keep_declared_ts(&own, identity).await?;
+            self.be_later_than(&own, declaration).await?;
         }
         match record_key {
             Some(Ok(record_key)) => self.keep_record_key_of_backup(&record_key).await?,
@@ -315,30 +325,6 @@ impl DeviceIdentity {
             Some(Err(_)) | None => {}
         }
         Ok(KeysTaken::All)
-    }
-
-    /// Lets the next declaration be later than the one in the backup, which
-    /// this identity may have signed on another phone after the last one that
-    /// the server shows here.
-    async fn keep_declared_ts(&self, own: &Own, identity: &BackupIdentity) -> Result<()> {
-        let declared = identity
-            .declaration
-            .as_ref()
-            .and_then(|declaration| declaration::signed_ts(declaration, own.user_id.as_str()).ok())
-            .filter(|(keys, _)| keys == own.chain.keys())
-            .map(|(_, ts)| ts);
-        let mut mutations = Vec::new();
-        let known: Option<i64> = self.stored(DECLARED_TS_RECORD).await?;
-        put_changed(
-            &mut mutations,
-            DECLARED_TS_RECORD.to_owned(),
-            &known,
-            &declared.max(known),
-        );
-        if !mutations.is_empty() {
-            self.archive.commit(mutations).await?;
-        }
-        Ok(())
     }
 
     /// Takes room keys of a backup.
@@ -464,10 +450,11 @@ async fn identity_for_backup(
     let Some(key) = key.filter(|key| key.own.user_id == *user) else {
         return Ok(None);
     };
+    let latest = latest_declaration(archive, &key.own).await?;
     Ok(Some(BackupIdentity {
         seed: key.seed,
         chain: key.own.chain,
-        declaration: last_signed(archive).await?,
+        declaration: latest.map(|(_, declaration)| declaration),
     }))
 }
 
