@@ -13,6 +13,7 @@ use usir_types::archive::RecalledBy;
 
 use super::super::super::queue::Tries;
 use super::super::super::recalls::{RECALL, empty_notice};
+use super::super::super::stamp::stamp;
 use super::super::keys::{numbered, opened};
 use super::files::bytes;
 use super::*;
@@ -737,10 +738,10 @@ async fn nobody_else_takes_back_what_had_no_answer() {
         let (stamp, event) = (message.marks().stamp, message.event_id.unwrap());
         let deletion = json!({ "redacts": event });
         let deletion = community.event("deletion", "carol", "m.room.redaction", deletion);
-        let claim = json!({ "event_id": event, "stamp": stamp, "sender": alice.me });
-        bob.sends_notice(claim).await;
-        // As if it was of bob, who can take back his own.
+        // As if it was of bob, who can take back his own, and as it is.
         let claim = json!({ "event_id": event, "stamp": stamp });
+        bob.sends_notice(claim).await;
+        let claim = json!({ "event_id": event, "stamp": stamp, "sender": alice.me });
         bob.sends_notice(claim).await;
 
         if !hears_first {
@@ -759,6 +760,33 @@ async fn nobody_else_takes_back_what_had_no_answer() {
         // By now it knows with which key the server has it.
         assert_eq!(alice.message(&one).await.marks().stamp, stamp);
     }
+}
+
+/// A message that the phone has seen with one of its keys is not what has its
+/// number with another.
+#[tokio::test]
+async fn only_what_has_no_stamp_is_looked_for_among_the_keys() {
+    let community = Community::with_admins(true, &["carol"]).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let carol = community.member("carol").await;
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    // He does not get what comes next, and so that has a new key.
+    bob.matrix.leave(&community.room).await.unwrap();
+    alice.writes("two").await;
+    assert_eq!(alice.sends_out().await, []);
+
+    let message = alice.message(&one).await;
+    let keys = alice.matrix.own_room_keys(&community.room).await.unwrap();
+    let stamps = keys.iter().filter_map(|key| stamp(key, &message.content));
+    let others: Vec<String> = stamps
+        .filter(|its| message.marks().stamp.as_ref() != Some(its))
+        .collect();
+    assert_eq!((keys.len(), others.len()), (2, 1));
+    let notice = json!({ "event_id": message.event_id, "stamp": others[0], "sender": alice.me });
+    carol.sends_notice(notice).await;
+    alice.sync().await;
+    assert_eq!(alice.message(&one).await.recalled_by(), None);
 }
 
 /// Everybody can send a notice. It counts for messages of its sender, and for

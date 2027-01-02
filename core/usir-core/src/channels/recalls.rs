@@ -667,9 +667,10 @@ impl Work<'_> {
                 changed => changed,
             });
         }
+        // One that was taken back does not have its number any more.
         unsure.retain(|message| {
             let has_number = message.content.get(NUMBER).is_some();
-            has_number && self.is_own(message) && message.recalled_by().is_none() && message.marks().stamp.is_none()
+            has_number && self.is_own(message) && message.marks().stamp.is_none()
         });
         if unsure.is_empty() {
             return Ok(None);
