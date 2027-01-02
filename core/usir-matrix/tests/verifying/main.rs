@@ -9,8 +9,11 @@
 //! phones are this crate's client. What they do with an honest server is in
 //! the conformance suite (`usir_testkit::matrix::conformance`), what they do
 //! with messages that are late, lost or somebody else's in [`rules`], and what
-//! becomes of messages that a phone cannot store in [`storing`].
+//! becomes of messages that a phone cannot store in [`storing`]. What a phone
+//! does that begins with a new identity and does not hear whether the server
+//! has it is in [`resetting`].
 
+mod resetting;
 mod rules;
 mod storing;
 

@@ -42,6 +42,17 @@ impl Heard {
         eventually(move || self.0.lock().unwrap().last().is_some_and(&so))
     }
 
+    /// It was never told that somebody else has changed the encryption.
+    #[track_caller]
+    pub(super) fn blames_nobody(&self) {
+        for now in &*self.0.lock().unwrap() {
+            assert!(
+                now.encryption != Encryption::NotHeld && now.concerns.is_empty(),
+                "{now:?}"
+            );
+        }
+    }
+
     /// All that the user had to hear about, if only for a moment.
     pub(super) fn concerns(&self) -> Vec<Concern> {
         let all = self.0.lock().unwrap();
