@@ -18,6 +18,10 @@ import 'package:usir_app/core_api/library.dart';
 import 'package:usir_app/main.dart' show openCore;
 import 'package:usir_app/platform/data_directory.dart';
 
+/// The keychain of an iPhone simulator that has just started has taken half a
+/// minute to keep a secret.
+const _limit = Timeout(Duration(minutes: 3));
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -42,7 +46,7 @@ void main() {
     expect(report.webrtcOfferLen.toInt(), greaterThan(0));
     expect(report.secretsMs, isNotNull);
     expect(Directory('$dir/usir-selfcheck').existsSync(), isFalse);
-  });
+  }, timeout: _limit);
 
   test('the app opens the core library the way it starts', () async {
     final core = await openCore();
@@ -53,5 +57,5 @@ void main() {
     );
     // Stays open, as in the app: from now on it hears of every change of the
     // network.
-  });
+  }, timeout: _limit);
 }
