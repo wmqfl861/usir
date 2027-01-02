@@ -42,6 +42,8 @@ Open “Notifications” under “Me”. If none can arrive, or they may be late
 
 On a phone with U社 installed, a link that somebody sent you opens the app. If you tap it in an app such as WeChat or QQ, you see a web page first, and most of these apps let no page open another app: tap ⋯ in the top right corner and choose to open the page in your browser. If U社 still does not open, copy the whole link, open “Scan a QR code” in U社 and tap “Paste a link”.
 
+On a computer, the page of a community link has a QR code: scan it with your phone to go on there. A contact link has none; send it to your phone and open it there.
+
 If the page says “Incomplete link”, the chat app probably took only the first part of it for a link. Go back, copy the whole link from the message and paste it in the same way.
 
 ## Something is wrong with the app {#trouble}

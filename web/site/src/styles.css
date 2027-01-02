@@ -126,6 +126,28 @@ h2 {
   font-weight: 600;
 }
 
+/* A QR code. Phones read dark squares on a light ground, whatever colors the page has. */
+.code svg {
+  display: block;
+  width: 14rem;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: #ffffff;
+  shape-rendering: crispEdges;
+}
+
+/* What only whoever sits at a computer needs: there is a mouse, and a wide window. */
+.on-computer {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 40rem) {
+  .on-computer {
+    display: block;
+  }
+}
+
 /* A link to copy by hand: one touch takes all of it. */
 #link {
   -webkit-user-select: all;
