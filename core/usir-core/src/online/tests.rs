@@ -23,6 +23,7 @@ mod settings;
 mod standing;
 mod storage;
 mod verifying;
+mod walking;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,9 +56,15 @@ impl App {
 
     /// The same on a phone that has `clock`.
     async fn with_clock(phone: Phone, clock: Arc<dyn Clock>) -> Self {
+        Self::open_with(phone, clock, SeededRng::new(1)).await
+    }
+
+    /// The same with random numbers of its own. Two apps with the same ones
+    /// call two messages that are written at the same moment the same.
+    async fn open_with(phone: Phone, clock: Arc<dyn Clock>, rng: SeededRng) -> Self {
         let account = phone.open().await;
         let host = Host::new(LifecycleState::Foreground, NetworkState::Wifi);
-        let online = Online::start(&account, &host, clock, Arc::new(SeededRng::new(1)));
+        let online = Online::start(&account, &host, clock, Arc::new(rng));
         Self {
             phone,
             account,

@@ -3,7 +3,8 @@
 backup, and the other one knows more than it does (``common.lost_rooms``, ``common.beginnings``,
 ``community.recovery``). A third one knows no more than the first. And two that come into a
 community at the same moment, or are taken out of it again at once
-(``community.introductions``, ``community.removals``)."""
+(``community.introductions``, ``community.removals``), or who say no as soon as they are invited
+(``community.crossings``)."""
 
 from __future__ import annotations
 
@@ -262,6 +263,32 @@ def test_their_server_may_ask_what_the_room_was_like_before_the_join_and_no_more
         f"timestamp_to_event/{room}?ts={int(time.time() * 1000)}&dir=b",
     ):
         assert asks(path)[0] == 403, path
+
+
+def test_who_declines_as_soon_as_they_are_invited_is_not_invited_any_more(
+    restored: SimpleNamespace,
+) -> None:
+    """Their server hears of the invitation before it is part of the space."""
+    ann = restored.ann
+    space_id, _ = create(ann, join_mode="invite")
+    with ThreadPoolExecutor(1) as pool:
+        for number in range(3):
+            guest = login(restored.there.api, f"guest{number}")
+            path, whom = f"{V3}/rooms/{q(space_id)}/invite", {"user_id": guest.user_id}
+            invited = pool.submit(ann.call, "POST", path, whom)
+            declines(guest, space_id)
+            assert invited.result()[0] == 200
+            now = ann.state(space_id)[MEMBER, guest.user_id]
+            assert (now["sender"], now["content"]["membership"]) == (guest.user_id, "leave")
+
+
+def declines(user: User, room_id: str) -> None:
+    """In the moment in which their server hears of the invitation."""
+    for _ in range(3000):
+        if user.call("POST", f"{V3}/rooms/{q(room_id)}/leave", {})[0] == 200:
+            return
+        time.sleep(0.001)
+    raise AssertionError("nobody was invited")
 
 
 def what_the_join_follows(restored: SimpleNamespace, room_id: str) -> str:

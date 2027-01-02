@@ -121,7 +121,7 @@ pub(super) async fn with_a_key(world: &World) -> App {
     app
 }
 
-async fn write(backup: ForBackup, path: &Path) -> usir_types::Result<Exported> {
+pub(super) async fn write(backup: ForBackup, path: &Path) -> usir_types::Result<Exported> {
     let password = Password::new(PASSWORD);
     let rng = Arc::new(SeededRng::new(1));
     backup.write(path.to_owned(), password, rng, |_| Ok(())).await

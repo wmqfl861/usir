@@ -17,6 +17,10 @@ So one waits for the other:
 - A server that asks for a join gets the template once an invitation that is on its way to
   the same user is stored. The join then follows it. This also helps a user who accepts an
   invitation so fast that it is not stored here yet: Synapse would refuse them.
+- So does a server that asks for a leave (make_leave), because its user declines the
+  invitation or takes an application back. Synapse would say that they are not invited, or
+  hand out a leave that the invitation crosses with; their own server then has them out, and
+  this one goes on showing them as invited.
 - While a join is under way, the reconciler sends that user no invitation to that room. It
   looks again when the join has had its time (``JoinsUnderWay.wait_ms``).
 
@@ -30,13 +34,13 @@ anyone. So for the rooms of communities
   to send to a server which did not answer a request.
 - it asks for the name and picture of the invited user before it holds the room, not after.
 
-On the other side, a user of this server who accepts an invitation of another server's
+On the other side, a user of this server who answers an invitation of another server's
 community can be faster than the invitation: they hear of it when this server signs it, and
 only then does the room's own server store it and send it to everyone in the room. As long as
-it is not part of the room here, Synapse takes them for somebody without an invitation and has
-the other server let them in, which takes many seconds in a room of thousands. So their join
-waits ``ACCEPTED_S`` for it, in rooms that this server is in; the first one of a server has to
-go that way in any case.
+it is not part of the room here, Synapse takes them for somebody without an invitation. It has
+the other server let them in, which takes many seconds in a room of thousands, and refuses to
+let them decline. So their answer waits ``ANSWERED_S`` for it, in rooms that this server is in;
+the first one of a server has to go that way in any case.
 
 Written against Synapse 1.167; tests/e2e/wp2/test_federation.py runs it on two servers.
 """
@@ -65,12 +69,12 @@ JOIN_MS = 30_000
 #: How long the room waits for the server of an invited user to sign the invitation. In a
 #: community of 5000 members and 30 channels, a busy server needed up to 5.5 seconds.
 ANSWER_S = 8
-#: How long a server that asks for a join waits for an invitation that is on its way: a
-#: little longer, so that by then it is stored or was given up.
+#: How long a server that asks for a join or a leave waits for an invitation that is on its
+#: way: a little longer, so that by then it is stored or was given up.
 INVITATION_S = 10
-#: How long a user of this server who accepts an invitation waits for it to become part of
+#: How long a user of this server who answers an invitation waits for it to become part of
 #: the room here, and how often this looks for it.
-ACCEPTED_S = 3
+ANSWERED_S = 3
 LOOK_AGAIN = Duration(milliseconds=100)
 MEMBER = "m.room.member"
 #: What an invitation says about the invited user.
@@ -118,6 +122,7 @@ def install(api: Any, joins: JoinsUnderWay, ours: Callable[[str], bool]) -> None
     members, federation = hs.get_room_member_handler(), hs.get_federation_handler()
     transport, profiles = hs.get_federation_transport_client(), hs.get_profile_handler()
     change, join_template = members.update_membership, federation.on_make_join_request
+    leave_template = federation.on_make_leave_request
     ask_to_sign = transport.send_invite_v2
     #: Held while an invitation is on its way.
     invitations = Linearizer(name="usir_community_invitations", clock=clock)
@@ -134,7 +139,7 @@ def install(api: Any, joins: JoinsUnderWay, ours: Callable[[str], bool]) -> None
             return  # Synapse asks the other server until it knows the whole room
         key = (MEMBER, user_id)
         only = StateFilter.from_types([key])
-        until_ms = clock.time_msec() + ACCEPTED_S * 1000
+        until_ms = clock.time_msec() + ANSWERED_S * 1000
         while clock.time_msec() < until_ms:
             known = await store.get_local_current_membership_for_user_in_room(user_id, room_id)
             membership, invitation = known
@@ -144,12 +149,12 @@ def install(api: Any, joins: JoinsUnderWay, ours: Callable[[str], bool]) -> None
             if in_the_room.get(key) == invitation:
                 return
             await clock.sleep(LOOK_AGAIN)
-        logger.info("a join did not wait any longer for its invitation to arrive")
+        logger.info("an answer to an invitation did not wait any longer for it to arrive")
 
     async def update_membership(
         requester: Any, target: Any, room_id: str, action: str, *args: Any, **kwargs: Any
     ) -> tuple[str, int]:
-        if action == "join" and hs.is_mine(target) and not ours(room_id):
+        if action in ("join", "leave") and hs.is_mine(target) and not ours(room_id):
             await invitation_is_here(room_id, target.to_string())
         if action != "invite" or hs.is_mine(target) or not ours(room_id):
             event_id, position = await change(requester, target, room_id, action, *args, **kwargs)
@@ -218,20 +223,30 @@ def install(api: Any, joins: JoinsUnderWay, ours: Callable[[str], bool]) -> None
         async with invitations.queue(key):
             pass
 
+    async def after_the_invitation(room_id: str, user_id: str) -> None:
+        """Waits for one that is on its way."""
+        try:
+            await within(INVITATION_S, run_in_background(stored, (room_id, user_id)))
+        except defer.TimeoutError:
+            logger.info("another server did not wait any longer for an invitation on its way")
+
     async def on_make_join_request(origin: str, room_id: str, user_id: str) -> Any:
         if server_of(user_id) != origin or not ours(room_id):
             return await join_template(origin, room_id, user_id)
         joins.begin(room_id, user_id)  # from here on, no other invitation starts
         try:
-            try:
-                await within(INVITATION_S, run_in_background(stored, (room_id, user_id)))
-            except defer.TimeoutError:
-                logger.info("a join did not wait any longer for an invitation on its way")
+            await after_the_invitation(room_id, user_id)
             return await join_template(origin, room_id, user_id)
         except Exception:
             joins.end(room_id, user_id)
             raise
 
+    async def on_make_leave_request(origin: str, room_id: str, user_id: str) -> Any:
+        if server_of(user_id) == origin and ours(room_id):
+            await after_the_invitation(room_id, user_id)
+        return await leave_template(origin, room_id, user_id)
+
     members.update_membership = update_membership
     transport.send_invite_v2 = send_invite_v2
     federation.on_make_join_request = on_make_join_request
+    federation.on_make_leave_request = on_make_leave_request

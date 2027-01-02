@@ -202,10 +202,12 @@ class MediaAdmin:
             raise UsirError(USIR_GOVERNANCE_NOT_LOCAL)
         info = await self._admin.media_info(server_name, media_id)
         if info is None and not await self._kept.has(server_name, media_id):
+            # Where the last call broke off after Synapse had deleted it, this is left to do.
+            await self._hooks.media_deleted(server_name, media_id)
             raise no_such_file()
         await self._log.record(who, "media.delete", mxc(server_name, media_id), None)
         if info is not None:
             await self._admin.delete_media(server_name, media_id)
-            await self._hooks.media_deleted(server_name, media_id)
+        await self._hooks.media_deleted(server_name, media_id)
         await self._kept.delete(server_name, media_id)
         return 200, {"v": 1}

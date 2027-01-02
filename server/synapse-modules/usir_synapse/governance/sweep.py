@@ -33,9 +33,13 @@ accepting one is checked by the guards.
 The sweep runs in the background after an entry is added to either list and once a
 day. It is safe to run again: the pages are offsets, so a room created meanwhile can be
 seen twice, or missed until the next run. A request while it runs makes it go round once
-more. It logs counts only, never rooms or accounts. Users who left or were removed are
-not brought back when the entry is removed; so it looks again before each of them, and
-those who are still there when an operator takes a mistake back stay.
+more. One that did not get everywhere is made up for before the day is over: where
+something failed it runs again after ``TICK_MS``, and then twice as long each time; and
+since a restart may have cut one off, which nobody has written down, it also runs
+``TICK_MS`` after every start. It logs counts only, never rooms or accounts. Users who
+left or were removed are not brought back when the entry is removed; so it looks again
+before each of them, and those who are still there when an operator takes a mistake back
+stay.
 """
 
 from __future__ import annotations
@@ -58,6 +62,9 @@ logger = logging.getLogger(__name__)
 
 TASK = "governance_sweep"
 PAGE_SIZE = 100
+#: How often it is looked whether a sweep is due.
+TICK_MS = 10 * 60 * 1000
+EVERY_MS = 24 * 60 * 60 * 1000
 
 
 class RoomAdmin(Protocol):
@@ -71,7 +78,7 @@ class CommunityRooms(Protocol):
 
     def has_entries(self) -> bool: ...
 
-    async def blocks_now(self, room_id: str) -> bool: ...
+    async def check(self, room_id: str) -> bool: ...
 
 
 @dataclass
@@ -100,6 +107,7 @@ class Sweep:
         is_blocked: Callable[[str], bool],
         has_entries: Callable[[], bool],
         service_user_id: str,
+        clock_ms: Callable[[], int],
         communities: CommunityRooms | None = None,
         removals: Removals | None = None,
     ) -> None:
@@ -110,26 +118,44 @@ class Sweep:
         self._is_blocked = is_blocked
         self._has_entries = has_entries
         self._service_user_id = service_user_id
+        self._clock_ms = clock_ms
         self._communities = communities
         self._removals = removals
         self._running = False
         self._again = False
+        #: When the next one is due; how many in a row did not get everywhere.
+        self._due_ts = 0
+        self._short = 0
 
     async def run(self) -> SweepResult | None:
         """One sweep, or None when one is already running (it then goes round again)."""
+        self._short = 0
         if self._running:
             self._again = True
             return None
+        return await self._run()
+
+    async def run_if_due(self) -> None:
+        """Every ``TICK_MS``."""
+        if not self._running and self._clock_ms() >= self._due_ts:
+            await self._run()
+
+    async def _run(self) -> SweepResult:
         self._running = True
-        total = SweepResult()
+        total, everywhere = SweepResult(), False
         try:
             while True:
                 self._again = False
-                total.add(await self._sweep())
+                result = await self._sweep()
+                total.add(result)
                 if not self._again:
                     break
+            everywhere = result.failed == 0
         finally:
             self._running = False
+            wait_ms = EVERY_MS if everywhere else min(TICK_MS << self._short, EVERY_MS)
+            self._short = 0 if everywhere else self._short + 1
+            self._due_ts = self._clock_ms() + wait_ms
         if total.left or total.removed or total.failed:
             logger.info(
                 "block sweep: left %d rooms, removed %d members of communities here, %d failures",
@@ -178,13 +204,13 @@ class Sweep:
                 result.removed += removals.removed
                 result.failed += removals.failed
             return
-        if communities is not None and await communities.blocks_now(room_id):
+        if communities is not None and await communities.check(room_id):
             members = await self._admin.room_members(room_id)
             await self._leave_all(
                 room_id,
                 members,
                 USIR_GOVERNANCE_COMMUNITY_BLOCKED,
-                functools.partial(communities.blocks_now, room_id),
+                functools.partial(communities.check, room_id),
                 result,
             )
             return

@@ -4,6 +4,8 @@
 // asks for; the account deletion page is built once per language, like the ordinary
 // pages, whose words are in tools/pages.ts and content/.
 
+import type { Where } from "./where.ts";
+
 export type Language = "zh" | "en";
 
 /** The browser's first preference decides: Chinese of any region, otherwise English. */
@@ -34,9 +36,20 @@ export interface LandingWords {
   communityText: string;
   invalidTitle: string;
   invalidText: string;
+  /** What to do first, by what shows the page; nothing in a browser on a phone. */
+  first: Readonly<Record<Exclude<Where, "browser">, string>>;
   open: string;
   download: string;
+  copy: string;
+  /** In a browser on a phone, where the link need not have led to this page. */
   noApp: string;
+  /** In place of it, when the app does not open. */
+  stuck: string;
+  /** What to do with the link once it is copied. */
+  copied: string;
+  copiedOnComputer: string;
+  /** Above the link, when the browser does not let the page copy it. */
+  copyByHand: string;
 }
 
 export interface OidcWords {
@@ -57,10 +70,23 @@ export const LANDING: Readonly<Record<Language, LandingWords>> = {
     communityText:
       "这是下面这台服务器上的一个社群。装好 U社 以后，用 App 打开它就能查看社群的资料。",
     invalidTitle: "链接不完整",
-    invalidText: "这个链接不完整或者格式不对。请向发给你链接的人要一个新的。",
+    invalidText:
+      "这个链接少了一段，或者格式不对。在聊天里点开的，回去把那条消息里的整个链接复制下来，在 U社 的“扫一扫”里点“粘贴链接”。还是不行的，请对方再发一次。",
+    first: {
+      wechat: "微信里打不开 U社。点右上角的 ⋯（更多），选在浏览器里打开。",
+      qq: "QQ 里多半打不开 U社。点右上角的 ⋯（更多），选在浏览器里打开。",
+      app: "这个网页是在别的 App 里打开的，那里多半打不开 U社。点屏幕角上的 ⋯（更多），选在浏览器里打开。",
+      computer: "U社 是手机上的 App，iPhone 和安卓手机都能用。把这个链接发到手机上，在手机上打开。",
+    },
     open: "在 U社 里打开",
     download: "下载 U社",
+    copy: "复制链接",
     noApp: "手机上装了 U社 时，这个链接会直接在 App 里打开。",
+    stuck:
+      "U社 没有打开？还没装的，先点“下载 U社”，装好以后回到这里再点一次。已经装了的，点“复制链接”，到 U社 里粘贴。",
+    copied: "复制好了。装了 U社 的，打开它的“扫一扫”，点“粘贴链接”。",
+    copiedOnComputer: "复制好了。发到自己的手机上，在那里打开。",
+    copyByHand: "这里不让网页复制。长按下面的链接，自己复制下来：",
   },
   en: {
     linkTitle: "U社 link",
@@ -73,10 +99,24 @@ export const LANDING: Readonly<Record<Language, LandingWords>> = {
       "This is a community on the server below. Once U社 is installed, open it in the app to see the community.",
     invalidTitle: "Incomplete link",
     invalidText:
-      "This link is incomplete or not in the right format. Ask whoever sent it for a new one.",
+      "Part of this link is missing, or it is not in the right format. If you opened it in a chat, go back and copy the whole link from the message, then open “Scan a QR code” in U社 and tap “Paste a link”. If that does not help, ask for the link once more.",
+    first: {
+      wechat:
+        "WeChat does not open U社. Tap ⋯ (More) in the top right corner and choose to open this page in your browser.",
+      qq: "QQ may not open U社. Tap ⋯ (More) in the top right corner and choose to open this page in your browser.",
+      app: "This page is open inside another app, which may not open U社. Tap ⋯ (More) in a corner of the screen and choose to open this page in your browser.",
+      computer:
+        "U社 is an app for phones, both iPhone and Android. Send this link to your phone and open it there.",
+    },
     open: "Open in U社",
     download: "Get U社",
+    copy: "Copy the link",
     noApp: "On a phone with U社 installed, this link opens in the app straight away.",
+    stuck:
+      "U社 did not open? If you do not have it yet, tap “Get U社”, then come back here and tap again. If you have it, tap “Copy the link” and paste the link in U社.",
+    copied: "Copied. If you have U社, open “Scan a QR code” there and tap “Paste a link”.",
+    copiedOnComputer: "Copied. Send it to your phone and open it there.",
+    copyByHand: "This page may not copy here. Touch and hold the link below to copy it yourself:",
   },
 };
 

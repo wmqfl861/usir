@@ -3790,6 +3790,12 @@ impl MatrixGateway for FakeMatrixClient {
         }
     }
 
+    fn repeat_alerts(&self) {
+        let mut state = self.lock();
+        state.alerted.clear();
+        state.outsiders.look_again();
+    }
+
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId> {
         let mut server = self.server.lock();
         let (user, device) = self.in_good_standing(&server)?;

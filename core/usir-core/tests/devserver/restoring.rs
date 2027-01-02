@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! A new phone gets back what the old one had: from the real server, with what
-//! the user typed there or with the old phone beside it, or from a backup
-//! file. What each of the parts does is tested with fakes
+//! the user typed there, with the old phone beside it or with the 12 words of a
+//! key identity, or from a backup file. What each of the parts does is tested with fakes
 //! (`src/online/tests/{restoring,verifying,importing}.rs`); here is that the
 //! messages of the account open.
 
@@ -14,6 +14,7 @@ use usir_core::backup_files::BackupFile;
 use usir_core::online::{Connection, Encryption};
 use usir_security::backup::origin::Origin;
 use usir_security::password::Password;
+use usir_security::stored_key::StoredKey;
 use usir_testkit::block_on;
 use usir_types::clock::timeout;
 use usir_types::verification::{DeviceVerification, Emoji, VerificationState};
@@ -22,7 +23,7 @@ use usir_types::{ErrorKind, RoomId};
 use super::account::{Phone, stands};
 use super::apps::{STEP, eventually};
 use super::channels::text;
-use super::keys::logins;
+use super::keys::{logins, new_key};
 use super::online::App;
 use super::reset::log_in;
 use super::*;
@@ -46,6 +47,11 @@ pub(super) async fn app_of(phone: &Phone, server: &Arc<SynapseHarness>, person: 
 async fn has_written(app: &App, server: &SynapseHarness) -> (CommunityRef, RoomId) {
     app.has_set_up().await;
     app.online.set_recovery(PASSWORD).await.unwrap();
+    writes_two(app, server).await
+}
+
+/// Two messages in a channel of `app`, whose key is in the key backup.
+async fn writes_two(app: &App, server: &SynapseHarness) -> (CommunityRef, RoomId) {
     let community = app.create_community(JoinMode::Approval).await;
     app.has_community(&community, Role::Owner).await;
     let room = app.general(&community).await;
@@ -153,6 +159,32 @@ fn the_old_phone_opens_the_messages() {
         // The new phone has seen the messages and asks the old one for their
         // key as well, now that it knows it. Either may bring it first.
         assert!(room_keys.await.unwrap().is_some());
+        new.account.complete_takeover().await.unwrap();
+        new.has_community(&community, Role::Owner).await;
+        new.comes_to(&room, &RESTORED, 0).await;
+        new.has_set_up().await;
+    });
+}
+
+/// The old phone is lost. A key identity logs in with its words, and that is
+/// all there is to type: they open what the server has of the account, too.
+#[test]
+fn the_words_open_the_messages() {
+    block_on(async {
+        let server = Arc::new(SynapseHarness::new().await);
+        let name = server.address.name.clone();
+        let (old_phone, new_phone) = (Phone::new(&server), Phone::new(&server));
+        let old = App::open(&old_phone).await;
+        let file = old_phone.dir.path().join("key.usir");
+        let (_, words) = new_key(&old.account, &name, file).await;
+        logins(&old.account, &server).register_key(None).await.unwrap();
+        old.has_set_up().await;
+        let (community, room) = writes_two(&old, &server).await;
+
+        let new = App::open(&new_phone).await;
+        let key = StoredKey::from_mnemonic(&words, &name).unwrap();
+        logins(&new.account, &server).log_in_with_key(key).await.unwrap();
+        assert_eq!(stands(&new.account.state()).0, Phase::TakeoverPending);
         new.account.complete_takeover().await.unwrap();
         new.has_community(&community, Role::Owner).await;
         new.comes_to(&room, &RESTORED, 0).await;

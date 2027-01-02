@@ -269,7 +269,7 @@ pub async fn leaving_the_space_ends_the_room_keys(harness: &dyn MatrixHarness) {
 
 /// An account that stays in a channel without being in the space is reported,
 /// once, and not before the server had the time to take out somebody who
-/// left.
+/// left. The next sync says so again when somebody asks for that.
 pub async fn accounts_outside_the_community_are_reported(harness: &dyn MatrixHarness) {
     const MINUTE: Duration = Duration::from_secs(60);
     let operator = harness.new_account().await;
@@ -304,6 +304,10 @@ pub async fn accounts_outside_the_community_are_reported(harness: &dyn MatrixHar
     assert_eq!(*alert, outside);
     let least = u32::try_from(OUTSIDE_COMMUNITY_AFTER.as_secs() / 60).expect("minutes");
     assert!((least..=2 * least).contains(minute), "reported after {minute} minutes");
+
+    bob.matrix.repeat_alerts();
+    let items = bob.matrix.sync_once(Duration::ZERO).await.expect("sync");
+    assert!(items.contains(&SyncItem::KeyRuleAlert(outside)), "{items:?}");
 }
 
 /// The complete list of members includes an invite that no sync has shown

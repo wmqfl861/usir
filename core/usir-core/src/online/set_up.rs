@@ -59,9 +59,12 @@ impl Drop for AtKeys {
 /// Has `identity` set up what it can, once this phone has the account and the
 /// server is there: then, once a day, and after a change of the account's
 /// devices or keys. After a failure it tries again soon, and at once when the
-/// user is back: some of it needs a phone that is unlocked. Not while another
-/// phone is taking the account over, for that one does it then, nor during
-/// [`AtKeys`], for which it stops at once. Tells `says` how far it is.
+/// user is back: some of it needs a phone that is unlocked. Not during
+/// [`AtKeys`], for which it stops at once, nor while another phone is taking the
+/// account over, for that one does it then. But as long as it
+/// [is shutting somebody out](is_shutting_out) it goes on, for they may be on
+/// that phone, and does not wait long after any failure. Tells `says` how far
+/// it is.
 pub(super) async fn keep_set_up(
     identity: Arc<DeviceIdentity>,
     login: Login,
@@ -77,7 +80,10 @@ pub(super) async fn keep_set_up(
     let mut pace = Pace::new(clock.now(), *contact.borrow());
     while contact.changed().await.is_ok() {
         let now = *contact.borrow_and_update();
-        if now.times == 0 || now.at_keys > 0 || !pace.is_due(clock.now(), now) || turn.ends() {
+        if now.times == 0 || now.at_keys > 0 || !pace.is_due(clock.now(), now) {
+            continue;
+        }
+        if turn.ends() && !is_shutting_out(&identity).await {
             continue;
         }
         let mut user = contact.clone();
@@ -93,10 +99,18 @@ pub(super) async fn keep_set_up(
             }
             Err(e) => {
                 account.refused(&login.device_id, e).await;
-                if matches!(identity.replacement().await, Ok(Replacement::UnderWay)) {
+                if is_shutting_out(&identity).await {
                     pace.hurry(e, clock.now());
                 }
             }
         }
     }
+}
+
+/// Whether the user has given the account a new key or a new encryption
+/// identity, and this phone is not done with it. Until then whoever has those
+/// from before can still do something with them.
+async fn is_shutting_out(identity: &DeviceIdentity) -> bool {
+    matches!(identity.replacement().await, Ok(Replacement::UnderWay))
+        || matches!(identity.is_half_reset().await, Ok(true))
 }

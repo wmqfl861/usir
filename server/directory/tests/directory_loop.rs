@@ -142,6 +142,51 @@ async fn listing_loop() {
     dir.finish().await;
 }
 
+/// Whoever writes and whoever searches may each use traditional or simplified Chinese.
+#[tokio::test]
+async fn both_ways_of_writing_chinese() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1], "").await;
+    let taipei = space(HS1, 5);
+    let text = "週末在大安見面，歡迎新手。";
+    let listing = card(&taipei, "台北桌遊社", text, "games", &["桌遊"], 40);
+    hs1.list(&taipei, listing);
+    let shanghai = space(HS1, 6);
+    let text = "周末在徐汇见面，欢迎新手。";
+    let listing = card(&shanghai, "上海桌游社", text, "games", &["桌游"], 30);
+    hs1.list(&shanghai, listing);
+    for community in [&taipei, &shanghai] {
+        assert_eq!(dir.submit(HS1, &community.id).await, result("taken"));
+    }
+
+    let both = vec![taipei.id.clone(), shanghai.id.clone()];
+    for (kind, words) in [
+        ("q", ["桌遊", "桌游"]),
+        ("q", ["歡迎新手", "欢迎新手"]),
+        ("tag", ["桌遊", "桌游"]),
+    ] {
+        for word in words {
+            assert_eq!(dir.search(&[(kind, word)]).await, both, "{kind} {word}");
+        }
+    }
+    // They are shown as their owners wrote them.
+    let (_, got) = dir.post("/v1/search", json!({"v": 1, "q": "桌游"})).await;
+    assert_eq!(got["items"][0]["name"], "台北桌遊社");
+    assert_eq!(got["items"][0]["tags"], json!(["桌遊"]));
+    assert_eq!(got["items"][1]["name"], "上海桌游社");
+
+    // A keyword in either of them holds both back.
+    dir.store
+        .set_keywords(&["見面".to_owned()], by_operator())
+        .await
+        .expect("keywords");
+    for community in [&taipei, &shanghai] {
+        let status = dir.status(HS1, &community.id).await;
+        assert_eq!(status.as_deref(), Some("review"));
+    }
+    dir.finish().await;
+}
+
 /// Whoever submits hears at once what came of it, also while the worker looks for
 /// submissions all the time: it does not take one that is being pulled for its caller.
 #[tokio::test]

@@ -10,10 +10,11 @@ communities classed as WP2 would (wp10_handover_fakes.py connects the two).
 from __future__ import annotations
 
 import base64
+import copy
 import itertools
 import json
 import pathlib
-from collections.abc import Iterable
+from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -381,24 +382,36 @@ class World:
             governance["evidence_key"] = evidence_key
         if assertion_key is not None:
             governance["directory_assertion_key"] = assertion_key
-        config: dict[str, Any] = {"subpackages": ["governance"], "governance": governance}
+        self.config: dict[str, Any] = {"subpackages": ["governance"], "governance": governance}
         if directory_url is not None:
-            config["subpackages"].append("directory")
-            config["directory"] = {"url": directory_url}
-        self.module = UsirModule(  # type: ignore[arg-type]
-            UsirModule.parse_config(config), self.api, http=self.http
-        )
-        ctx = self.module.ctx
-        ctx.router.install_admin_sessions(Sessions(), owner="test")
+            self.config["subpackages"].append("directory")
+            self.config["directory"] = {"url": directory_url}
         self.classes = dict(CLASSES[server_name])
-        ctx.rooms.register("test", self._classify)
-        ctx.rooms.register("test", self._classify_copy, remote=True)
-        assert resolve(self.module.started)
+        self.start()
         self.tokens = {
             user_id: self.api.login(user_id)
             for user_id in (ALICE, BOB, DAVE, CAROL)
             if self.api.is_mine(user_id)
         }
+
+    def start(self) -> None:
+        self.module = UsirModule(  # type: ignore[arg-type]
+            UsirModule.parse_config(self.config), self.api, http=self.http
+        )
+        ctx = self.module.ctx
+        ctx.router.install_admin_sessions(Sessions(), owner="test")
+        ctx.rooms.register("test", self._classify)
+        ctx.rooms.register("test", self._classify_copy, remote=True)
+        assert resolve(self.module.started)
+
+    def restart(self) -> None:
+        """A second later Synapse runs again: what it stores is there, and nothing else."""
+        api = copy.copy(self.api)
+        api.resources, api.module_callbacks, api.auth_checkers = {}, {}, {}
+        api.looping_calls, api.delayed_calls = [], []
+        api.clock.advance(1000)
+        self.api, self.http = api, FakeAdminApi(api)
+        self.start()
 
     async def _classify(self, room_id: str) -> RoomClass | None:
         # As WP2 answers: only the rooms of this server's communities.
@@ -428,14 +441,21 @@ class World:
         return part
 
     def report(self, body: Any, *, user_id: str = ALICE) -> tuple[int, dict[str, Any]]:
-        request = FakeRequest(
+        return self._dispatch(Group.CLIENT, self._report_request(body, user_id))
+
+    def reporting(self, body: Any) -> Awaitable[Any]:
+        """``report``, for one that has to wait."""
+        request = self._report_request(body, ALICE)
+        return self.module.ctx.router.dispatch(Group.CLIENT, request)  # type: ignore[arg-type]
+
+    def _report_request(self, body: Any, user_id: str) -> FakeRequest:
+        return FakeRequest(
             "POST",
             constants.HTTP_CLIENT_V1 + "/reports",
             json_body=body,
             headers={"Content-Type": "application/json"},
             access_token=self.tokens[user_id],
         )
-        return self._dispatch(Group.CLIENT, request)
 
     def preview(self, body: Any, *, user_id: str = ALICE) -> tuple[int, dict[str, Any]]:
         """``previewReportRecipients``."""

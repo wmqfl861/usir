@@ -247,3 +247,32 @@ async fn a_chat_waits_when_a_scan_did_not_fit() {
     contacts.confirm_contact(&user, &asks.shown().unwrap()).await.unwrap();
     in_time(&world, || async { bob.says(&chat).await == ["one"] }).await;
 }
+
+/// The phone hears that a contact has another identity, and its network goes
+/// before it has asked for that one. The user leaves the app for a while, so
+/// that the system suspends it. When they are back, the phone asks once more:
+/// nothing that the contact writes shows until the user has confirmed them.
+#[tokio::test]
+async fn a_new_identity_shows_after_a_suspension() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let (chat, chats) = (start_chat(&alice, &bob).await, alice.chats().await);
+    chats.is(&chat, ChatState::Active).await;
+
+    // The last sync before the network goes.
+    alice.host.set_lifecycle(LifecycleState::Background);
+    alice.shows(Connection::Connecting).await;
+    world.server.matrix().replace_identity(&bob.user_id()).unwrap();
+    let last = alice.login().device.matrix.sync_once(Duration::ZERO).await.unwrap();
+    assert!(
+        last.iter().any(|item| matches!(item, SyncItem::KeyRuleAlert(_))),
+        "{last:?}"
+    );
+    world.server.set_reachable(false);
+
+    alice
+        .is_suspended_for_a_while(&world, || world.server.set_reachable(true))
+        .await;
+    chats.warns(&chat, ChatAlert::IdentityChanged).await;
+}

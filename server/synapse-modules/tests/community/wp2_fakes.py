@@ -457,7 +457,8 @@ class FakeFederationSender:
 
 class FakeFederationHandler:
     """Synapse's ``FederationHandler.on_make_join_request``, by which another server asks
-    for a join of one of its users; ``RoomServer.remote`` then brings the join."""
+    for a join of one of its users; ``RoomServer.remote`` then brings the join. The same for
+    a leave."""
 
     def __init__(self, server: RoomServer) -> None:
         self._server = server
@@ -468,6 +469,10 @@ class FakeFederationHandler:
     async def on_make_join_request(self, origin: str, room_id: str, user_id: str) -> FakeEvent:
         room = self._server.rooms[room_id]
         return self._server._event(room, MEMBER, user_id, {"membership": "join"}, user_id)
+
+    async def on_make_leave_request(self, origin: str, room_id: str, user_id: str) -> FakeEvent:
+        room = self._server.rooms[room_id]
+        return self._server._event(room, MEMBER, user_id, {"membership": "leave"}, user_id)
 
 
 class FakeStateController:

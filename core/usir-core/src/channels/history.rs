@@ -459,7 +459,13 @@ impl Work<'_> {
                 is_gap: true,
             });
         }
-        entries.extend(news.iter().map(entry));
+        // One that is behind the gap already, because it came late, can be
+        // among them, with others after it. They stay together, before it.
+        entries.extend(news.iter().map(|new| {
+            let entry = entry(new);
+            let known = entry.known.filter(|message| is_ahead(message));
+            Entry { known, ..entry }
+        }));
         let places = self.lay_out(&entries, Where::Before(next, &gap.id)).await?;
         let of_events = &places[entries.len() - news.len()..];
         match &left {

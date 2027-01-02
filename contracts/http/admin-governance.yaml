@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.22.0
+  version: 0.22.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -877,8 +877,10 @@ paths:
         after an entry is added, and once a day, this server's users leave the rooms
         created there and their private chats with its users, and the service account
         removes its users from the communities created on this server: members, who is
-        invited and who waits for an answer to an application. That is no ban: once the
-        entry is removed they can join again, but nobody is brought back.
+        invited and who waits for an answer to an application. Where that did not work,
+        or the server stopped meanwhile, it is done again after ten minutes, and then at
+        longer and longer intervals. That is no ban: once the entry is removed they can
+        join again, but nobody is brought back.
         What it cannot stop (docs/adr/0004-server-blocking.md): messages that this
         server's users send in communities of a third server that members of the blocked
         server are in still reach them; where a community of this server has members on a
@@ -988,6 +990,10 @@ paths:
         131072 bytes, so that every character can be sent as a JSON escape. The
         governance log records announcement.publish with the id as the target; titles and
         bodies go to no log.
+
+        An operator who got no answer can do it again: the same title, body and lang
+        within ten minutes are the announcement that is there already, which is the
+        answer, and nothing more is published or logged.
       requestBody: {$ref: '#/components/requestBodies/Announcement'}
       responses:
         '200': {$ref: '#/components/responses/Announcement'}

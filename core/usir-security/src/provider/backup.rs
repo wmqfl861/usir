@@ -280,6 +280,13 @@ impl DeviceIdentity {
             cross_signing,
             key_backup,
         };
+        let record_key = secrets.record_key.as_ref();
+        let record_key = record_key.map(|text| BoundRecordKey::read_secret(text));
+        if let Some(Ok(record_key)) = &record_key {
+            // A phone that has the identity asks the user for nothing any more,
+            // so this comes first and waits for it.
+            self.keep_record_key_of_backup(record_key).await?;
+        }
         if keys != PrivateKeys::default() {
             let failed_with = |taken: &Result<_>, code: &str| taken.as_ref().is_err_and(|e: &UsirError| e.code == code);
             let mut taken = self.crypto.import_private_keys(&keys).await;
@@ -302,11 +309,7 @@ impl DeviceIdentity {
         {
             self.keep_declared_ts(&own, identity).await?;
         }
-        match secrets
-            .record_key
-            .as_ref()
-            .map(|text| BoundRecordKey::read_secret(text))
-        {
+        match record_key {
             Some(Ok(record_key)) => self.keep_record_key_of_backup(&record_key).await?,
             Some(Err(RecordKeyError::UnsupportedVersion)) => return Ok(KeysTaken::UpdateNeeded),
             Some(Err(_)) | None => {}

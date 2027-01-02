@@ -184,6 +184,29 @@ fn asking_again_and_again_gives_few_more_checks() {
 }
 
 #[test]
+fn a_request_that_comes_again_within_a_moment_uses_up_no_checks() {
+    let mut world = World::new();
+    let (mut alice, mut bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.start(&alice, start(&bob.user)).unwrap();
+    // Alice changes her phone twice before Bob opens the app. Both that asked
+    // are gone then, and he hears of both in the same moment.
+    for asks in [true, false] {
+        let new = world.second_device(&alice.client());
+        world.log_out(&alice.client());
+        alice = world.move_to(new, alice);
+        if asks {
+            world.sync(&alice);
+        }
+    }
+    bob.network.take_calls();
+    world.sync(&bob);
+    assert_eq!(checks(&bob), 1);
+    world.restart(&mut bob);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
+}
+
+#[test]
 fn tries_without_a_network_do_not_count_as_checks() {
     let mut world = World::new();
     let (alice, bob) = (world.phone("alice"), world.phone("bob"));

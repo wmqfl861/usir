@@ -1299,6 +1299,8 @@ export const DIRECTORY_TEXT = {
     "The server of this community is among the refused servers. You can deal with the community once you take the server off that page.",
   serverHint:
     "From a refused server the directory takes neither communities nor the reports that it hands over. spam.example stands for this server on every port, *.spam.example for every server name below it, but not for spam.example itself.",
+  keywordHint:
+    "One way of writing a word is enough: letter case, full or half width, and spaces or punctuation in between make no difference, nor does traditional or simplified Chinese. A new keyword is also looked for in the communities that are listed already.",
   listHint:
     "The whole list is replaced: what is saved is what stands on this page now. When two operators change it at the same time, the later one counts, so reload before you change something.",
   add: "Add",
