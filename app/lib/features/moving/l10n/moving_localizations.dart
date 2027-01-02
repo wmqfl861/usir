@@ -330,10 +330,10 @@ abstract class MovingLocalizations {
   /// **'这台手机不知道，要再见面核对一次。以前的私聊里，也可能有几段先请你确认对方是谁。'**
   String get movingRestoreContactsText;
 
-  /// In that list: the settings on the page called mePrivacy, and the accounts the user has blocked
+  /// In that list: the settings on the page called mePrivacy. Whom the user has blocked is on the server
   ///
   /// In zh, this message translates to:
-  /// **'隐私设置和拉黑名单'**
+  /// **'隐私设置'**
   String get movingRestoreSettings;
 
   /// Below movingRestoreSettings
@@ -432,10 +432,10 @@ abstract class MovingLocalizations {
   /// **'隐私设置没有跟过来'**
   String get movingRestoredSettings;
 
-  /// Below movingRestoredSettings. The words in quotation marks are the names of two switches and the title of the page where they are
+  /// Below movingRestoredSettings. The words in quotation marks are the names of two switches, the title of the page where they are, and the title of another page that opens from there. The operator of the server can leave somebody out of that list, or put somebody in
   ///
   /// In zh, this message translates to:
-  /// **'以前开过“隐藏 IP”或者“绝不使用服务器”的，拉黑过人的，到“私聊和隐私”里重新设一次。'**
+  /// **'以前开过“隐藏 IP”或者“绝不使用服务器”的，到“私聊和隐私”里重新设一次。拉黑了谁，是照服务器上的名单来的，也在那里看一眼“拉黑名单”，少了谁、多了谁都改过来。'**
   String get movingRestoredSettingsText;
 
   /// Button below that: opens the page

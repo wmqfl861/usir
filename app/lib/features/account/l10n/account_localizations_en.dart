@@ -480,7 +480,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountRepairedSettingsText =>
-      'Some may be as they were at first, such as whom you have blocked, notifications and privacy.';
+      'Some may be as they were at first, such as notifications and privacy.';
 
   @override
   String get accountRepairedLogIn =>

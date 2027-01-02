@@ -293,6 +293,24 @@ void main() {
       expect(find.textContaining('不对'), findsNothing);
     });
 
+    testWidgets('asks anew after the phones have lost each other', (
+      tester,
+    ) async {
+      await open(tester, isNewPhone: true);
+      await then(tester, (migration) => migration.connect(digits: _digits));
+      // The user types the last digit in that very moment.
+      await then(tester, (migration) {
+        migration.showNextQrCode();
+        tester.testTextInput.enterText(_digits);
+      });
+      expect(key('migration.code'), findsOneWidget);
+      await then(tester, (migration) => migration.connect(digits: _digits));
+      expect(_field, findsOneWidget);
+      expect(find.byType(ErrorNotice), findsNothing);
+      await typeInto(tester, _field, _digits);
+      expect(migration().state, isA<MigrationState_Transferring>());
+    });
+
     testWidgets('no digits on the old phone are a warning', (tester) async {
       await open(tester, isNewPhone: true);
       await then(tester, (migration) => migration.connect(digits: _digits));

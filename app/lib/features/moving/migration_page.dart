@@ -116,6 +116,7 @@ class _MigrationPageState extends State<MigrationPage> {
       case MigrationState_EnterNumbers()
           when _state is! MigrationState_EnterNumbers:
         _digits.clear();
+        _enter.clear();
         _isWrong = false;
       case MigrationState_Transferring(:final progress):
         _last = progress;
