@@ -271,7 +271,8 @@ impl Core {
         };
         waiting.failed = Some(FailedChecks {
             count: count + 1,
-            at: now,
+            // The time of a request can be a little ahead of the clock.
+            at: now.max(waiting.request.at),
         });
         let waiting = waiting.clone();
         if let Some(next) = self.next_check(&waiting) {
