@@ -19,7 +19,7 @@ curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/i
 sudo bash install.sh
 ```
 
-## 第 36 版（2027-01-02）
+## 第 35 版（2027-01-02）
 
 - 服务器的容器要是全停了（多半是磁盘一度写满、Docker 没能把它们重新拉起来），自检会直接写出把它们启动起来的那条命令，不再只甩一句看不懂的 `service "synapse" is not running`。
 - 磁盘满过、有容器停在错误里起不来时，系统每隔几分钟会把这些容器单独重新启动一次，不动正在恢复备份或你手动停下的容器。以前要人登进去手动跑一次 `docker compose up -d`。
