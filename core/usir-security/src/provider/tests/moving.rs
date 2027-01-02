@@ -1061,7 +1061,8 @@ fn the_next_declaration_is_later_than_the_one_in_the_backup() {
         let phone = setup.phone(733);
         phone.identity.restore_from_backup(&front_of(&body)).await.unwrap();
         let kept = phone.identity.archive.record(MODULE, DECLARED_TS_RECORD).await.unwrap();
-        assert_eq!(kept, Some(first.to_string().into_bytes()));
+        let signed = alice.identity.archive.record(MODULE, DECLARATION_RECORD).await.unwrap();
+        assert!(kept.is_some() && kept == signed);
         phone.identity.forget_key_identity().await.unwrap();
         let kept = phone.identity.archive.record(MODULE, DECLARED_TS_RECORD).await.unwrap();
         assert_eq!(kept, None);
@@ -1073,6 +1074,34 @@ fn the_next_declaration_is_later_than_the_one_in_the_backup() {
         phone.identity.restore_from_backup(&front).await.unwrap();
         let kept = phone.identity.archive.record(MODULE, DECLARED_TS_RECORD).await.unwrap();
         assert_eq!(kept, None);
+    });
+}
+
+/// The server is back at an earlier identity of the account, and this phone
+/// goes by it. What it hands on to the next one is the latest declaration that
+/// it has had.
+#[test]
+fn a_backup_has_the_latest_declaration_of_the_phone() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(735).await;
+        let user = alice.user_id();
+        let (first, shown) = (harness.declaration(&user), setup.server.shown_identity(&user).unwrap());
+        let keys = alice.client.export_private_keys().await.unwrap();
+        setup.go_on_with_rotation(&alice).await;
+        let latest = alice.identity.last_signed().await.unwrap();
+        setup.server.show_identity(&user, &shown).unwrap();
+        harness.set_declaration(&user, first);
+        let phone = setup.on_a_new_phone(&alice, 736).await;
+        phone.client.import_private_keys(&keys).await.unwrap();
+        let found = phone.identity.check_own_declaration().await.unwrap();
+        assert_eq!(found, OwnDeclaration::Published);
+        assert_ne!(phone.identity.last_signed().await.unwrap(), latest);
+        let backup = phone.identity.backup_front(&user).await.unwrap();
+        assert_eq!(backup.identity.unwrap().declaration, latest);
+        let key_file = phone.identity.key_file_front().await.unwrap();
+        assert_eq!(key_file.identity.unwrap().declaration, latest);
     });
 }
 

@@ -965,6 +965,18 @@ mod tests {
     }
 
     #[test]
+    fn an_identity_token_has_three_parts() {
+        for token in ["a.b.c", "eyJ-_9.Zz.0"] {
+            assert!(is_jwt(token), "{token}");
+        }
+        for other in [
+            "", "a", "a.b", "a.b.c.d", ".b.c", "a..c", "a.b.", "a.b c.d", "a.b.c=", "a.b+.c", "a.b.é",
+        ] {
+            assert!(!is_jwt(other), "{other:?}");
+        }
+    }
+
+    #[test]
     fn a_migration_code_is_the_invite_of_a_phone() {
         let (phone, invite) = code().to_invite();
         assert_eq!(phone.user_id.as_str(), USER);

@@ -215,7 +215,9 @@ struct WalkPhone {
     /// It trusts the account's other phones from before, and gives them the private keys they ask
     /// for (T30 of the threat model), until it makes or takes new private keys itself.
     trusts: bool,
-    last_ts: i64,
+    /// The latest `ts` of the declarations that it has had as its last one, and of how many keys their
+    /// chain is.
+    latest_ts: (usize, i64),
 }
 
 impl WalkPhone {
@@ -317,7 +319,7 @@ impl<'a> Walk<'a> {
             rotates: false,
             made: None,
             trusts: false,
-            last_ts: 0,
+            latest_ts: (0, 0),
         }
     }
 
@@ -463,7 +465,7 @@ impl<'a> Walk<'a> {
                 }
             }
             4..=6 => {
-                if self.phones[i].identity.publish_declaration().await.is_ok() {
+                if self.publish(i).await {
                     self.note("published", i);
                 }
             }
@@ -509,6 +511,23 @@ impl<'a> Walk<'a> {
             _ => {}
         }
         self.look();
+    }
+
+    /// What a phone finds on the server may be an earlier declaration than it had. One that it signs is
+    /// later than all that it has had of its chain.
+    async fn publish(&mut self, i: usize) -> bool {
+        let last_signed = |phone: &WalkPhone| phone.identity.lock().own.as_ref().unwrap().last_signed.clone();
+        let before = last_signed(&self.phones[i]);
+        let is_published = self.phones[i].identity.publish_declaration().await.is_ok();
+        let now = last_signed(&self.phones[i]);
+        if now != before
+            && let Some(FakeDeclaration::Signed { chain, ts, .. }) = now
+        {
+            let (keys, latest) = self.phones[i].latest_ts;
+            let is_later = keys != chain.len() || ts > latest;
+            assert!(is_later, "phone {i}: {ts} after {latest}; {:#?}", self.trace);
+        }
+        is_published
     }
 
     /// What must hold after every step.
@@ -573,8 +592,11 @@ impl<'a> Walk<'a> {
                         "phone {i} declared {master_key:?}; {:#?}",
                         self.trace
                     );
-                    assert!(*ts >= phone.last_ts, "phone {i}; {:#?}", self.trace);
-                    phone.last_ts = *ts;
+                    let latest = phone.latest_ts.1;
+                    phone.latest_ts = match phone.latest_ts.0 == newest {
+                        true => (newest, latest.max(*ts)),
+                        false => (newest, *ts),
+                    };
                 }
                 if let Some(kept) = &device.kept_record_key
                     && kept.owner.current_key == s.chain.last().cloned()
@@ -662,7 +684,7 @@ impl<'a> Walk<'a> {
                 continue;
             }
             if self.phones[i].identity.check_own_declaration().await.unwrap() != OwnDeclaration::Published {
-                self.phones[i].identity.publish_declaration().await.unwrap();
+                assert!(self.publish(i).await, "phone {i}; {:#?}", self.trace);
             } else if self.phones[i].identity.set_up_record_key(None).await.is_ok() {
                 break;
             } else {
