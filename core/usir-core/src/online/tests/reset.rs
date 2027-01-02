@@ -2,7 +2,7 @@
 
 //! A new encryption identity for the account, while everything else goes on.
 
-use usir_security::provider::{Concern, Recovery, SetUp};
+use usir_security::provider::{Concern, Recovery, ResetStarted, SetUp};
 use usir_types::clock::timeout;
 use usir_types::error::codes as error_codes;
 use usir_types::identity::{DeclarationStatus, codes};
@@ -303,6 +303,7 @@ async fn a_phone_finishes_what_the_user_began() {
             reauth.verify_code(&code, None).await.unwrap();
         }
         is_another(&heard, &before).await;
+        heard.blames_nobody();
         assert_ne!(app.holds().await, held);
         app.comes_back_with(&world, NEW).await;
     }
@@ -385,6 +386,48 @@ async fn a_phone_asks_again_for_what_it_has_lost() {
         .is(|now| now.recovery == Some(Recovery::Password) && !now.reminds_of_recovery)
         .await;
     app.comes_back_with(&world, NEW).await;
+}
+
+/// The app is closed in the moment in which the server has taken the new
+/// identity and the phone does not know it yet. It goes on with that when it is
+/// opened again, and never takes it for what somebody else has done.
+#[tokio::test]
+async fn a_phone_finishes_it_after_it_was_closed() {
+    for is_key in [false, true] {
+        let world = World::new();
+        let app = match is_key {
+            false => App::of_careful_alice(&world).await,
+            true => {
+                let (phone, account, _) = keys_phone(&world).await;
+                phone.close(account).await;
+                let app = App::open(&world, phone).await;
+                app.has_set_up(SetUp::Ready).await;
+                app
+            }
+        };
+        let (held, modules) = (app.holds().await, app.modules().await);
+        let (identity, matrix) = (&modules.identity, world.server.matrix());
+        let started = identity.start_reset((!is_key).then_some(NEW)).await.unwrap();
+        let ResetStarted::NeedsReauth(pending) = started else {
+            panic!("the account has an identity");
+        };
+        let credential = matrix.reauth_credential(&modules.user_id, &pending.uia_session);
+        matrix.lose_next_identity_answer(&modules.user_id).unwrap();
+        let lost = identity.finish_reset(&pending, &credential.unwrap()).await;
+        assert_eq!(lost.unwrap_err().kind, ErrorKind::Network);
+        assert_eq!(app.login().device.crypto.held_master_key().await.unwrap(), None);
+        drop(modules);
+        let phone = app.close().await;
+
+        let app = App::open(&world, phone).await;
+        let heard = Heard::by(&app);
+        app.has_set_up(SetUp::Ready).await;
+        heard.is(|now| now.encryption == Encryption::Ready).await;
+        assert_ne!(app.holds().await, held);
+        let is_lost = heard.last().recovery == Some(Recovery::Missing);
+        assert_eq!(is_lost, !is_key, "what the user gave was in memory alone");
+        heard.blames_nobody();
+    }
 }
 
 /// A verification that outlives its login changes nothing for the next one.

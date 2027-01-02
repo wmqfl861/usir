@@ -37,7 +37,7 @@ impl DeviceIdentity {
         // A rotation of the key goes on and replaces the identity as well.
         let is_paused = self.crypto.paused_for_key_rotation()?;
         let held = self.crypto.held_master_key().await?;
-        if held.is_none() && !is_paused && self.is_replaced(&user).await? {
+        if held.is_none() && !is_paused && self.is_replaced(&user).await? && !self.is_half_reset().await? {
             concerns.push(Concern::IdentityReplaced);
         }
 
