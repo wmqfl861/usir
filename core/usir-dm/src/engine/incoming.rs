@@ -111,6 +111,12 @@ impl Waiting {
         [&mut self.request.at].into_iter().chain(failed)
     }
 
+    /// Whether what the check of `other` found out holds for this one too: it
+    /// is from the same device, by way of the same community.
+    fn is_checked_with(&self, other: &Self) -> bool {
+        self.device == other.device && self.request.source == other.request.source
+    }
+
     /// Until when it waits.
     fn until(&self) -> Timestamp {
         self.request.at.saturating_add(REQUEST_KEPT)
@@ -357,10 +363,14 @@ impl Core {
     pub async fn requested(&mut self, checked: Waiting, member: Option<Member>, check: &IdentityCheck) {
         let (room, sender) = checked.key();
         let invited = self.is_invited_by(&room, &sender);
-        // A request that took the place of the checked one, maybe from
-        // another device, has its own check coming.
-        let waits = self.requests.get(&checked.key()) == Some(&checked);
-        if !invited || !waits || self.knows(&room) || self.can_be_chat(&room, &sender, &sender).await != Some(true) {
+        // A request of another device that took the place of the checked one
+        // has its own check coming.
+        let waiting = self.requests.get(&checked.key());
+        let waiting = waiting.filter(|waiting| waiting.is_checked_with(&checked));
+        let Some(waiting) = waiting.cloned() else {
+            return;
+        };
+        if !invited || self.knows(&room) || self.can_be_chat(&room, &sender, &sender).await != Some(true) {
             return;
         }
         if self.settings_due {
@@ -368,8 +378,8 @@ impl Core {
             self.not_checked(&room, &sender, None);
             return;
         }
-        if self.is_unwanted(&checked) {
-            self.turn_down(&checked, member.is_some());
+        if self.is_unwanted(&waiting) {
+            self.turn_down(&waiting, member.is_some());
             return;
         }
         // The identity the user already knows this account by, if any: when
@@ -393,7 +403,7 @@ impl Core {
         // checked first.
         let open = keys_where(&self.chats, |chat| is_open(chat, &sender));
         let came = |id| self.chats[id].request.as_ref().map(|request| request.at);
-        if open.iter().filter_map(came).any(|at| at > checked.request.at) {
+        if open.iter().filter_map(came).any(|at| at > waiting.request.at) {
             self.set_aside(room, sender);
             return;
         }
@@ -402,14 +412,14 @@ impl Core {
                 self.set_aside(chat.room_id, chat.peer);
             }
         }
-        let mut request = checked.request;
+        let mut request = waiting.request;
         let came = self.time_here(request.at);
         request.source = request.source.filter(|_| member.is_some());
         let (state, policy) = (ChatState::Incoming, self.new_policy());
         let mut chat = Chat::new(room, sender, state, registration, request, policy);
         chat.name = member.and_then(|member| member.display_name);
-        chat.peer_policy = checked.policy;
-        chat.requested.insert(checked.device);
+        chat.peer_policy = waiting.policy;
+        chat.requested.insert(waiting.device);
         chat.checked = self.now();
         chat.stands(standing, self.time());
         chat.last_activity = came;
