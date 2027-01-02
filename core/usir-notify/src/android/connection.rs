@@ -69,6 +69,12 @@ pub fn alarm<'caller>(_env: EnvUnowned<'caller>, _class: JClass<'caller>, number
     tell(number, |told| told.alarms = told.alarms.wrapping_add(1));
 }
 
+/// `Connection.left(int)`: the user has left the app.
+#[jni_mangle("org.usir.core.Connection")]
+pub fn left<'caller>(_env: EnvUnowned<'caller>, _class: JClass<'caller>, number: jint) {
+    tell(number, |told| told.leaves = told.leaves.wrapping_add(1));
+}
+
 /// `Connection.close(int)`: ends [`stay`], also one that has not begun yet.
 #[jni_mangle("org.usir.core.Connection")]
 pub fn close<'caller>(_env: EnvUnowned<'caller>, _class: JClass<'caller>, number: jint) {

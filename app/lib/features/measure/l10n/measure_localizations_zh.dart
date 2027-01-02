@@ -133,7 +133,7 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
 
   @override
   String get measureArchiveHow =>
-      '先写入编造的消息，再像平常那样打开和翻看。中间要把 App 关掉、再打开一次。不会读到也不会改动你自己的聊天记录。';
+      '先写入编造的消息，再像平常那样打开和翻看。中间要重启一次手机。不会读到也不会改动你自己的聊天记录。';
 
   @override
   String get measureArchiveSize => '写入多少条消息';

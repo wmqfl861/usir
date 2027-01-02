@@ -71,8 +71,8 @@ class ConnectionService :
         }
 
     override fun onCreate() {
-        isRunning = true
         connection = Connection(this, this)
+        running = connection
         alarms = getSystemService(ALARM_SERVICE) as AlarmManager
         networks = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val power = getSystemService(POWER_SERVICE) as PowerManager
@@ -115,7 +115,7 @@ class ConnectionService :
     }
 
     override fun onDestroy() {
-        isRunning = false
+        running = null
         if (isTold) networks.unregisterNetworkCallback(network)
         connection.close()
         worker.shutdown()
@@ -210,7 +210,10 @@ class ConnectionService :
         private const val WANTED = "wanted"
         private const val MARK = "mark"
 
-        @Volatile private var isRunning = false
+        /** The one that is there. */
+        @SuppressLint("StaticFieldLeak")
+        @Volatile
+        private var running: Connection? = null
 
         /** It has been asked for, and has not shown its notification yet. */
         private var isAwaited = false
@@ -228,7 +231,7 @@ class ConnectionService :
             // The system ends the whole app if the service goes while it is awaited. So it is left to
             // [stayOrGo].
             if (isAwaited) return
-            isRunning = false
+            running = null
             context.stopService(Intent(context, ConnectionService::class.java))
         }
 
@@ -240,7 +243,7 @@ class ConnectionService :
         ) {
             isAwaited = false
             if (isShown && kept(service).getBoolean(WANTED, false)) return
-            isRunning = false
+            running = null
             service.stopSelf()
         }
 
@@ -250,13 +253,18 @@ class ConnectionService :
          */
         @Synchronized
         fun resume(context: Context) {
-            if (isRunning || isAwaited || !kept(context).getBoolean(WANTED, false)) return
+            if (running != null || isAwaited || !kept(context).getBoolean(WANTED, false)) return
             try {
                 ContextCompat.startForegroundService(context, Intent(context, ConnectionService::class.java))
                 isAwaited = true
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "no connection until the user opens the app")
             }
+        }
+
+        /** The user has left the app, and hears of messages only from here. */
+        fun left() {
+            running?.left()
         }
 
         private fun kept(context: Context): SharedPreferences =

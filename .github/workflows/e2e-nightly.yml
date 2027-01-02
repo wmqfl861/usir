@@ -565,11 +565,15 @@ jobs:
   # their own on this one emulator, sign up on the two servers, meet in communities and come
   # to a private chat.
   #
-  # About 18 minutes; on a runner of its own, as an emulator needs its processors.
+  # WP9, with hs1 and hs2 (tests/e2e/wp9/android_friend.sh): the app as users have it, which
+  # its user closes after signing up. A friend on the other server writes, and the phone tells
+  # of it.
+  #
+  # About 30 minutes; on a runner of its own, as an emulator needs its processors.
   app:
     name: the app on a real server
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
@@ -583,7 +587,17 @@ jobs:
           (cd core && rustup toolchain install && rustc -vV)
           tools/ci/install-flutter.sh
           java -version
-      # Both caches are those of mobile-build.yml, which fills them.
+      # The library for this machine is the friend's in the last test. Its cache is that of the
+      # test job of core.yml, whose build has the same features and profile. The other two are
+      # those of mobile-build.yml.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
       - uses: actions/cache/restore@v6
         with:
           path: |
@@ -608,8 +622,13 @@ jobs:
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
         run: tools/dev/ci-docker-mirror.sh
-      - name: start the dev environment
-        run: tools/dev/env.sh up
+      - name: build the core library for this machine, and start the dev environment meanwhile
+        run: |
+          tools/dev/env.sh up > "$RUNNER_TEMP/up.log" 2>&1 &
+          (cd core && cargo build --profile test --workspace --locked --features usir-matrix/devserver --lib) || built=$?
+          wait $! || started=$?
+          cat "$RUNNER_TEMP/up.log"
+          exit $(( ${built:-0} | ${started:-0} ))
       - name: start the emulator
         id: emulator
         timeout-minutes: 20
@@ -622,6 +641,10 @@ jobs:
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
         timeout-minutes: 30
         run: tests/e2e/wp8/android_app.sh emulator-5554 "$RUNNER_TEMP/two-people.log"
+      - name: a friend writes while the app is closed (WP9)
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        timeout-minutes: 30
+        run: tests/e2e/wp9/android_friend.sh emulator-5554
       # As at the end of integration.yml, where the app runs without a phone.
       - name: what the app never tells a server
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}

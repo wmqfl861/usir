@@ -91,13 +91,13 @@ class World:
     # Everything here is what the user does in the app, too.
 
     def _make(self) -> dict[str, Any]:
-        users = {phone.name: self._sign_up(phone) for phone in self.phones.values()}
+        users = {phone.name: sign_up(phone) for phone in self.phones.values()}
         ada, *others = self.phones.values()
         communities = {}
         for kind, mode in (("open", "open"), ("closed", "approval")):
             made = ada.call("create", name=f"three phones, {kind}", mode=mode)
             communities[kind] = made
-            link = eventually("its link", lambda it=made: _community(ada, it).get("link"))
+            link = eventually("its link", lambda it=made: community_of(ada, it).get("link"))
             for phone in others:
                 phone.call("preview", link=link)
                 phone.call("join" if mode == "open" else "apply", community=made)
@@ -108,7 +108,7 @@ class World:
             for phone in self.phones.values():
                 eventually(
                     f"{phone.name} is in all channels of the {kind} community",
-                    lambda it=made, who=phone: len(_community(who, it).get("channels", ())) == 3,
+                    lambda it=made, who=phone: len(community_of(who, it).get("channels", ())) == 3,
                 )
         chats = []
         names = list(self.phones)
@@ -127,13 +127,14 @@ class World:
             )
         return {"communities": communities, "chats": chats}
 
-    @staticmethod
-    def _sign_up(phone: Phone) -> str:
-        address = f"{phone.name}-{time.time_ns()}@example.org"
-        phone.call("code", server=phone.server, address=address)
-        phone.call("log in", code=eventually("the mail with the code", lambda: _code(address)))
-        eventually("the login", lambda: is_connected(phone))
-        return phone.call("state")["user"]
+
+def sign_up(phone: Phone) -> str:
+    """Somebody new gets an account on the server of their phone. Gives their user ID."""
+    address = f"{phone.name}-{time.time_ns()}@example.org"
+    phone.call("code", server=phone.server, address=address)
+    phone.call("log in", code=eventually("the mail with the code", lambda: _code(address)))
+    eventually("the login", lambda: is_connected(phone))
+    return phone.call("state")["user"]
 
 
 def is_connected(phone: Phone) -> bool:
@@ -150,7 +151,7 @@ def _code(address: str) -> str | None:
         return re.search(r"\b\d{6}\b", json.load(answer)["Text"]).group()
 
 
-def _community(phone: Phone, community: str) -> dict[str, Any]:
+def community_of(phone: Phone, community: str) -> dict[str, Any]:
     """What `phone` shows of it, once it is a member."""
     for one in phone.call("lists")["communities"]:
         if one["id"] == community and one["isMember"]:
