@@ -179,6 +179,25 @@ def test_an_active_account_shows_its_state_and_tier(admin: Admin) -> None:
     }
 
 
+def test_an_account_shows_what_everybody_sees_of_it(admin: Admin) -> None:
+    name, avatar = "客服小王", f"mxc://{HERE}/ZGllIEthdHpl"
+    admin.api.users[ALICE].displayname = name
+    admin.api.users[ALICE].avatar_url = avatar
+    account = admin.get(ALICE)[1]["account"]
+    assert (account["name"], account["avatar"]) == (name, avatar)
+    # It stays with the account whatever is done to it, and in the list too.
+    for answer in (admin.suspend(ALICE), admin.suspend(ALICE, "again")):
+        assert (answer[1]["account"]["name"], answer[1]["account"]["avatar"]) == (name, avatar)
+    [listed] = admin.listed("suspended")[1]["items"]
+    assert (listed["name"], listed["avatar"]) == (name, avatar)
+    _, answer = admin.unsuspend(ALICE)
+    assert (answer["account"]["name"], answer["account"]["avatar"]) == (name, avatar)
+    # A picture that is none of a Matrix server's files is no picture for the app either.
+    admin.api.users[ALICE].avatar_url = "https://example.org/me.png"
+    admin.api.users[ALICE].displayname = ""
+    assert {"name", "avatar"}.isdisjoint(admin.get(ALICE)[1]["account"])
+
+
 def test_a_new_key_identity_account_shows_the_low_tier(admin: Admin) -> None:
     admin.account(KEY, age_ms=DAY_MS)
     created_ms = admin.api.users[KEY].creation_ts * 1000

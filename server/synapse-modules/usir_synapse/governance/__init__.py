@@ -51,11 +51,14 @@ never keeps users' IP addresses. So far:
   sub-packages add what they have (``hooks.own_data``).
 - ``known``: which community an ID stands for, its name, owner and size, for an operator
   who is about to do something about it, and which ones an account owns.
+- ``people``: the names and pictures of the accounts that an operator deals with, and for
+  a report what those in it and the community looked like when it came in.
 - ``media``: looking at and quarantining files, this server's and its copies of other
   servers', and deleting this server's, through the admin API (``hooks.media_deleted``
   tells WP2); ``files`` reads them from Synapse's media repository.
-- ``kept``: the files of reported messages, kept until the content of the report is
-  deleted, whatever becomes of the message and of the file itself.
+- ``kept``: the files of reported messages and the pictures of those who sent them, kept
+  until the content of the report is deleted, whatever becomes of the message and of the
+  file itself.
 - ``console``: the pages of the governance backend (web/admin) at ``/admin/``, from the
   directory of the option ``admin_ui_dir``.
 - ``assertions``: on the official server, the short-lived signed assertions with which
@@ -158,6 +161,7 @@ from usir_synapse.governance.letters import define_tunables as define_letter_tun
 from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.messages import MessagesAdmin
 from usir_synapse.governance.own_data import OwnData
+from usir_synapse.governance.people import People
 from usir_synapse.governance.pushes import Pushes, asks
 from usir_synapse.governance.reach import Reach
 from usir_synapse.governance.removals import Removals
@@ -337,6 +341,8 @@ class Governance:
         self.policy = GovernancePolicy(self.servers, self.blocked_communities)
         self.log = ActionLog(ctx.api, ctx.clock_ms)
         ctx.hooks.admin_action.register(OWNER, self.log.record_from)
+        seen = SeenRooms(ctx.api)
+        people = People(ctx.api, seen)
         self.accounts = Accounts(
             ctx.api,
             ctx.admin,
@@ -347,6 +353,7 @@ class Governance:
             self.log,
             ctx.clock_ms,
             ctx.service.user_id,
+            people.profile,
         )
         self.suspended = SuspendedAccounts(ctx.api)
         self.communities_admin = CommunitiesAdmin(
@@ -397,7 +404,6 @@ class Governance:
             ctx.clock_ms,
             on_blocked=self._start_sweep,
         )
-        seen = SeenRooms(ctx.api)
         targets = Targets(seen, ctx.rooms, ctx.api.server_name, ctx.service.user_id)
         self.reports = Reports(
             ctx.api.server_name,
@@ -413,6 +419,7 @@ class Governance:
             directory_host=directory_host(ctx),
             allowed_now=self.servers.allowed_now,
             files=self.kept,
+            looks=people.then,
         )
         self.accounts_admin = AccountsAdmin(self.accounts, self.reports.store.decided_for)
         directory = directory_url(ctx)
@@ -467,6 +474,7 @@ class Governance:
             ctx.clock_ms,
             self.handovers.handed_over,
             self.messages_admin.of_report,
+            people.of,
         )
         self.own_data = OwnData(
             ctx.api,

@@ -81,6 +81,20 @@ export interface DeletedMessage {
   told?: Told;
 }
 
+/** What an account looks like to others. */
+export interface Look {
+  name?: string;
+  avatar?: string;
+}
+
+/** Somebody in a report, as the others there see them by now. */
+export interface Person extends Look {
+  user_id: string;
+  /** What they looked like when they sent the messages and when the report came in, as far as
+   * that is something else. */
+  before?: Look[];
+}
+
 export interface Report extends ReportSummary {
   source_report_id?: string;
   reporter?: string;
@@ -88,6 +102,11 @@ export interface Report extends ReportSummary {
   evidence: EvidenceItem[];
   evidence_viewed_ts?: number;
   deleted_messages?: DeletedMessage[];
+  /** The reported account and the senders, as far as there is more to say than the ID. */
+  people?: Person[];
+  /** What the community was called and looked like when the report came in, as far as that is
+   * something else now. */
+  community_before?: { name?: string; description?: string; avatar?: string };
   handed_over?: HandedOver[];
   resolution?: Resolution;
 }

@@ -231,6 +231,8 @@ Every piece of evidence shows what checking it found:
 
 A report on a community first says which one it is: its name, its owner, how many are in it, and whether it is being closed or blocked already. Then look at “Reports about it” and “What was done to it before”: with “Show” you see whether this is the first time. The buttons after “Deal with” open that community, the account that sent the messages or the other server, so there is no ID to copy. When you are done there, your browser's back button returns to this report.
 
+The details also have the names that the reported account and the senders of the messages go by now. “Show the picture” shows theirs, and the page Governance log records every look. That is the place to check when somebody is said to pose as another, or to have a picture that breaks the rules. Anybody can take any name and change it at any time, so go by the account ID next to it. If they changed theirs after the report arrived, or after they sent the message, the earlier ones are next to “Back then”, the picture too. The same goes for the name, the description and the picture of a reported community.
+
 If you are not sure how to deal with a report, open the line above the evidence that says “what to look at, what to do”. For the reason that the reporter chose, it says what to look for, how to deal with a minor case and with a bad one, and what is left to you when the other side is on another server. That is advice: in the end, go by your own rules and the law where you are.
 
 This is what you can do:

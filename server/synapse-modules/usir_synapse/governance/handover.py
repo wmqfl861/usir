@@ -1012,20 +1012,22 @@ class Inbound:
             return None
         checked = await self._check(copy, cited, gone, from_server)
         new_id = new_report_id()
-        report = Report(
-            report_id=new_id,
-            origin="inbound",
-            from_server=from_server,
-            created_ts=copy.created_ts,
-            received_ts=self._clock_ms(),
-            target=copy.target.body(),
-            reason=copy.reason,
-            evidence=[c.result for c in checked],
-            recipients=[],
-            source_report_id=report_id,
-            comment=copy.comment,
-            listed=copy.listed,
-            content=self._reports.seal(new_id, checked),
+        report = await self._reports.with_looks(
+            Report(
+                report_id=new_id,
+                origin="inbound",
+                from_server=from_server,
+                created_ts=copy.created_ts,
+                received_ts=self._clock_ms(),
+                target=copy.target.body(),
+                reason=copy.reason,
+                evidence=[c.result for c in checked],
+                recipients=[],
+                source_report_id=report_id,
+                comment=copy.comment,
+                listed=copy.listed,
+                content=self._reports.seal(new_id, checked),
+            )
         )
         if not await self._reports.store.insert_inbound(report):
             return None

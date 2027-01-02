@@ -23,7 +23,8 @@
 // one is and the deleted one is gone. The page decrypts
 // the reported picture and shows it, also once it is quarantined; the deleted one too, as
 // hs1 kept it with the report, until the operator deletes it as well; the web page it only
-// saves, under a name that nothing opens. From the report the operator goes to the account
+// saves, under a name that nothing opens. The report has the name of who sent the files, and
+// their picture, which comes when the operator asks. From it the operator goes to the account
 // that sent the files, to its reports, to the community and its owner, and with the
 // browser's back button to the same report; no ID gets into the address or the browser's
 // history. The resolved report is found again by the number
@@ -304,6 +305,23 @@ const channel = await eventually(async () => {
 });
 need("join", await call("POST", `/_matrix/client/v3/join/${q(space)}`, { token: forgetful.token }));
 await eventually(async () => (await joined(forgetful, channel)) === "joined");
+// It goes by a name there, with a picture.
+const nickname = `小红 ${run}`;
+need(
+  "take a name in the channel",
+  await call(
+    "PUT",
+    `/_matrix/client/v3/rooms/${q(channel)}/state/m.room.member/${q(forgetful.userId)}`,
+    {
+      body: {
+        membership: "join",
+        displayname: nickname,
+        avatar_url: await upload(forgetful, PNG, "image/png"),
+      },
+      token: forgetful.token,
+    },
+  ),
+);
 const encrypted = await uploadEncrypted(forgetful, PNG);
 const disguised = await upload(forgetful, PAGE, "image/png");
 const image = { msgtype: "m.image", body: "dot.png", info: { mimetype: "image/png" } };
@@ -601,6 +619,16 @@ try {
     ["治理后台检查", `群主：${owner.userId}`, "关于它的举报：只有这一条"].every((text) =>
       about.includes(text),
     ),
+  );
+  const who = opened.locator(".people li", { hasText: forgetful.userId });
+  const looked = looks();
+  const isCalled = (await who.innerText()).includes(nickname);
+  const closed = await who.locator("img").count();
+  await who.getByRole("button", { name: "查看头像", exact: true }).click();
+  await who.getByRole("button", { name: "收起", exact: true }).waitFor({ timeout: WAIT_MS });
+  check(
+    "who sent the files has a name there, and a picture that comes when the operator asks",
+    isCalled && closed === 0 && (await shown(who)) === "3x2" && looks() === looked + 1,
   );
   await lead(opened.getByRole("button", { name: `账号 ${forgetful.userId}` }), "账号");
   const sender = await found.innerText();

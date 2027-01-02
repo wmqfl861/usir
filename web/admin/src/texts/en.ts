@@ -103,6 +103,14 @@ export const REPORT_TEXT = {
   dm: "Report on a private chat",
   communityOn: (server: string) => `created on ${server}`,
   reportedUser: (user: string) => `Reported account: ${user}`,
+  /** Names and pictures follow, each with the account's ID. */
+  people: "Names and pictures as they are now:",
+  /** In front of a name and a picture that they have no longer. */
+  backThen: "Back then: ",
+  backThenHint:
+    "“Back then” is when they sent those messages, and when the report reached this server.",
+  /** The name, the description and the picture follow, those of them that are others now. */
+  communityThen: "When the report came in (changed since): ",
   listed: "in the directory when it was reported",
   listedSaid: (server: string) => `${server} says it was in the directory when it was reported`,
   counts: (all: number, here: number) =>
@@ -215,6 +223,8 @@ export const ACCOUNT_TEXT = {
   list: "Show",
   suspendedList: "Suspended accounts",
   deactivatedList: "Deactivated accounts",
+  /** The name follows. */
+  name: "Name (a community may show another one): ",
   created: (time: string) => `registered ${time}`,
   suspendedAt: (time: string) => `suspended since ${time}`,
   appealUntil: (time: string) => `appeal period until ${time}`,
@@ -491,6 +501,9 @@ export const FILE_TEXT = {
     "The key to it in the message is incomplete, so the app cannot open this file either.",
   show: "Show the content",
   close: "Hide it",
+  /** Of an account or a community (people.tsx). */
+  showPicture: "Show the picture",
+  pictureHint: "The governance log records every look.",
   loading: "Fetching the file…",
   picture: "This file is a picture",
   notHeld: (server: string) =>
@@ -1242,6 +1255,8 @@ export const COMMON_TEXT = {
   sentenceGap: " ",
   because: (text: string) => `: ${text}`,
   aside: (text: string) => ` (${text})`,
+  /** Around the name that an account chose, next to its ID. */
+  called: [" (called ", ")"],
   guide: (section: string) => `“${section}” in the guide to running a server`,
   loading: "Loading…",
   broken: "Something went wrong on this page, so it can't be shown. The other pages still work.",

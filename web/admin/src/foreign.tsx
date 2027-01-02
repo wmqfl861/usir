@@ -23,7 +23,7 @@ interface ForeignProps {
   /** An ID, an address or a type: letters that only look like those of ASCII show too. */
   id?: boolean;
   /** Longer texts are cut to this many characters. */
-  most?: number;
+  most?: number | undefined;
 }
 
 export function Foreign({ text, id = false, most }: ForeignProps) {

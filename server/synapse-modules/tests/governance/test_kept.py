@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The files of reported messages, kept until the content of the report is deleted
-(R10-05)."""
+"""The files of reported messages and the pictures of those in the report, kept until its
+content is deleted (R10-05)."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from wp10_report_fakes import (
     DM_CAROL,
     HERE,
     OPEN,
+    SPACE,
     THERE,
     World,
     community,
@@ -181,6 +182,38 @@ def test_the_files_of_a_reported_message_outlive_the_message(server: Server) -> 
     ]
 
 
+def test_the_pictures_of_those_in_the_report_are_kept_too(server: Server) -> None:
+    """Each can have another one a minute later, and Synapse then deletes the file."""
+    api = server.world.api
+    for picture in ("Carol", "Community"):
+        server.media.put(THERE, picture, picture.encode())
+    api.member(OPEN, CAROL, avatar_url=mxc(THERE, "Carol"))
+    api.put(SPACE, "m.room.avatar", "", {"url": mxc(THERE, "Community")})
+    server.message("$words", {"msgtype": "m.text", "body": "加我"})
+    report_id = server.report("$words")
+    api.member(OPEN, CAROL)
+    api.put(SPACE, "m.room.avatar", "", {})
+
+    for picture in ("Carol", "Community"):
+        server.media.remove(THERE, picture)
+        assert server.look(THERE, picture, report_id) == (picture.encode(), report_id)
+    status, answer = server.world.admin("GET", f"/reports/{report_id}")
+    assert status == 200
+    [person] = answer["report"]["people"]
+    assert person["before"] == [{"avatar": mxc(THERE, "Carol")}]
+    assert answer["report"]["community_before"] == {"avatar": mxc(THERE, "Community")}
+
+
+def test_the_files_of_the_messages_come_before_the_pictures(server: Server) -> None:
+    server.media.put(THERE, "Picture", PICTURE)
+    server.media.put(THERE, "Carol", bytes(len(PICTURE)))
+    server.world.api.member(OPEN, CAROL, avatar_url=mxc(THERE, "Carol"))
+    server.message("$picture", picture())
+    server.allow(len(PICTURE))
+    server.report("$picture")
+    assert names(server) == ["Picture"]
+
+
 def test_the_file_is_the_same_one_under_another_name(server: Server) -> None:
     """So it takes up room only once Synapse has deleted its own."""
     server.message("$picture", picture())
@@ -274,11 +307,23 @@ def test_only_what_the_check_revealed_counts(server: Server) -> None:
     assert (server.kept, server.rows()) == ([], [])
 
 
-def test_without_an_evidence_key_nothing_is_kept(tmp_path: Path) -> None:
+def test_without_an_evidence_key_nothing_is_kept_of_the_messages(tmp_path: Path) -> None:
     server = Server(World(evidence_key=None), tmp_path)
     server.message("$picture", picture())
     server.media.put(THERE, "Picture", PICTURE)
     server.report("$picture")
+    assert (server.kept, server.rows()) == ([], [])
+
+    # A picture is no secret of anybody's.
+    server.media.put(THERE, "Carol", SMALL)
+    server.world.api.member(OPEN, CAROL, avatar_url=mxc(THERE, "Carol"))
+    report_id = server.report("$picture", user_id=BOB)
+    server.world.api.run_looping_call(f"usir_{PURGE_TASK}")
+    assert server.rows() == [(report_id, THERE, "Carol")]
+    server.resolve(report_id)
+    days = int(server.world.module.ctx.tunables.get(REPORT_RETENTION_DAYS))
+    server.world.api.advance(days * DAY_MS + 1)
+    server.world.api.run_looping_call(f"usir_{PURGE_TASK}")
     assert (server.kept, server.rows()) == ([], [])
 
 
@@ -599,6 +644,25 @@ def test_the_reported_accounts_server_keeps_the_files_too(
     hs2.media.remove(THERE, "Picture")
     assert hs2.look(THERE, "Picture", report_id) == (PICTURE, report_id)
     assert hs1.refused(THERE, "Picture", reported) == "USIR_GOVERNANCE_MEDIA_NOT_HELD"
+
+
+def test_the_reported_accounts_server_keeps_who_it_was_too(
+    pair: tuple[Server, Server, Network],
+) -> None:
+    hs1, hs2, network = pair
+    hs2.media.put(THERE, "Carol", SMALL)
+    shop = {"displayname": "客服小王", "avatar_url": mxc(THERE, "Carol")}
+    hs2.world.api.member(DM_CAROL, CAROL, **shop)
+    hs1.submit(report_body(dm(DM_CAROL, CAROL)))
+    network.settle()
+    [report_id] = inbound(hs2)
+    hs2.world.api.member(DM_CAROL, CAROL)
+    hs2.media.remove(THERE, "Carol")
+    status, answer = hs2.world.admin("GET", f"/reports/{report_id}")
+    assert status == 200
+    before = {"name": "客服小王", "avatar": mxc(THERE, "Carol")}
+    assert answer["report"]["people"] == [{"user_id": CAROL, "before": [before]}]
+    assert hs2.look(THERE, "Carol", report_id) == (SMALL, report_id)
 
 
 def test_the_reports_of_one_server_share_their_room(

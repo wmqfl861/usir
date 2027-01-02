@@ -31,7 +31,7 @@ from wp10_report_fakes import (
 )
 
 from usir_synapse.common.testing import resolve
-from usir_synapse.governance.known import DESCRIPTION_MAX
+from usir_synapse.governance.people import DESCRIPTION_MAX
 
 CREATED = 1_790_000_000_000
 NAME, TOPIC = "m.room.name", "m.room.topic"
@@ -82,6 +82,17 @@ def test_a_community_of_this_server(world: World) -> None:
         "member_count": 3,
         "local_member_count": 2,
     }
+
+
+def test_the_picture_of_a_community(world: World) -> None:
+    for space_id, service in ((LOCAL_SPACE, SERVICE_HERE), (SPACE, SERVICE_THERE)):
+        for url in (f"mxc://{HERE}/ZGllIEthdHpl", f"mxc://{THERE}/ZGVyIEh1bmQ"):
+            world.api.put(space_id, "m.room.avatar", "", {"url": url}, service)
+            assert known(world, space_id)["avatar"] == url
+        # It was taken away, or is none of a Matrix server's files.
+        for content in ({}, {"url": ""}, {"url": "https://example.org/a.png"}, {"url": [url]}):
+            world.api.put(space_id, "m.room.avatar", "", content, service)
+            assert "avatar" not in known(world, space_id)
 
 
 def test_a_community_of_another_server_that_somebody_is_in(world: World) -> None:

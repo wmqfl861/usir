@@ -96,6 +96,13 @@ export const REPORT_TEXT = {
   dm: "举报私聊",
   communityOn: (server: string) => `社群建在 ${server}`,
   reportedUser: (user: string) => `被举报的账号：${user}`,
+  /** Names and pictures follow, each with the account's ID. */
+  people: "现在用的昵称和头像：",
+  /** In front of a name and a picture that they have no longer. */
+  backThen: "当时用的：",
+  backThenHint: "“当时”是发那些消息的时候，和举报送到这台服务器的时候。",
+  /** The name, the description and the picture follow, those of them that are others now. */
+  communityThen: "举报送到的时候（后来改了）：",
   listed: "举报时社群在目录里",
   listedSaid: (server: string) => `${server} 说举报时社群在目录里`,
   counts: (all: number, here: number) => `证据 ${all} 条，其中本服务器核对属实 ${here} 条`,
@@ -201,6 +208,8 @@ export const ACCOUNT_TEXT = {
   list: "列出",
   suspendedList: "暂停中的账号",
   deactivatedList: "已停用的账号",
+  /** The name follows. */
+  name: "昵称（在社群里可以另用别的）：",
   created: (time: string) => `${time} 注册`,
   suspendedAt: (time: string) => `${time} 起暂停`,
   appealUntil: (time: string) => `申诉期到 ${time}`,
@@ -458,6 +467,9 @@ export const FILE_TEXT = {
   incomplete: "消息里解开它的密钥不完整，App 也打不开这个文件。",
   show: "查看内容",
   close: "收起",
+  /** Of an account or a community (people.tsx). */
+  showPicture: "查看头像",
+  pictureHint: "每次查看都记进治理日志。",
   loading: "正在取文件……",
   picture: "这个文件是一张图片",
   notHeld: (server: string) =>
@@ -1097,6 +1109,8 @@ export const COMMON_TEXT = {
   sentenceGap: "",
   because: (text: string) => `：${text}`,
   aside: (text: string) => `（${text}）`,
+  /** Around the name that an account chose, next to its ID. */
+  called: ["（昵称：", "）"],
   guide: (section: string) => `自建服务器说明里的“${section}”`,
   loading: "正在读取……",
   /** In place of a page that could not be drawn, above what the browser calls the error. */

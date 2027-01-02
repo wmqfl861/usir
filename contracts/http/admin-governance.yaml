@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.22.1
+  version: 0.23.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -104,10 +104,12 @@ paths:
         reopened. What was reported, the check results and the resolution stay. Of a
         private chat only the reported account stays, and of each evidence entry only
         type, status, verified_by, failure and from: the members of the room tell who
-        reported, and room_id, event_id, sender and the times lead to the room.
+        reported, and room_id, event_id, sender and the times lead to the room. What the
+        report kept of names and pictures (before and community_before) goes as well.
         The files that the content names (pictures, voice messages and other files, their
         thumbnails too) are kept with it for as long, whatever becomes of the messages,
-        as far as this server held them when the report came in; viewMedia gives them.
+        as far as this server held them when the report came in, and so are the pictures of
+        the people in the report and of the community; viewMedia gives them.
         How much that may take up is the tunable governance.report_files_bytes (1 GiB by
         default, 0 keeps none), for each account that reports and for each server that
         hands reports over: when a new report needs the room, files of that account's or
@@ -810,7 +812,9 @@ paths:
                   type: boolean
                   description: Ask the file's server when this server holds no copy. false when left out.
                 report_id:
-                  description: The report whose evidence names the file.
+                  description: >
+                    The report whose evidence names the file, or whose before or
+                    community_before has it as a picture.
                   $ref: 'public-governance.yaml#/components/schemas/ReportId'
       responses:
         '200':
@@ -1423,6 +1427,60 @@ components:
                 (deleteReportedMessages), for this report or for another one. Absent when
                 there are none.
               items: {$ref: '#/components/schemas/DeletedMessage'}
+            people:
+              type: array
+              minItems: 1
+              maxItems: 21
+              description: >
+                The reported account and the senders of the messages in the evidence, as far
+                as this server knows more of them than the ID: what they look like now to the
+                others in the private chat or in the message's channel, for somebody who left
+                what they looked like last, or else the profile of an account of this server.
+                Never the reporter. Absent when there is nothing to say of anybody.
+              items:
+                type: object
+                required: [user_id]
+                properties:
+                  user_id:
+                    type: string
+                    maxLength: 255
+                    description: As in target and as sender in evidence.
+                  name: {$ref: '#/components/schemas/Nickname'}
+                  avatar: {$ref: '#/components/schemas/Picture'}
+                  before:
+                    type: array
+                    minItems: 1
+                    maxItems: 21
+                    description: >
+                      What they looked like there when this server took the report and when
+                      they sent those of the messages that this server has, the last one
+                      first: name and avatar can be others by now. Each once, and only what is
+                      not what name and avatar say. Kept with the report and deleted with its
+                      content. Absent when there is none.
+                    items:
+                      type: object
+                      minProperties: 1
+                      properties:
+                        name: {$ref: '#/components/schemas/Nickname'}
+                        avatar: {$ref: '#/components/schemas/Picture'}
+            community_before:
+              type: object
+              minProperties: 1
+              description: >
+                Of the reported community's name, description and picture those that are others
+                by now (getCommunity), or are not there any more: as they were when this server
+                took the report. Kept with the report and deleted with its content. Absent when
+                there are none.
+              properties:
+                name:
+                  type: string
+                  maxLength: 64
+                  description: As in KnownCommunity.
+                description:
+                  type: string
+                  maxLength: 1000
+                  description: As in KnownCommunity.
+                avatar: {$ref: '#/components/schemas/Picture'}
             handed_over:
               type: array
               description: >
@@ -1462,11 +1520,25 @@ components:
         told:
           description: What its sender is told. Absent when it is nothing.
           $ref: '#/components/schemas/Told'
+    Nickname:
+      type: string
+      minLength: 1
+      maxLength: 256
+      description: >
+        The name that an account chose, which says nothing about whose it is. U+FFFD stands
+        for U+0000. Left out when there is none.
+    Picture:
+      $ref: 'common.yaml#/components/schemas/MxcUri'
+      description: >
+        The picture that an account or a community chose. viewMedia gives the file. Left
+        out when there is none, and when what is there is no file of a Matrix server.
     Account:
       type: object
       required: [user_id, state, tier]
       properties:
         user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
+        name: {$ref: '#/components/schemas/Nickname'}
+        avatar: {$ref: '#/components/schemas/Picture'}
         state:
           description: deactivated is final.
           enum: [active, suspended, deactivated]
@@ -1569,6 +1641,7 @@ components:
           type: string
           maxLength: 1000
           description: U+FFFD stands for U+0000.
+        avatar: {$ref: '#/components/schemas/Picture'}
         owner:
           description: The account that the community's settings name as its owner.
           $ref: 'common.yaml#/components/schemas/UserId'

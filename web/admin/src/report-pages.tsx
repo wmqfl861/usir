@@ -20,6 +20,7 @@ import { Foreign } from "./foreign.tsx";
 import type { KnownCommunityAnswer } from "./governance.ts";
 import { Entries, Reload, useLongList } from "./long-list.tsx";
 import { MessageDeletion } from "./message-deletion.tsx";
+import { People } from "./people.tsx";
 import type { Go } from "./places.ts";
 import {
   type EvidenceAnswer,
@@ -51,7 +52,7 @@ import {
   reportLookupNotice,
   SUBJECT_TEXT as S,
 } from "./strings.ts";
-import { Before, CommunityFacts, CommunityName } from "./subject.tsx";
+import { Before, CommunityFacts, CommunityName, CommunityThen } from "./subject.tsx";
 import {
   ActionButton,
   Confirm,
@@ -485,6 +486,14 @@ function ReportDetails({
     onSessionEnded,
   );
   const community = read !== null && "value" in read ? read.value.community : null;
+  const people = report.people !== undefined && (
+    <People
+      people={report.people}
+      reportId={report.report_id}
+      api={api}
+      onSessionEnded={onSessionEnded}
+    />
+  );
   return (
     <div class="details">
       {community !== null && (
@@ -494,10 +503,19 @@ function ReportDetails({
               <CommunityName community={community} />
             </strong>
           </p>
-          <CommunityFacts community={community} />
+          <CommunityFacts community={community} api={api} onSessionEnded={onSessionEnded} />
         </>
       )}
       {read !== null && "failed" in read && read.missing && <p>{S.unknown}</p>}
+      {report.community_before !== undefined && (
+        <CommunityThen
+          before={report.community_before}
+          reportId={report.report_id}
+          api={api}
+          onSessionEnded={onSessionEnded}
+        />
+      )}
+      {target.kind === "dm" && people}
       <Before
         subject={target.kind === "community" ? target.community.space_id : target.user_id}
         here={report.report_id}
@@ -522,6 +540,7 @@ function ReportDetails({
       )}
       {report.handed_over !== undefined && <HandedOverList items={report.handed_over} />}
       {report.state === "open" && <ReportAdvice report={report} />}
+      {target.kind === "community" && people}
       <EvidenceList
         evidence={shown ?? report.evidence}
         open={shown !== null}
@@ -530,6 +549,7 @@ function ReportDetails({
         reportId={report.report_id}
         from={report.origin === "local" ? null : report.from_server}
         deleted={deleted}
+        people={report.people}
       />
       {report.evidence_viewed_ts !== undefined && (
         <p class="meta">{R.viewed(formatTime(report.evidence_viewed_ts))}</p>
